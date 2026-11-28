@@ -279,14 +279,46 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
   fields in one buffer, so building one costs two allocations however many fields it has.
 - Wide characters and pointers other than `const char*` don't compile. More types are covered under
   [Value types](#value-types).
-- A key equal to a header key (`timestamp`, `level`, ...), to the source key or to `message` produces a duplicate key.
-  Avoid them. Debug builds check this through `JSPDLOG_ASSERT` when a line is written, against the keys of each sink
-  that writes it, so `with()` itself reports nothing. `JSPDLOG_ASSERT` defaults to `assert`; define it before including
-  jspdlog to use your own handler. Release builds with the default do not check. A handler of yours that evaluates its
-  condition in every build pays a walk over the fields of every line, for each sink.
+- A [reserved key](#reserved-keys), such as `message` or `level`, produces a duplicate key. Avoiding that is up to you.
 - A braced list passed to a logging call is serialized only when the line is written. A `fields` object is
   serialized when it is built. A braced list holds at most 16 pairs; build a `fields` object for more.
 - A key that appears twice in one braced list takes the last value at the first position, as in a `fields` object.
+
+#### Reserved keys
+
+A line has reserved keys: the enabled header keys, the source key (or the three call site keys with `source_flat`), the
+message key and, in a line with the exception of an [exception call](#exceptions), the error key. A field with a
+reserved key writes the key twice. Avoiding that is up to you: release builds write the line as it is, and debug builds
+report it through `JSPDLOG_ASSERT` when the line is written, against the keys of each sink that writes it, so `with()`
+itself reports nothing. `JSPDLOG_ASSERT` defaults to `assert`; define it before including jspdlog to use your own
+handler.
+
+There are two ways to check your keys:
+
+- **In tests and at start-up.** `jspdlog::reserved_keys(options)` returns the keys a field must not have in a line of a
+  sink with these options, as they are given, in the order of the line. The error key is not in the list, because a
+  field may use it in a line without an exception; check `options.error_key` too for fields that go into exception
+  calls.
+
+  ```cpp
+  for (const std::string &key : jspdlog::reserved_keys(options))
+  {
+      assert(!request_fields.contains(key));
+  }
+  ```
+
+- **Every line, in every build.** A `JSPDLOG_ASSERT` that evaluates its condition in release builds too checks each line
+  as it is written. Define it the same way in every translation unit, before including jspdlog:
+
+  ```cpp
+  void report_misuse(const char *what);  // your function; it must not log through the sink that writes the line
+
+  #define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : report_misuse(msg))
+  #include <jspdlog/jspdlog.h>
+  ```
+
+  It costs a walk over the fields of every line, for each sink. The same macro checks what your serializers write
+  through `json_writer`, so those checks run too.
 
 #### Checked keys
 
@@ -477,13 +509,13 @@ A null pointer is written as `"error":null`, and an exception that is not a `std
 Example: [14_exception_ptr.cpp](example/14_exception_ptr.cpp).
 
 The exception is held by reference and written only when the line is, so a call at a disabled level computes nothing,
-not even the type name. It is the only field under the error key. If there are other fields with that key, bound or of
-the call, the exception takes the position of the first of them, and they are all left out. Otherwise it is written
-before the new fields of the call, after the bound ones.
+not even the type name. It comes after the bound fields and before the new fields of the call, always. In such a line
+the error key is a [reserved key](#reserved-keys): a field with it, bound or of the call, writes the key twice, which a
+debug build reports.
 
 ```cpp
-logger.with({"a", 1, "error", "none", "b", 2}).error(ex, "x");  // "a":1,"error":{...},"b":2
-logger.error(ex, {"host", host, "error", 42}, "x");             // "host":"db1","error":{...}
+logger.with({"a", 1}).error(ex, {"b", 2}, "x");  // "a":1,"error":{...},"b":2
+logger.with({"error", "none"}).error(ex, "x");   // "error":"none","error":{...}: a debug build asserts
 ```
 
 The type name is the dynamic type, demangled, and the same on GCC, Clang and MSVC for standard exceptions and your own
@@ -624,7 +656,8 @@ No two keys of one JSON object may be equal. Creating a formatter checks that, s
 - the three call site keys, when they are members of the call site object;
 - `error_type_key`, `error_message_key` and `error_cause_key`.
 
-Level names, severity numbers and `eol` may be anything. Keys are compared as given, before escaping.
+Level names, severity numbers and `eol` may be anything. Keys are compared as given, before escaping. The keys of your
+fields are not checked here: see [Reserved keys](#reserved-keys).
 
 **Level names and severity.** `level_names` replaces the seven names, from trace to off. Without it the names are
 those of spdlog, including names set with `SPDLOG_LEVEL_NAMES`. `severity_key` adds a number after the level, by
@@ -673,6 +706,16 @@ Each row shows what the preset writes. Example: [11_presets.cpp](example/11_pres
 | `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`; trace is `DEBUG`), `logger`, `process`, `thread` | set `source_key = "logging.googleapis.com/sourceLocation"` for an object with `file`, `line`, `function` | `error`: `type`, `message`     | [Structured logging](https://cloud.google.com/logging/docs/structured-logging) and [LogEntry](https://cloud.google.com/logging/docs/reference/v2/rest/v2/LogEntry).                                                 |
 | `presets::datadog()` | `timestamp` (epoch ms), `logger.name`, `status`, `logger.thread_name`                                                           | object under the `source_key` you choose                                                                 | `error`: `kind`, `message`     | [Attributes and aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/), [status remapper](https://docs.datadoghq.com/logs/log_configuration/processors/log_status_remapper.md). |
 | `presets::otel()`    | `timestamp` (UTC, ns), `logger`, `severity_text` (`TRACE` ... `FATAL`), `severity_number`, `process.pid`, `thread.id`, `body`   | flat: `code.file.path`, `code.line.number`, `code.function.name`                                         | `exception`: `type`, `message` | [Logs data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) and the [code](https://opentelemetry.io/docs/specs/semconv/registry/attributes/code/) and exception attribute registries.              |
+
+The [reserved keys](#reserved-keys) of each preset are the likely clashes with your fields. Those in brackets are
+reserved only when the call site is on; the error key only in a line with the exception of an exception call.
+
+| Preset               | Reserved keys                                                                                                                                                   | Error key   |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `presets::ecs()`     | `@timestamp`, `log.logger`, `log.level`, `process.pid`, `process.thread.id`, `message`, (`log.origin.file.name`, `log.origin.file.line`, `log.origin.function`) | `error`     |
+| `presets::gcp()`     | `time`, `logger`, `severity`, `process`, `thread`, `message`, (your `source_key`)                                                                               | `error`     |
+| `presets::datadog()` | `timestamp`, `logger.name`, `status`, `logger.thread_name`, `message`, (your `source_key`)                                                                      | `error`     |
+| `presets::otel()`    | `timestamp`, `logger`, `severity_text`, `severity_number`, `process.pid`, `thread.id`, `body`, (`code.file.path`, `code.line.number`, `code.function.name`)     | `exception` |
 
 Things to know about each:
 
@@ -1138,6 +1181,10 @@ struct json_options {  // applied by the json_formatter of a sink
     std::optional<std::string> eol;  // nullopt: spdlog's default
 };
 
+// The keys a field must not have in a line of a sink with these options, in the order of the line. The error key,
+// reserved only in a line with the exception of an exception call, is not in the list.
+std::vector<std::string> reserved_keys(const json_options &options);
+
 // Filled json_options for common schemas: change any member afterwards.
 namespace presets {
 json_options ecs();      // Elastic Common Schema
@@ -1260,8 +1307,9 @@ surprising output:
 
 - sinks that write the raw message instead of the formatted line, and `set_pattern()` or `set_formatter()` on a sink
   that replaces the formatter (see [Working with spdlog](#working-with-spdlog));
-- field keys equal to a header key, the source key or the message key of a sink, which are duplicate keys. Release
-  builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is written;
+- fields with a [reserved key](#reserved-keys) of a sink, the error key of an exception call included, which are
+  duplicate keys. Release builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is
+  written;
 - bytes that are not valid UTF-8 under `JSPDLOG_UTF8_PASS`, which are copied unchanged, and in `raw_json`, which is
   never checked (see [Text encoding](#text-encoding));
 - two different invalid keys of one object that are replaced by the same text, which then appear twice. That includes

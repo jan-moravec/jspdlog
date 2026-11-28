@@ -22,8 +22,9 @@ const std::vector<std::string> RESERVED_KEYS = {"logger", "level", "message"};
 constexpr const char *TYPE_KEY = "renamed_type_key";
 constexpr const char *MESSAGE_KEY = "renamed_message_key";
 constexpr const char *CAUSE_KEY = "renamed_cause_key";
-// The error key of the exception call, a letter of the tiny alphabet, so that fields often have it too.
-constexpr const char *ERROR_KEY = "a";
+// The error key of the exception call, longer than any fuzzed key, so that no field has it: that would write it twice,
+// which is the caller's problem.
+constexpr const char *ERROR_KEY = "renamed_error_key";
 
 // The line with the members of every exception object named as by default.
 ojson restore_keys(const ojson &value)
@@ -423,24 +424,14 @@ void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std:
     FUZZ_CHECK(!letters || lines[0] == lines[3]);
 }
 
-// The line of an exception call: the exception is the only field under the error key. It takes the position of the
-// first other field with that key, and is otherwise the first field of the call.
+// The line of an exception call: the exception comes after the bound fields, which have the values that fields of the
+// call give them, and before the new fields of the call.
 ojson exception_line(const model &bound, const model &call, const ojson &exception)
 {
     model merged = bound;
     const std::size_t at = merged.items.size();
     merged.merge(call);
-    const auto found = std::find_if(merged.items.begin(), merged.items.end(), [](const auto &item) {
-        return item.first == ERROR_KEY;
-    });
-    if (found != merged.items.end())
-    {
-        found->second = exception;
-    }
-    else
-    {
-        merged.items.insert(merged.items.begin() + static_cast<std::ptrdiff_t>(at), {ERROR_KEY, exception});
-    }
+    merged.items.insert(merged.items.begin() + static_cast<std::ptrdiff_t>(at), {ERROR_KEY, exception});
     ojson object = ojson::object();
     object["logger"] = "t";
     object["level"] = "error";

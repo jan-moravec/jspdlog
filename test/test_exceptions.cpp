@@ -420,83 +420,50 @@ TEST_CASE("exceptions: a lazy value in an exception form runs only when the line
     CHECK(f.last().find(R"("lazy":1)") != std::string::npos);
 }
 
-TEST_CASE("exceptions: a bound field with the error key is replaced at its position", "[exceptions]")
-{
-    const fixture f;
-    const std::runtime_error ex("boom");
-    f.logger.with({"a", 1, "error", "none", "b", 2}).error(ex, "x");
-    const std::string expected = std::string(R"({"logger":"t","level":"error","a":1,)") +
-                                 error_object("std::runtime_error", "boom") + R"(,"b":2,"message":"x"})";
-    CHECK(f.last() == expected);
-
-    // The bound field stays when the call has no exception.
-    f.logger.with({"a", 1, "error", "none"}).error("x");
-    CHECK(f.last() == R"({"logger":"t","level":"error","a":1,"error":"none","message":"x"})");
-}
-
-TEST_CASE("exceptions: the exception replaces a per-call field with the error key", "[exceptions]")
+// A field with the error key in a line with the exception of an exception call writes the key twice, which debug builds
+// report: see test_assert.cpp.
+TEST_CASE("exceptions: the exception comes after the bound fields and before the fields of the call", "[exceptions]")
 {
     const fixture f;
     const std::runtime_error ex("boom");
     const std::string error = error_object("std::runtime_error", "boom");
-    const std::string only = std::string(R"({"logger":"t","level":"error",)") + error + R"(,"message":"x"})";
-    f.logger.error(ex, {"error", 1}, "x");
-    CHECK(f.last() == only);
-    f.logger.error(ex, fields{"error", 1}, "x");
-    CHECK(f.last() == only);
+    const std::string head = R"({"logger":"t","level":"error",)";
+    const auto child = f.logger.with({"a", 1}).with({"b", 2});
 
-    // The exception takes the position of that field.
-    const std::string between =
-        std::string(R"({"logger":"t","level":"error","a":1,)") + error + R"(,"b":3,"message":"x"})";
-    f.logger.error(ex, {"a", 1, "error", 2, "b", 3}, "x");
-    CHECK(f.last() == between);
-    f.logger.error(ex, fields{"a", 1, "error", 2, "b", 3}, "x");
-    CHECK(f.last() == between);
-    f.logger.with({"z", 0}).error(ex, {"a", 1, "error", 2, "b", 3}, "x");
-    CHECK(
-        f.last() == std::string(R"({"logger":"t","level":"error","z":0,"a":1,)") + error + R"(,"b":3,"message":"x"})"
-    );
+    child.error(ex, "x");
+    CHECK(f.last() == head + R"("a":1,"b":2,)" + error + R"(,"message":"x"})");
+    // A field of the call with a bound key replaces the value at the bound position, before the exception.
+    const std::string both = head + R"("a":1,"b":20,)" + error + R"(,"c":3,"message":"x"})";
+    child.error(ex, {"c", 3, "b", 20}, "x");
+    CHECK(f.last() == both);
+    child.error(ex, fields{"c", 3, "b", 20}, "x");
+    CHECK(f.last() == both);
+    // Without bound fields the exception is the first field.
+    const std::string first = head + error + R"(,"c":3,"message":"x"})";
+    f.logger.error(ex, {"c", 3}, "x");
+    CHECK(f.last() == first);
+    f.logger.error(ex, fields{"c", 3}, "x");
+    CHECK(f.last() == first);
 }
 
-TEST_CASE("exceptions: bound fields with the error key from nested with() calls give one exception", "[exceptions]")
+TEST_CASE("exceptions: a field with the error key stays in a line without an exception call", "[exceptions]")
+{
+    const fixture f;
+    f.logger.with({"a", 1, "error", "none"}).error("x");
+    CHECK(f.last() == R"({"logger":"t","level":"error","a":1,"error":"none","message":"x"})");
+}
+
+TEST_CASE("exceptions: the error key inside a value is not the error key of the line", "[exceptions]")
 {
     const fixture f;
     const std::runtime_error ex("boom");
-    const auto child = f.logger.with({"error", "outer", "a", 1}).with({"b", 2, "error", "inner"});
-    const std::string expected = std::string(R"({"logger":"t","level":"error",)") +
-                                 error_object("std::runtime_error", "boom") + R"(,"a":1,"b":2,"c":3,"message":"x"})";
-    child.error(ex, {"c", 3}, "x");
-    CHECK(f.last() == expected);
-    child.error(ex, {"error", "call", "c", 3}, "x");
-    CHECK(f.last() == expected);
-}
-
-#if JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_REPLACE // the only policy that writes different keys as the same text
-TEST_CASE("exceptions: every field that is written under the error key is replaced", "[exceptions]")
-{
-    // Two different keys that are not UTF-8 are written as the same text.
-    auto opts = test_support::deterministic_options();
-    opts.error_key = "\xEF\xBF\xBD";
-    const fixture f("t", opts);
-    const std::runtime_error ex("boom");
-    f.logger.with({"\x80", 1}).error(ex, {"a", 2, "\x81", 3}, "x");
-    const std::string expected = std::string("{\"logger\":\"t\",\"level\":\"error\",\"\xEF\xBF\xBD\":") +
-                                 R"({"type":"std::runtime_error","message":"boom"},"a":2,"message":"x"})";
-    CHECK(f.last() == expected);
-}
-#endif
-
-TEST_CASE("exceptions: other values do not confuse the placement of the exception", "[exceptions]")
-{
-    const fixture f;
-    const std::runtime_error ex(R"(},"error":[)");
-    const std::vector<std::string> nested{"]", R"(,"error":1)"};
-    f.logger.error(
-        ex, {"raw", jspdlog::raw_json{R"( {"error": [1, "}"]} )"}, "list", nested, "error", ex, "n", -1.5}, "x"
-    );
-    const std::string expected =
-        R"({"logger":"t","level":"error","raw": {"error": [1, "}"]} ,"list":["]",",\"error\":1"],)"
-        R"("error":{"type":"std::runtime_error","message":"},\"error\":["},"n":-1.5,"message":"x"})";
+    const std::vector<std::string> list{"]", R"(,"error":1)"};
+    f.logger.with({"inner", fields{"error", 0}})
+        .error(ex, {"raw", jspdlog::raw_json{R"( {"error": [1, "}"]} )"}, "list", list}, "x");
+    // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
+    const std::string expected = std::string(R"({"logger":"t","level":"error","inner":{"error":0},)") +
+                                 error_object("std::runtime_error", "boom") +
+                                 R"(,"raw": {"error": [1, "}"]} ,"list":["]",",\"error\":1"],"message":"x"})";
     CHECK(f.last() == expected);
 }
 
@@ -832,15 +799,14 @@ TEST_CASE("exceptions: a std::exception_ptr takes the error key as an exception 
     opts.error_type_key = "kind";
     opts.error_message_key = "text";
     const fixture f("t", opts);
-    f.logger.with({"failure", "bound", "a", 1})
-        .error(std::make_exception_ptr(std::runtime_error("boom")), {"failure", "call", "b", 2});
+    f.logger.with({"a", 1}).error(std::make_exception_ptr(std::runtime_error("boom")), {"b", 2});
     CHECK(
-        f.last() == R"({"logger":"t","level":"error","failure":{"kind":"std::runtime_error","text":"boom"},)"
-                    R"("a":1,"b":2})"
+        f.last() == R"({"logger":"t","level":"error","a":1,"failure":{"kind":"std::runtime_error","text":"boom"},)"
+                    R"("b":2})"
     );
     // A pointer that holds nothing still takes the key.
-    f.logger.with({"failure", "bound"}).error(std::exception_ptr{}, {"failure", "call"});
-    CHECK(f.last() == R"({"logger":"t","level":"error","failure":null})");
+    f.logger.with({"a", 1}).error(std::exception_ptr{});
+    CHECK(f.last() == R"({"logger":"t","level":"error","a":1,"failure":null})");
 }
 
 TEST_CASE("exceptions: a disabled level does not look at a std::exception_ptr", "[exceptions]")

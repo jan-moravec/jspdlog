@@ -50,7 +50,7 @@ TEST_CASE("assert: field keys that clash with header keys are reported", "[asser
         child.info("x");
         child.info("y");
         CHECK(failures().size() == 2);
-        CHECK(failures().front() == "jspdlog: a field key equals a header, source or message key");
+        CHECK(failures().front() == "jspdlog: a field has a reserved key of the line");
     }
     SECTION("per call, for each reserved key")
     {
@@ -177,15 +177,67 @@ TEST_CASE("assert: the keys of the sink that writes the line are checked, once p
     CHECK(failures().size() == 2);
 }
 
-TEST_CASE("assert: a field with the error key of an exception call is not a mistake", "[assert]")
+TEST_CASE("assert: the error key is reserved in a line with the exception of an exception call", "[assert]")
 {
     failures().clear();
     const fixture f;
     const std::runtime_error ex("boom");
+    const std::string error = R"("error":{"type":"std::runtime_error","message":"boom"})";
+    const std::string head = R"({"logger":"t","level":"error",)";
+
+    // The line is written as it is, with the key twice.
+    SECTION("a bound field")
+    {
+        f.logger.with({"error", "none"}).error(ex, "x");
+        CHECK(failures().size() == 1);
+        CHECK(f.last() == head + R"("error":"none",)" + error + R"(,"message":"x"})");
+    }
+    SECTION("a field of the call, in a braced list or a fields object")
+    {
+        f.logger.error(ex, {"a", 1, "error", 2});
+        CHECK(failures().size() == 1);
+        CHECK(f.last() == head + error + R"(,"a":1,"error":2})");
+        f.logger.error(ex, jspdlog::fields{"error", 3});
+        CHECK(failures().size() == 2);
+        CHECK(f.last() == head + error + R"(,"error":3})");
+    }
+    SECTION("a std::exception_ptr that holds nothing")
+    {
+        f.logger.error(std::exception_ptr{}, {"error", 1});
+        CHECK(failures().size() == 1);
+        CHECK(f.last() == head + R"("error":null,"error":1})");
+    }
+    SECTION("an exception as a value under the error key, next to the exception of the call")
+    {
+        f.logger.error(ex, {"error", ex});
+        CHECK(failures().size() == 1);
+    }
+    SECTION("free in a line without the exception of an exception call")
+    {
+        f.logger.error({"error", 3});
+        f.logger.error({"error", ex});
+        f.logger.with({"error", "none"}).error("x");
+        CHECK(failures().empty());
+    }
+    SECTION("free inside a value")
+    {
+        f.logger.with({"a", jspdlog::fields{"error", 1}}).error(ex, {"b", jspdlog::raw_json{R"({"error":2})"}});
+        CHECK(failures().empty());
+    }
+}
+
+TEST_CASE("assert: the error key of the sink is the one that is reserved", "[assert]")
+{
+    failures().clear();
+    auto opts = test_support::deterministic_options();
+    opts.error_key = "failure";
+    const fixture f("t", opts);
+    const std::runtime_error ex("boom");
+
     f.logger.error(ex, {"error", 1});
-    f.logger.with({"error", 2}).error(ex);
-    f.logger.error({"error", 3});
     CHECK(failures().empty());
+    f.logger.error(ex, {"failure", 1});
+    CHECK(failures().size() == 1);
 }
 
 TEST_CASE("assert: flat call site keys are reserved instead of the source key", "[assert]")

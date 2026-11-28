@@ -3,8 +3,8 @@
 // the message field, whatever it looks like. This is the injection test for the payload protocol. A payload with the
 // real token and a damaged rest must not make the formatter read out of bounds, whatever flags it carries.
 
-// A fuzzed payload may repeat a header key. The check for that still runs, because it walks the fields, but it must not
-// abort a debug build.
+// A fuzzed payload may repeat a reserved key. The check for that still runs, because it walks the fields, but it must
+// not abort a debug build.
 #define JSPDLOG_ASSERT(cond, msg) static_cast<void>(cond)
 
 #include "fuzz_support.h"
@@ -14,7 +14,7 @@ namespace
 
 constexpr std::string_view HEADER = R"({"logger":"t","level":"info")";
 
-// The protocol, written out independently of the header: token, kind, a flags digit from 0 to 3, eight lowercase hex
+// The protocol, written out independently of the header: token, kind, a flags digit of 0 or 1, eight lowercase hex
 // digits for the size of the fields, the fields (empty, or each entry starting with a comma), then the message (empty,
 // or a quoted string).
 struct validated
@@ -34,7 +34,7 @@ validated validate(std::string_view p, std::string_view token)
     }
     const char kind = p[32];
     const char flags = p[33];
-    if (flags < '0' || flags > '3')
+    if (flags != '0' && flags != '1')
     {
         return {};
     }
@@ -156,16 +156,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         }
         tail += "}\n";
         const std::string fields = v.flags == '0' ? std::string{v.fields} : with_default_keys(v.fields);
-        const std::string expected = std::string{HEADER} + fields + tail;
-        if (v.flags == '0' || v.flags == '1')
-        {
-            FUZZ_CHECK(line == expected);
-            return 0;
-        }
-        // With an exception, fields move or drop out, so only the ends and the size of the line are known.
-        FUZZ_CHECK(line.size() >= HEADER.size() + tail.size() && line.size() <= expected.size());
-        FUZZ_CHECK(line.compare(0, HEADER.size(), HEADER) == 0);
-        FUZZ_CHECK(line.compare(line.size() - tail.size(), tail.size(), tail) == 0);
+        FUZZ_CHECK(line == std::string{HEADER} + fields + tail);
         return 0;
     }
 

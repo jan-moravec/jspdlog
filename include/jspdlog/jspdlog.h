@@ -311,7 +311,10 @@ struct json_options
     bool source_flat = false;
     /** @brief Key of the message. It is not optional, because a message from outside jspdlog needs a place to go. */
     std::string message_key = "message";
-    /** @brief Key of the exception passed first to a logging call. The exception replaces a field with this key. */
+    /**
+     * @brief Key of the exception passed first to a logging call. In a line with such an exception it is a reserved key
+     * too, so a field must not have it there: see reserved_keys.
+     */
     std::string error_key = "error";
     /** @brief Key of the type name inside an exception object, whether a call passed it first or it is a field value.
      */
@@ -403,6 +406,51 @@ inline void validate(const json_options &o)
 }
 
 } // namespace detail
+
+/**
+ * @brief The keys a field must not have in a line of a sink with these options, as they are given, in the order of the
+ * line: the enabled header keys, the source key or the three call site keys with source_flat, and the message key.
+ *
+ * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
+ * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
+ * in a line without the exception of an exception call. In a line with one, it is reserved as well, so check
+ * options.error_key too for fields that go into such lines.
+ *
+ * @code
+ * for (const std::string &key : jspdlog::reserved_keys(options))
+ * {
+ *     assert(!request_fields.contains(key));
+ * }
+ * @endcode
+ */
+[[nodiscard]] inline std::vector<std::string> reserved_keys(const json_options &options)
+{
+    std::vector<std::string> keys;
+    const auto add = [&keys](const std::optional<std::string> &key) {
+        if (key)
+        {
+            keys.push_back(*key);
+        }
+    };
+    add(options.timestamp_key);
+    add(options.logger_key);
+    add(options.level_key);
+    add(options.severity_key);
+    add(options.process_key);
+    add(options.thread_key);
+    if (options.source_key && options.source_flat)
+    {
+        keys.push_back(options.source_file_key);
+        keys.push_back(options.source_line_key);
+        keys.push_back(options.source_function_key);
+    }
+    else
+    {
+        add(options.source_key);
+    }
+    keys.push_back(options.message_key);
+    return keys;
+}
 
 /**
  * @brief A JSON value that is already serialized, written to the line unchanged.
@@ -769,8 +817,6 @@ inline constexpr char KIND_FIELDS = 'F';
 inline constexpr char KIND_MESSAGE = 'M';
 /** @brief Payload flag, a bit of the flags digit: the fields contain key markers. */
 inline constexpr unsigned FLAG_MARKERS = 1U;
-/** @brief Payload flag: the fields contain the entry of the exception of an exception call, marked MARK_ERROR. */
-inline constexpr unsigned FLAG_EXCEPTION = 2U;
 /** @brief Largest fields size the payload can hold. */
 inline constexpr std::size_t MAX_FIELDS_SIZE = 0xffffffffU;
 
@@ -921,7 +967,7 @@ struct parsed_payload
     std::string_view fields;
     /** @brief The message as a quoted JSON string, or empty when the line has no message. */
     std::string_view message;
-    /** @brief The bits FLAG_MARKERS and FLAG_EXCEPTION. */
+    /** @brief Zero, or FLAG_MARKERS. */
     unsigned flags = 0;
 };
 
@@ -940,7 +986,7 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
     static constexpr unsigned NIBBLE_BITS = 4U;
     const char kind = p[TOKEN_SIZE];
     const int flags = hex_value(p[TOKEN_SIZE + 1]);
-    if (flags < 0 || static_cast<unsigned>(flags) > (FLAG_MARKERS | FLAG_EXCEPTION))
+    if (flags < 0 || static_cast<unsigned>(flags) > FLAG_MARKERS)
     {
         return {};
     }
@@ -1101,9 +1147,15 @@ inline bool next_field(std::string_view &text, field_entry &out) noexcept
     return true;
 }
 
-/** @brief Whether the key of a top-level field is one of the reserved keys, which are quoted like those of the text. */
-inline bool clashes(std::string_view fields, const std::vector<std::string> &reserved) noexcept
+/**
+ * @brief Whether the key of a top-level field is one of the reserved keys, or is the error key where the fields hold
+ * the exception of an exception call, marked MARK_ERROR. The keys are quoted like those of the text.
+ */
+inline bool
+clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view error_key) noexcept
 {
+    bool exception = false;
+    bool error_field = false;
     field_entry entry;
     while (next_field(fields, entry))
     {
@@ -1111,8 +1163,11 @@ inline bool clashes(std::string_view fields, const std::vector<std::string> &res
         {
             return true;
         }
+        exception =
+            exception || (entry.key.size() == MARKER_SIZE && entry.key[0] == MARKER && entry.key[1] == MARK_ERROR);
+        error_field = error_field || entry.key == error_key;
     }
-    return false;
+    return exception && error_field;
 }
 
 /** @brief Throws std::length_error when serialized fields of this size do not fit the 4 GiB of the payload protocol. */
@@ -1327,8 +1382,8 @@ inline bool break_down(long long second, bool local, broken_down &out)
  * one set of options however many loggers share the sink. Any other payload is escaped whole into the message field, so
  * the line is valid JSON whoever logged it.
  *
- * Debug builds check that no field of a line has one of its header keys, its source key or its message key, through
- * JSPDLOG_ASSERT.
+ * Debug builds check through JSPDLOG_ASSERT that no field of a line has one of the reserved_keys of these options, nor
+ * the error key in a line with the exception of an exception call.
  *
  * Like spdlog's own formatters it keeps a timestamp cache and is called under the sink's mutex, so give each sink its
  * own instance. Use install_json_formatter to install it, or call format from a callback sink.
@@ -1425,8 +1480,8 @@ public:
         if (parsed.ours)
         {
             JSPDLOG_ASSERT(
-                !detail::clashes(parsed.fields, reserved_),
-                "jspdlog: a field key equals a header, source or message key"
+                !detail::clashes(parsed.fields, reserved_, std::string_view{error_key_.data(), error_key_.size() - 1}),
+                "jspdlog: a field has a reserved key of the line"
             );
             if (parsed.flags == 0)
             {
@@ -1434,13 +1489,9 @@ public:
                 drop_first_comma_(fields, first);
                 detail::append(dest, fields);
             }
-            else if ((parsed.flags & detail::FLAG_EXCEPTION) == 0)
-            {
-                append_fields_marked_(dest, parsed.fields, first);
-            }
             else
             {
-                append_fields_with_error_(dest, parsed.fields, first);
+                append_fields_marked_(dest, parsed.fields, first);
             }
             if (!parsed.message.empty())
             {
@@ -1491,26 +1542,11 @@ private:
         error_type_key_ = quote_key_(opts_.error_type_key);
         error_message_key_ = quote_key_(opts_.error_message_key);
         error_cause_key_ = quote_key_(opts_.error_cause_key);
-        const auto reserve = [this](const std::string &quoted_key_colon) {
-            if (!quoted_key_colon.empty())
-            {
-                reserved_.emplace_back(quoted_key_colon, 0, quoted_key_colon.size() - 1);
-            }
-        };
-        for (const std::string *key :
-             {&timestamp_key_, &logger_key_, &level_key_, &severity_key_, &process_key_, &thread_key_, &message_key_})
+        for (const std::string &key : reserved_keys(opts_))
         {
-            reserve(*key);
-        }
-        if (opts_.source_key && opts_.source_flat)
-        {
-            reserve(source_file_key_);
-            reserve(source_line_key_);
-            reserve(source_function_key_);
-        }
-        else
-        {
-            reserve(source_key_);
+            std::string quoted;
+            detail::append_json_quoted(quoted, key);
+            reserved_.push_back(std::move(quoted));
         }
         for (std::size_t i = 0; i < LEVEL_COUNT; ++i)
         {
@@ -1581,64 +1617,6 @@ private:
         detail::append_replacing_markers(dest, fields, [this](std::string_view marker) {
             return key_for_marker_(marker);
         });
-    }
-
-    /**
-     * @brief Appends the fields of an exception call, whose exception is the only field under the error key.
-     *
-     * The exception takes the position of the first other field with that key, such as a bound one, if there is one,
-     * and keeps its own position otherwise. Other fields with the error key are left out. Fields that are not what
-     * jspdlog writes, or that hold no exception, are appended in their order.
-     */
-    void append_fields_with_error_(spdlog::memory_buf_t &dest, std::string_view fields, bool &first) const
-    {
-        // Mostly no other field has the key, whose text then appears nowhere: the exception stays where it is.
-        if (fields.find(error_key_) == std::string_view::npos)
-        {
-            append_fields_marked_(dest, fields, first);
-            return;
-        }
-        const std::string_view error_key{error_key_.data(), error_key_.size() - 1}; // without the colon
-        detail::field_entry exception;
-        detail::field_entry replaced;
-        detail::field_entry entry;
-        std::string_view rest = fields;
-        while (detail::next_field(rest, entry))
-        {
-            if (exception.text.empty() && is_exception_(entry))
-            {
-                exception = entry;
-            }
-            else if (replaced.text.empty() && entry.key == error_key)
-            {
-                replaced = entry;
-            }
-        }
-        if (!rest.empty() || exception.text.empty())
-        {
-            append_fields_marked_(dest, fields, first);
-            return;
-        }
-        const char *const target = replaced.text.empty() ? exception.text.data() : replaced.text.data();
-        rest = fields;
-        while (detail::next_field(rest, entry))
-        {
-            if (entry.text.data() == target)
-            {
-                append_fields_marked_(dest, exception.text, first);
-            }
-            else if (entry.text.data() != exception.text.data() && entry.key != error_key)
-            {
-                append_fields_marked_(dest, entry.text, first);
-            }
-        }
-    }
-
-    /** @brief Whether a field is the exception of an exception call. */
-    static bool is_exception_(const detail::field_entry &entry) noexcept
-    {
-        return entry.key.size() == detail::MARKER_SIZE && entry.key[0] == detail::MARKER &&
-               entry.key[1] == detail::MARK_ERROR;
     }
 
     /** @brief Appends two decimal digits of a value from 0 to 99. */
@@ -1804,7 +1782,7 @@ private:
     /** @brief The exception keys, quoted and followed by a colon, which key markers stand for. */
     std::string error_key_, error_type_key_, error_message_key_, error_cause_key_;
     /**
-     * @brief The quoted keys of the line that a field must not repeat: header, source and message keys. Stored in every
+     * @brief The keys of reserved_keys, quoted, which debug builds look for in the fields of a line. Stored in every
      * build, so the layout does not depend on NDEBUG.
      */
     std::vector<std::string> reserved_;
@@ -2372,8 +2350,9 @@ private:
  * it has. A braced list passed to a logging call is not a fields object: it is serialized only when the line is
  * written.
  *
- * A key equal to one of the header keys, to the source key or to the message key of a sink produces a duplicate key in
- * its lines. Avoiding that is up to the caller; debug builds check it through JSPDLOG_ASSERT when a line is written.
+ * A reserved key of a sink, such as its message key, or its error key in a line with the exception of an exception
+ * call, produces a duplicate key in the line. Avoiding that is up to the caller: reserved_keys lists the keys, and
+ * debug builds check them through JSPDLOG_ASSERT when a line is written.
  */
 class fields
 {
@@ -4181,10 +4160,10 @@ private:
  * followed by optional fields, by a message, or by fields and a message. They write the exception under
  * json_options::error_key, as an object with its type name and message, and its nested causes under
  * json_options::error_cause_key. A std::exception_ptr to something else is written with the type unknown and no
- * message, and one that holds nothing is written as null. It is the only field with that key. If there are other fields
- * with the key, bound or of the call, it takes the position of the first of them and they are all left out. Otherwise
- * it comes after the bound fields and before the new fields of the call. The exception is written only when the line
- * is, so a call at a disabled level computes nothing.
+ * message, and one that holds nothing is written as null. The exception comes after the bound fields and before the new
+ * fields of the call. The error key is a reserved key in such a line, so a field with it writes the key twice, which
+ * avoiding is up to the caller. The exception is written only when the line is, so a call at a disabled level computes
+ * nothing.
  *
  * @code
  * try { connect(); }
@@ -4529,9 +4508,9 @@ private:
      * The per-call items are the entries of a fields object or the references of a braced list. A per-call item with
      * the key of a bound field replaces its value at the bound field's position, and a key that appears twice among the
      * items takes the last value at the first position. Only the last value of a repeated key is serialized, so an
-     * earlier one is never run. The exception goes before the first per-call item with a new key. Its key is a marker,
-     * so the formatter decides which fields have the same one. The cost is quadratic in the number of items, which a
-     * braced list limits to call_fields::CAPACITY.
+     * earlier one is never run. The exception goes after the bound fields and before the first per-call item with a new
+     * key. Its key is a marker, which the formatter replaces with the error key of its sink. The cost is quadratic in
+     * the number of items, which a braced list limits to call_fields::CAPACITY.
      */
     void append_props_(
         spdlog::memory_buf_t &out,
@@ -4646,7 +4625,7 @@ private:
                 const detail::call_fields::ref exception{{}, &ex, &detail::write_exception_field};
                 detail::call_fields::write_state state;
                 append_props_(fields_out, props, ex.present() ? &exception : nullptr, state);
-                return (state.marked ? detail::FLAG_MARKERS : 0U) | (ex.present() ? detail::FLAG_EXCEPTION : 0U);
+                return state.marked ? detail::FLAG_MARKERS : 0U;
             });
             write_message(out);
         };

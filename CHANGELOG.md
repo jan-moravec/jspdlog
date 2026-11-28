@@ -8,6 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
+  or a start-up check can find a clash.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
   MSVC can warn where its result is kept too long.
@@ -16,6 +18,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
+  is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
+  goes after the bound fields and before the new fields of the call.
+- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, no longer has a flag for
+  the exception of an exception call.
 - `json_logger::flush` is `const`.
 
 ### Fixed
@@ -27,6 +34,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Writing a floating-point number or the name of an enum allocates nothing. In a benchmark of a line with four
   floating-point fields it costs 9 percent less with MSVC and 17 percent less with GCC.
+- A line with the exception of an exception call is written without a search for the error key among the fields. In a
+  benchmark it costs 3 percent less with MSVC and 8 percent less with GCC, and about 30 percent less when a nested value
+  also has the error key.
 
 ## [0.7.0] - 2026-11-28
 
