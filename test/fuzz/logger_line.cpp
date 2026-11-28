@@ -1,7 +1,8 @@
 // Target 3: logger_line. Fuzzes everything a user configures: the logger name, every header key, the message key, the
 // time type, the line terminator and the message, on top of the defaults or of one of the schema presets, which add
-// their level names, timestamp style and flat call site. Keys and names containing percent signs, quotes and control
-// bytes must never change the shape of the line. The message is also read as a traceparent header: one that parses
+// their level names, timestamp style and flat call site. With the top bit of the preset byte set, static fields are
+// fuzzed too, which every line must have. Keys and names containing percent signs, quotes and control bytes must never
+// change the shape of the line. The message is also read as a traceparent header: one that parses
 // must be written back by trace_fields with the same hex. The logger name is too short to hold one. With the top flag
 // bit set, a time anywhere in the range of the clock is formatted too, and its timestamp compared with the model.
 #include "fuzz_support.h"
@@ -21,6 +22,40 @@ struct header_key
     bool enabled = false;
     std::string key;
 };
+
+// A static field as configured: its key, the text of its value, and whether the value is an exception with that text.
+struct static_field
+{
+    std::string key;
+    std::string value;
+    bool exception = false;
+};
+
+// The object or string that the line holds for the value of a static field.
+ojson static_value(const static_field &field, const jspdlog::json_options &options)
+{
+    if (!field.exception)
+    {
+        return fuzz::written_text(field.value);
+    }
+    ojson object = ojson::object();
+    object[fuzz::written_text(options.error_type_key)] = "std::runtime_error";
+    // what() ends the message at its first null character.
+    object[fuzz::written_text(options.error_message_key)] =
+        fuzz::written_text(field.value.substr(0, field.value.find('\0')));
+    return object;
+}
+
+// Every static field is in the line, with its value.
+void check_static_fields(
+    const ojson &line, const std::vector<static_field> &sink_fields, const jspdlog::json_options &options
+)
+{
+    for (const static_field &field : sink_fields)
+    {
+        FUZZ_CHECK(line.at(fuzz::written_text(field.key)) == static_value(field, options));
+    }
+}
 
 // The terminators worth testing: none, LF and CR LF.
 std::string_view eol_for(std::uint8_t choice)
@@ -69,7 +104,8 @@ void check_time(
     // The header keys are the only strings that can be invalid UTF-8 here.
     if (!fuzz::parseable(timestamp_key) || !fuzz::parseable(options.message_key) ||
         !fuzz::parseable(options.logger_key.value_or("")) || !fuzz::parseable(options.level_key.value_or("")) ||
-        !fuzz::parseable(options.process_key.value_or("")) || !fuzz::parseable(options.thread_key.value_or("")))
+        !fuzz::parseable(options.process_key.value_or("")) || !fuzz::parseable(options.thread_key.value_or("")) ||
+        !fuzz::parseable(options.static_fields.to_json()))
     {
         fuzz::check_shape(line, eol);
         return;
@@ -125,7 +161,13 @@ jspdlog::json_options base_options(std::uint8_t choice)
 }
 
 // Logs an exception with a nested cause and checks that its members are named as the options say.
-void check_exception(const fuzz::harness &h, const jspdlog::json_options &options, std::string_view eol, bool utf8)
+void check_exception(
+    const fuzz::harness &h,
+    const jspdlog::json_options &options,
+    const std::vector<static_field> &sink_fields,
+    std::string_view eol,
+    bool utf8
+)
 {
     h.sink->lines.clear();
     try
@@ -151,6 +193,7 @@ void check_exception(const fuzz::harness &h, const jspdlog::json_options &option
         return;
     }
     const ojson parsed = fuzz::parse_line(line, eol);
+    check_static_fields(parsed, sink_fields, options);
     const ojson &error = parsed.at(fuzz::written_text(options.error_key));
     const std::string type = fuzz::written_text(options.error_type_key);
     const std::string message = fuzz::written_text(options.error_message_key);
@@ -169,7 +212,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     fuzz::reader r(fuzz::as_text(data, size));
 
     const std::uint8_t flags = r.byte();
-    jspdlog::json_options options = base_options(r.byte());
+    const std::uint8_t preset = r.byte();
+    jspdlog::json_options options = base_options(preset);
     const auto eol_choice = static_cast<std::uint8_t>(r.byte() % 3U);
     const std::string name = r.string(16);
 
@@ -201,6 +245,28 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const header_key source = next_key((flags & 0x20U) != 0);
     const header_key message_key = next_key(true);
     options.error_cause_key = r.string(8);
+    // Read only when asked for, so the other inputs keep their meaning.
+    std::vector<static_field> sink_fields;
+    if (preset >= 128U)
+    {
+        const unsigned count = 1U + (r.byte() % 3U);
+        for (unsigned i = 0; i < count; ++i)
+        {
+            static_field field;
+            field.key = next_key(true).key;
+            field.value = r.string(8);
+            field.exception = (r.byte() & 1U) != 0;
+            if (field.exception)
+            {
+                options.static_fields.insert(field.key, std::runtime_error(field.value));
+            }
+            else
+            {
+                options.static_fields.insert(field.key, field.value);
+            }
+            sink_fields.push_back(std::move(field));
+        }
+    }
     const bool utc = (flags & 0x40U) != 0;
     const std::string_view eol = eol_for(eol_choice);
     const bool timed = (flags & 0x80U) != 0;
@@ -247,10 +313,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     {
         utf8 = utf8 && fuzz::parseable(k->key);
     }
+    for (const static_field &field : sink_fields)
+    {
+        utf8 = utf8 && fuzz::parseable(field.key) && fuzz::parseable(field.value);
+    }
     if (!utf8)
     {
         fuzz::check_shape(line, eol);
-        check_exception(h, options, eol, false);
+        check_exception(h, options, sink_fields, eol, false);
         return 0;
     }
 
@@ -273,8 +343,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         }
         expected_keys.push_back(fuzz::written_text(k->key));
     }
+    for (const static_field &field : sink_fields)
+    {
+        expected_keys.push_back(fuzz::written_text(field.key));
+    }
     expected_keys.push_back(fuzz::written_text(message_key.key));
     FUZZ_CHECK(fuzz::keys_of(parsed) == expected_keys);
+    check_static_fields(parsed, sink_fields, options);
 
     if (timestamp.enabled)
     {
@@ -326,6 +401,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         FUZZ_CHECK(src.at(line_key).is_number_integer());
     }
     FUZZ_CHECK(parsed.at(fuzz::written_text(message_key.key)) == ojson(fuzz::written_text(message)));
-    check_exception(h, options, eol, fuzz::parseable(options.error_cause_key));
+    // A line of a logger that jspdlog does not wrap has them too.
+    h.sink->lines.clear();
+    h.logger.spdlog_logger()->info("plain");
+    FUZZ_CHECK(h.sink->lines.size() == 1);
+    check_static_fields(fuzz::parse_line(h.sink->lines.front(), eol), sink_fields, options);
+    check_exception(h, options, sink_fields, eol, fuzz::parseable(options.error_cause_key));
     return 0;
 }

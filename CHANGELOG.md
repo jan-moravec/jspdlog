@@ -8,18 +8,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
+  lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
 - `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
   or a start-up check can find a clash.
-
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
   MSVC can warn where its result is kept too long.
-
 - With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
   `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
-
 - `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
-
 - `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
 
 ### Changed

@@ -297,11 +297,11 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 #### Reserved keys
 
 A line has reserved keys: the enabled header keys, the source key (or the three call site keys with `source_flat`), the
-message key and, in a line with the exception of an [exception call](#exceptions), the error key. A field with a
-reserved key writes the key twice. Avoiding that is up to you: release builds write the line as it is, and debug builds
-report it through `JSPDLOG_ASSERT` when the line is written, against the keys of each sink that writes it, so `with()`
-itself reports nothing. `JSPDLOG_ASSERT` defaults to `assert`; define it before including jspdlog to use your own
-handler.
+keys of the sink's [static fields](#configuring-the-line), the message key and, in a line with the exception of an
+[exception call](#exceptions), the error key. A field with a reserved key writes the key twice. Avoiding that is up to
+you: release builds write the line as it is, and debug builds report it through `JSPDLOG_ASSERT` when the line is
+written, against the keys of each sink that writes it, so `with()` itself reports nothing. `JSPDLOG_ASSERT` defaults to
+`assert`; define it before including jspdlog to use your own handler.
 
 There are two ways to check your keys:
 
@@ -628,7 +628,8 @@ A serializer wins over `jspdlog_serialize`, so narrow the condition if some of t
 
 ### Configuring the line
 
-`jspdlog::json_options` renames or removes the header fields and sets the clock and line ending:
+`jspdlog::json_options` renames or removes the header fields, adds fields to every line and sets the clock and line
+ending:
 
 ```cpp
 jspdlog::json_options opts;
@@ -640,9 +641,26 @@ jspdlog::json_logger logger("app", sink, opts);
 // {"ts":"2026-05-13T07:00:00.000Z","logger":"app","level":"info","thread":5678,"message":"hi"}
 ```
 
-The header fields always come in the order timestamp, logger, level, severity, process, thread, source. They are
-followed by the fields and then the message. With all of them removed, a line holds only the fields and the message, or
-`{}`.
+The header fields always come in the order timestamp, logger, level, severity, process, thread, source. A line reads:
+header fields, the call site included, then the static fields, the bound fields, the exception of an exception call,
+the fields of the call and the message. With all header fields removed and no static fields, a line holds only the
+fields and the message, or `{}`.
+
+**Static fields.** `static_fields` is a `jspdlog::fields` object that the formatter of a sink writes in every line:
+lines of a json_logger, lines of loggers that jspdlog does not wrap, and error reports made with these options. Use it
+for what belongs to the deployment and not to a request, such as `ecs.version`, `service.name`, `service.version`,
+`host.name` or `deployment.environment`; bind the context of a request with [`with()`](#context-child-loggers).
+
+```cpp
+auto options = jspdlog::presets::ecs();
+options.static_fields = {"ecs.version", "8.11.0", "service.name", "checkout"};
+const auto logger = jspdlog::make_stdout_logger("app", options);
+// {"@timestamp":"...","log.logger":"app",...,"ecs.version":"8.11.0","service.name":"checkout","message":"..."}
+```
+
+Their keys are [reserved keys](#reserved-keys), and they must differ from the header, source, message and error keys,
+which creating the formatter checks. An exception among the values has the exception keys of the sink. The text is
+prepared once, when the formatter is created, so a line only copies it.
 
 **Keys.** These options name things in a line. They all belong to the [sink](#options-belong-to-sinks) that writes it.
 
@@ -662,12 +680,12 @@ No two keys of one JSON object may be equal. Creating a formatter checks that, s
 `jspdlog: json_options key "logger" is used twice`. Without exceptions they abort. Checked are:
 
 - the keys of the line: the enabled header keys, `source_key` (or the three call site keys with `source_flat`) when the
-  call site is on, `message_key` and `error_key`;
+  call site is on, the keys of `static_fields`, `message_key` and `error_key`;
 - the three call site keys, when they are members of the call site object;
 - `error_type_key`, `error_message_key` and `error_cause_key`.
 
-Level names, severity numbers and `eol` may be anything. Keys are compared as given, before escaping. The keys of your
-fields are not checked here: see [Reserved keys](#reserved-keys).
+Level names, severity numbers and `eol` may be anything. Keys are compared as given, before escaping. The keys of the
+fields that calls add are not checked here: see [Reserved keys](#reserved-keys).
 
 **Level names and severity.** `level_names` replaces the seven names, from trace to off. Without it the names are
 those of spdlog, including names set with `SPDLOG_LEVEL_NAMES`. `severity_key` adds a number after the level, by
@@ -732,8 +750,8 @@ Things to know about each:
 - **ECS.** The keys are written flat and dotted, as ECS spells its field names, so `log.level` is a key with a dot in
   it, not a nested object. The ECS pages list `error.type` and `error.message`, which the exception object provides
   after the dots are expanded. ECS requires `ecs.version` in every event, and the preset cannot know which version your
-  index templates use: bind it once with `with({"ecs.version", "8.11.0"})`. `log.origin.file.line` and
-  `process.thread.id` are numbers, as ECS types them.
+  index templates use: set it in `static_fields`, as `options.static_fields = {"ecs.version", "8.11.0"}`, so lines of
+  third-party loggers carry it too. `log.origin.file.line` and `process.thread.id` are numbers, as ECS types them.
 - **Google Cloud Logging.** The `severity` names are those of `LogSeverity`; `WARN` is not one of them, so warnings are
   `WARNING`, and `off` is written `DEFAULT`. The documentation types `sourceLocation.line` as an int64 in string form, and jspdlog
   writes a number, which the protobuf JSON mapping accepts for int64; this was not tried against a live agent. The
@@ -1191,6 +1209,7 @@ struct json_options {  // applied by the json_formatter of a sink
     timestamp_format timestamp_style = timestamp_format::rfc3339_millis;  // or _micros, _nanos, epoch_millis
     spdlog::pattern_time_type time_type = spdlog::pattern_time_type::local;
     std::optional<std::string> eol;  // nullopt: spdlog's default
+    fields static_fields;            // written in every line, after the header fields; their keys are reserved
 };
 
 // The keys a field must not have in a line of a sink with these options, in the order of the line. The error key,

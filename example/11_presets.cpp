@@ -47,11 +47,11 @@ int main()
     // Elastic Common Schema. The presets leave the call site off; this also writes it, as log.origin.*.
     auto ecs = jspdlog::presets::ecs();
     ecs.source_key = "source";
+    // Fields that belong to the deployment are written in every line of the sink, third-party lines included.
+    ecs.static_fields = {"ecs.version", "8.11.0", "service.name", "orders"};
     const jspdlog::json_logger ecs_logger("app", sink, ecs);
-    // Fields that belong to every line are bound once.
-    const jspdlog::json_logger ecs_service = ecs_logger.with({"ecs.version", "8.11.0", "service.name", "orders"});
-    ecs_service.info({"user", 42}, "order placed");
-    log_failure(ecs_service);
+    ecs_logger.info({"user", 42}, "order placed");
+    log_failure(ecs_logger);
 
     // OpenTelemetry log data model, as read by a collector's filelog receiver.
     const jspdlog::json_logger otel_logger("app", sink, jspdlog::presets::otel());

@@ -22,15 +22,16 @@
  * ready-made sink, and jspdlog/nlohmann.h makes nlohmann::json a field value.
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
- * fields and the message. A json_logger hands it the fields and the message in a payload that starts with a random,
- * process-wide token, and the formatter recognizes that token. Any other payload, such as a message logged directly on
- * the underlying spdlog::logger, by a macro or by third-party code, is escaped into the message field. The json_options
- * belong to a sink: only its json_formatter applies them, and where the fields need a key from them, as in an exception
- * object, the payload holds a marker that the formatter replaces. So every line that a json_formatter writes is one
- * valid JSON object, whoever logged it, and valid UTF-8: invalid bytes in any string follow JSPDLOG_UTF8_POLICY, which
- * replaces them by default. install_json_formatter gives the same guarantee to loggers and sinks that jspdlog does not
- * wrap. A sink that writes the raw payload instead of the formatted line shows the payload protocol, which is not JSON.
- * Logging calls do not throw: a formatting error goes to the spdlog error handler, as in spdlog.
+ * static fields of its options, the fields of the call and the message. A json_logger hands it the fields and the
+ * message in a payload that starts with a random, process-wide token, and the formatter recognizes that token. Any
+ * other payload, such as a message logged directly on the underlying spdlog::logger, by a macro or by third-party code,
+ * is escaped into the message field. The json_options belong to a sink: only its json_formatter applies them, and where
+ * the fields need a key from them, as in an exception object, the payload holds a marker that the formatter replaces.
+ * So every line that a json_formatter writes is one valid JSON object, whoever logged it, and valid UTF-8: invalid
+ * bytes in any string follow JSPDLOG_UTF8_POLICY, which replaces them by default. install_json_formatter gives the same
+ * guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes the raw payload instead of the
+ * formatted line shows the payload protocol, which is not JSON. Logging calls do not throw: a formatting error goes to
+ * the spdlog error handler, as in spdlog.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -2070,7 +2071,7 @@ void call(json_writer &w, const T &v)
 template <typename T>
 inline constexpr bool has_adl_serialize_v = decltype(serialize_adl::detect<T>(0))::value;
 
-/** @brief Gives the functions below the private members of json_writer. */
+/** @brief Gives the functions of the header the private members of json_writer and fields. */
 struct writer_access
 {
     /** @brief Writes text that is already valid JSON. */
@@ -2108,6 +2109,18 @@ struct writer_access
     static bool marked(const json_writer &w) noexcept { return w.marked_; }
     /** @brief Creates a writer that appends to spdlog's buffer, with key markers. */
     static json_writer to_buffer(spdlog::memory_buf_t &out) noexcept { return {out, 0}; }
+    /** @brief Appends the raw keys of fields, in their order. */
+    static void append_keys(const fields &f, std::vector<std::string> &keys)
+    {
+        for (const fields::entry &e : f.entries_)
+        {
+            keys.emplace_back(f.key_of_(e));
+        }
+    }
+    /** @brief The serialized fields, each entry starting with a comma. */
+    static std::string_view text(const fields &f) noexcept { return f.text_; }
+    /** @brief Whether the text may hold key markers. */
+    static bool marked(const fields &f) noexcept { return f.marked_; }
 };
 
 /** @brief Multiplies by a positive factor, stopping at the limits of the type instead of overflowing. */
@@ -2711,9 +2724,9 @@ void json_writer::value(const T &v)
  * duplicates when the formatter is created.
  *
  * The key members control the header fields, which always appear in this order: timestamp, logger, level, severity,
- * process, thread, source. They are followed by the fields and then the message. A string renames a field and an empty
- * optional leaves it out. Keys are escaped, so any text is safe. With every optional field left out, a line holds only
- * the fields and the message.
+ * process, thread, source. They are followed by the static_fields, the fields and then the message. A string renames a
+ * field and an empty optional leaves it out. Keys are escaped, so any text is safe. With every optional field left out
+ * and no static fields, a line holds only the fields and the message.
  */
 struct json_options
 {
@@ -2789,6 +2802,21 @@ struct json_options
      * single LF for portable JSON-lines files, or an empty string for sinks that frame messages themselves.
      */
     std::optional<std::string> eol;
+
+    /**
+     * @brief Fields that the formatter writes in every line, after the header fields: also in lines of loggers that
+     * jspdlog does not wrap and in error reports made with these options.
+     *
+     * Use them for what belongs to the deployment and not to a request, such as ecs.version, service.name or host.name.
+     * Their keys are reserved keys, so a field of a line must not repeat one, and none may be a header, source, message
+     * or error key. An exception among the values has the exception keys of these options.
+     *
+     * @code
+     * auto options = jspdlog::presets::ecs();
+     * options.static_fields = {"ecs.version", "8.11.0", "service.name", "checkout"};
+     * @endcode
+     */
+    fields static_fields;
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -2822,17 +2850,18 @@ inline void require_distinct(std::initializer_list<const std::string *> keys)
 }
 
 /**
- * @brief Rejects options that would write a key twice: among the keys of the line, inside the call site object and
- * inside an exception object.
+ * @brief Rejects options that would write a key twice: among the keys of the line, those of the static fields included,
+ * inside the call site object and inside an exception object.
  *
  * Keys are compared as given, before escaping. Level names, severity numbers and the line terminator may be anything.
+ * The static fields have distinct keys of their own, as every fields object does.
  */
 inline void validate(const json_options &o)
 {
     const auto enabled = [](const std::optional<std::string> &key) { return key ? &*key : nullptr; };
     const bool flat = o.source_key && o.source_flat;
     const bool object = o.source_key && !o.source_flat;
-    require_distinct({
+    const std::initializer_list<const std::string *> line = {
         enabled(o.timestamp_key),
         enabled(o.logger_key),
         enabled(o.level_key),
@@ -2845,7 +2874,15 @@ inline void validate(const json_options &o)
         flat ? &o.source_function_key : nullptr,
         &o.message_key,
         &o.error_key,
-    });
+    };
+    require_distinct(line);
+    for (const std::string *key : line)
+    {
+        if (key != nullptr && o.static_fields.contains(*key))
+        {
+            duplicate_option_key(*key);
+        }
+    }
     if (object)
     {
         require_distinct({&o.source_file_key, &o.source_line_key, &o.source_function_key});
@@ -2857,7 +2894,8 @@ inline void validate(const json_options &o)
 
 /**
  * @brief The keys a field must not have in a line of a sink with these options, as they are given, in the order of the
- * line: the enabled header keys, the source key or the three call site keys with source_flat, and the message key.
+ * line: the enabled header keys, the source key or the three call site keys with source_flat, the keys of the static
+ * fields and the message key.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
@@ -2896,6 +2934,7 @@ inline void validate(const json_options &o)
     {
         add(options.source_key);
     }
+    detail::writer_access::append_keys(options.static_fields, keys);
     keys.push_back(options.message_key);
     return keys;
 }
@@ -2904,10 +2943,10 @@ inline void validate(const json_options &o)
  * @brief An spdlog formatter that renders every message as one JSON object.
  *
  * The line holds the header fields chosen in json_options, the call site if source_key is set (as an object, or as
- * three fields with source_flat), the fields of a json_logger call and the message. A payload written by a json_logger
- * is split into fields and message, and its key markers become the exception keys of these options, so a line follows
- * one set of options however many loggers share the sink. Any other payload is escaped whole into the message field, so
- * the line is valid JSON whoever logged it.
+ * three fields with source_flat), the static fields of the options, the fields of a json_logger call and the message. A
+ * payload written by a json_logger is split into fields and message, and its key markers become the exception keys of
+ * these options, so a line follows one set of options however many loggers share the sink. Any other payload is escaped
+ * whole into the message field, so the line is valid JSON whoever logged it.
  *
  * Debug builds check through JSPDLOG_ASSERT that no field of a line has one of the reserved_keys of these options, nor
  * the error key in a line with the exception of an exception call.
@@ -2929,8 +2968,8 @@ class json_formatter final : public spdlog::formatter
 public:
     /**
      * @brief Creates a formatter for the given options. Throws std::invalid_argument when they would write a key twice:
-     * among the header, source, message and error keys, among the call site object's keys, or among the exception
-     * object's keys.
+     * among the header, source, message and error keys and those of the static fields, among the call site object's
+     * keys, or among the exception object's keys.
      */
     explicit json_formatter(json_options options = {})
         : json_formatter(std::move(options), detail::process_token())
@@ -3002,6 +3041,13 @@ public:
             }
         }
 
+        if (!static_text_.empty())
+        {
+            std::string_view fields = static_text_;
+            drop_first_comma_(fields, first);
+            detail::append(dest, fields);
+        }
+
         const std::string_view payload = detail::view(msg.payload);
         const detail::parsed_payload parsed = detail::parse_payload(payload, token_);
         if (parsed.ours)
@@ -3069,6 +3115,18 @@ private:
         error_type_key_ = quote_key_(opts_.error_type_key);
         error_message_key_ = quote_key_(opts_.error_message_key);
         error_cause_key_ = quote_key_(opts_.error_cause_key);
+        // Once, so a line only appends the text. The marker keys must be ready.
+        const std::string_view static_fields = detail::writer_access::text(opts_.static_fields);
+        if (detail::writer_access::marked(opts_.static_fields))
+        {
+            detail::append_replacing_markers(static_text_, static_fields, [this](std::string_view marker) {
+                return key_for_marker_(marker);
+            });
+        }
+        else
+        {
+            static_text_ = static_fields;
+        }
         for (const std::string &key : reserved_keys(opts_))
         {
             std::string quoted;
@@ -3308,6 +3366,8 @@ private:
     std::string source_file_key_, source_line_key_, source_function_key_;
     /** @brief The exception keys, quoted and followed by a colon, which key markers stand for. */
     std::string error_key_, error_type_key_, error_message_key_, error_cause_key_;
+    /** @brief The static fields as written in a line, each entry starting with a comma. */
+    std::string static_text_;
     /**
      * @brief The keys of reserved_keys, quoted, which debug builds look for in the fields of a line. Stored in every
      * build, so the layout does not depend on NDEBUG.
@@ -3330,9 +3390,9 @@ private:
 /**
  * @brief Makes a logger that jspdlog does not wrap write JSON lines.
  *
- * Plain messages become {"message":"..."} with the header fields of the options. Use it on the default logger or on
- * third-party loggers. It replaces the formatter of every sink of the logger. Throws std::invalid_argument when the
- * options would write a key twice.
+ * Plain messages become {"message":"..."} with the header fields and the static fields of the options. Use it on the
+ * default logger or on third-party loggers. It replaces the formatter of every sink of the logger. Throws
+ * std::invalid_argument when the options would write a key twice.
  */
 inline void install_json_formatter(spdlog::logger &logger, const json_options &options = {})
 {
@@ -3350,10 +3410,10 @@ inline void install_json_formatter(spdlog::sinks::sink &sink, const json_options
  *
  * A preset is a function that returns a filled json_options, so change any member afterwards. Each one leaves the call
  * site off: set source_key to any text, or to the key the schema names, to turn it on. The exception of an exception
- * call goes under the key the schema uses for it, and every exception object has the member names of the schema. Bind
- * schema fields that are not per call, such as ecs.version, with json_logger::with. The trace context has a form per
- * schema too: ecs_trace_fields, gcp_trace_fields and datadog_trace_fields, while the keys of trace_fields are already
- * OpenTelemetry's.
+ * call goes under the key the schema uses for it, and every exception object has the member names of the schema. Put
+ * schema fields that are not per call, such as ecs.version, into static_fields, which every preset leaves empty. The
+ * trace context has a form per schema too: ecs_trace_fields, gcp_trace_fields and datadog_trace_fields, while the keys
+ * of trace_fields are already OpenTelemetry's.
  *
  * @code
  * auto options = jspdlog::presets::ecs();
@@ -3371,7 +3431,7 @@ using level_name_table = std::array<std::string, jspdlog::detail::LEVEL_COUNT>;
  * @brief Elastic Common Schema: @timestamp in UTC, log.level, log.logger, process.pid, process.thread.id, the call
  * site as log.origin.file.name, log.origin.file.line and log.origin.function, and exceptions under error with type and
  * message, which are error.type and error.message once Elasticsearch expands the dotted keys. ECS requires ecs.version
- * in every event; bind it with json_logger::with, since only you know which version your index templates use.
+ * in every event; set it in static_fields, since only you know which version your index templates use.
  */
 inline json_options ecs()
 {
@@ -4189,9 +4249,9 @@ private:
  * The function is the short name the compiler gives, which differs between compilers. A function that logs for its
  * caller records the caller's place with at.
  *
- * Lines list the header fields, the bound fields of outer and inner loggers, the fields of the call and then the
- * message. A key that appears again, in an inner logger or in a call, replaces the value and stays where it first
- * appeared.
+ * Lines list the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the fields
+ * of the call and then the message. A key that appears again, in an inner logger or in a call, replaces the value and
+ * stays where it first appeared.
  *
  * The options belong to the sinks. The constructors and adopt install a json_formatter with the given options on every
  * sink of the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a

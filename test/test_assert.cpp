@@ -240,6 +240,23 @@ TEST_CASE("assert: the error key of the sink is the one that is reserved", "[ass
     CHECK(failures().size() == 1);
 }
 
+TEST_CASE("assert: the keys of the static fields are reserved", "[assert]")
+{
+    failures().clear();
+    auto opts = test_support::deterministic_options();
+    opts.static_fields = {"service.name", "checkout", "a\"b", 1};
+    const fixture f("t", opts);
+
+    f.logger.info({"service", 1}, "x");
+    CHECK(failures().empty());
+    f.logger.with({"service.name", "other"}).info("x");
+    CHECK(failures().size() == 1);
+    f.logger.info({"a\"b", 2});
+    CHECK(failures().size() == 2);
+    f.logger.info(jspdlog::fields{"service.name", "other"});
+    CHECK(failures().size() == 3);
+}
+
 TEST_CASE("assert: flat call site keys are reserved instead of the source key", "[assert]")
 {
     failures().clear();

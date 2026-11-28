@@ -22,6 +22,7 @@
 #include <unistd.h>
 #endif
 
+using jspdlog::fields;
 using test_support::deterministic_options;
 using test_support::fixture;
 
@@ -554,6 +555,127 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
         opts.message_key = "a\"b";
         CHECK(reserved_keys(opts).back() == "a\"b");
     }
+}
+
+TEST_CASE("formatter: static fields are in every line, after the header fields", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.static_fields = {"service.name", "checkout", "replicas", 3};
+    const std::string static_text = R"("service.name":"checkout","replicas":3)";
+    const fixture f("t", opts);
+
+    SECTION("a json_logger, with and without fields and a message")
+    {
+        f.logger.info("x");
+        CHECK(f.last() == R"({"logger":"t","level":"info",)" + static_text + R"(,"message":"x"})");
+        f.logger.info({"k", 1});
+        CHECK(f.last() == R"({"logger":"t","level":"info",)" + static_text + R"(,"k":1})");
+    }
+    SECTION("before the bound fields, the exception and the fields of the call")
+    {
+        f.logger.with({"bound", 1}).error(std::runtime_error("boom"), {"call", 2}, "x");
+        CHECK(
+            f.last() == R"({"logger":"t","level":"error",)" + static_text +
+                            R"(,"bound":1,"error":{"type":"std::runtime_error","message":"boom"},"call":2,)"
+                            R"("message":"x"})"
+        );
+    }
+    SECTION("after the call site")
+    {
+        opts.source_key = "src";
+        const fixture with_source("t", opts);
+        with_source.logger.at(jspdlog::call_site::of("a.cpp", 3, "f")).info("x");
+        CHECK(
+            with_source.last() == R"({"logger":"t","level":"info","src":{"file":"a.cpp","line":3,"function":"f"},)" +
+                                      static_text + R"(,"message":"x"})"
+        );
+    }
+    SECTION("a plain spdlog logger with an installed formatter")
+    {
+        const auto sink = std::make_shared<test_support::capture_sink>();
+        const auto logger = test_support::make_plain_logger("plain", sink, opts);
+        logger->info("x");
+        CHECK(sink->last() == R"({"logger":"plain","level":"info",)" + static_text + R"(,"message":"x"})");
+    }
+    SECTION("an error report")
+    {
+        const auto sink = std::make_shared<test_support::capture_sink>();
+        jspdlog::install_json_formatter(*sink, opts);
+        jspdlog::error_report_options report;
+        report.sink = sink;
+        jspdlog::make_error_handler("t", report)("failed");
+        CHECK(sink->last() == R"({"logger":"t","level":"error",)" + static_text + R"(,"message":"failed"})");
+    }
+    SECTION("a clone of the formatter")
+    {
+        const jspdlog::json_formatter formatter(opts);
+        const auto copy = formatter.clone();
+        const spdlog::details::log_msg msg("t", jspdlog::level::info, "x");
+        spdlog::memory_buf_t buf;
+        copy->format(msg, buf);
+        CHECK(
+            std::string(buf.data(), buf.size()) ==
+            R"({"logger":"t","level":"info",)" + static_text + R"(,"message":"x"})" + "\n"
+        );
+    }
+}
+
+TEST_CASE("formatter: static fields alone start the line", "[formatter]")
+{
+    auto opts = no_header_options();
+    opts.static_fields = {"a", 1};
+    jspdlog::json_formatter formatter(opts);
+    CHECK(format_payload(formatter, "x") == "{\"a\":1,\"message\":\"x\"}\n");
+    CHECK(format_payload(formatter, payload_of('0', ",\"b\":2")) == "{\"a\":1,\"b\":2}\n");
+    CHECK(format_payload(formatter, payload_of('0', "")) == "{\"a\":1}\n");
+}
+
+TEST_CASE("formatter: an exception as a static value has the exception keys of the sink", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.error_type_key = "kind";
+    opts.error_message_key = "text";
+    opts.static_fields = {"started_after", std::runtime_error("crash"), "keys\"", fields{"e", std::runtime_error("x")}};
+    const fixture f("t", opts);
+    f.logger.info("x");
+    const std::string expected = std::string(R"({"logger":"t","level":"info",)") +
+                                 R"("started_after":{"kind":"std::runtime_error","text":"crash"},)"
+                                 R"("keys\"":{"e":{"kind":"std::runtime_error","text":"x"}},"message":"x"})";
+    CHECK(f.last() == expected);
+    CHECK(f.last().find('\x01') == std::string::npos);
+}
+
+TEST_CASE("formatter: a static field with a key of the line throws", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.source_key = "src";
+    for (const char *key : {"logger", "level", "src", "message", "error"})
+    {
+        INFO(key);
+        opts.static_fields.clear();
+        opts.static_fields.insert(key, 1);
+        CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    }
+    // Keys that are off, and the members of the call site object and of an exception object, are free.
+    opts.static_fields = {"timestamp", 1, "file", 2, "type", 3};
+    CHECK_NOTHROW(jspdlog::json_formatter(opts));
+    // With source_flat the three call site keys are keys of the line, and the text of source_key is not.
+    opts.source_flat = true;
+    CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    opts.static_fields = {"src", 1};
+    CHECK_NOTHROW(jspdlog::json_formatter(opts));
+}
+
+TEST_CASE("formatter: reserved_keys lists the keys of the static fields", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.static_fields = {"ecs.version", "8.11.0", "a\"b", 1};
+    const std::vector<std::string> expected{"logger", "level", "ecs.version", "a\"b", "message"};
+    CHECK(jspdlog::reserved_keys(opts) == expected);
+    CHECK(jspdlog::presets::ecs().static_fields.empty());
+    CHECK(jspdlog::presets::gcp().static_fields.empty());
+    CHECK(jspdlog::presets::datadog().static_fields.empty());
+    CHECK(jspdlog::presets::otel().static_fields.empty());
 }
 
 TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
