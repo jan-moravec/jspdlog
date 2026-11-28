@@ -155,7 +155,7 @@
 
 // Marks that the result of a member function refers to its object, so the compiler can warn where it outlives the
 // object. MSVC knows the attribute from Visual Studio 2022 17.7 on.
-#if defined(__clang__)
+#ifdef __clang__
 #define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
 #elif defined(_MSC_VER) && _MSC_VER >= 1937
 #define JSPDLOG_DETAIL_LIFETIMEBOUND [[msvc::lifetimebound]]
@@ -1767,6 +1767,7 @@ private:
     }
 
     template <typename K, typename V, typename... Rest>
+    // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward): the key is only viewed, through whatever it allows
     void insert_pairs_(K &&key, V &&value, Rest &&...rest)
     {
         static_assert(
