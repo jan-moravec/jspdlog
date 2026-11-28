@@ -10,14 +10,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
   or a start-up check can find a clash.
+
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
   MSVC can warn where its result is kept too long.
+
 - With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
   `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
 
+- `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
+
+- `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
+
 ### Changed
 
+- **Breaking:** `make_rotating_file_logger` takes a `rotating_options` in place of the two numbers: write
+  `make_rotating_file_logger(name, path, {max_size, max_files}, options)`.
+- **Behavior:** the stdout, stderr and rotating file factories report their logger's errors as JSON lines on standard
+  error, as `make_async_logger` does. Pass `factory_options` with `json_errors = false` to keep spdlog's handler.
 - **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
   is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
   goes after the bound fields and before the new fields of the call.

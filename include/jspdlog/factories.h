@@ -4,10 +4,11 @@
  *
  * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog and
  * no default logger or global thread pool is used, so everything lives exactly as long as the logger and its copies.
- * make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of one thread with spdlog v1 and
- * an async_sink with spdlog v2. The last copy of that logger writes what is queued and stops the thread. Like the
- * constructors of json_logger, every factory throws std::invalid_argument when its json_options would write a key
- * twice.
+ * Unless told otherwise, a factory's logger reports its errors as JSON lines on standard error, with the keys of its
+ * json_options. make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of one thread with
+ * spdlog v1 and an async_sink with spdlog v2. The last copy of that logger writes what is queued and stops the thread.
+ * Like the constructors of json_logger, every factory throws std::invalid_argument when its json_options would write a
+ * key twice.
  *
  * @code
  * #include <jspdlog/factories.h>
@@ -42,40 +43,113 @@
 namespace jspdlog
 {
 
+/** @brief Settings of the loggers made by the factories that write on the calling thread. */
+struct factory_options
+{
+    /**
+     * @brief Report the logger's errors, such as a failed write, as JSON lines on standard error through
+     * make_error_handler, with the keys of the logger's json_options. Otherwise spdlog's plain-text handler stays.
+     */
+    bool json_errors = true;
+};
+
+/** @brief When make_rotating_file_logger starts a new file, and how many old ones it keeps. */
+struct rotating_options
+{
+    /** @brief The size in bytes past which the file is rotated. spdlog throws for 0, so set it. */
+    std::size_t max_size = 0;
+    /** @brief The number of old files kept besides the current one, numbered from 1, the newest. */
+    std::size_t max_files = 0;
+    /** @brief Whether a file that exists is rotated when the logger is made, so each run starts an empty one. */
+    bool rotate_on_open = false;
+};
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
+
+/**
+ * @brief The error handler of a factory's logger: JSON lines on standard error with the keys of the logger's options.
+ * Empty when json_errors is off. Throws std::invalid_argument when the options would write a key twice.
+ */
+inline spdlog::err_handler
+factory_error_handler(const std::string &logger_name, const json_options &options, bool json_errors)
+{
+    if (!json_errors)
+    {
+        return {};
+    }
+    error_report_options report;
+    report.format = options;
+    return make_error_handler(logger_name, std::move(report));
+}
+
+/** @brief Installs the handler of factory_error_handler, and keeps spdlog's own handler when it is empty. */
+inline void install_error_handler(spdlog::logger &logger, spdlog::err_handler handler)
+{
+    if (handler)
+    {
+        logger.set_error_handler(std::move(handler));
+    }
+}
+
+/** @brief A json_logger on one sink that writes on the calling thread. */
+inline json_logger
+make_sync_logger(std::string name, spdlog::sink_ptr sink, const json_options &options, const factory_options &factory)
+{
+    spdlog::err_handler on_error = factory_error_handler(name, options, factory.json_errors);
+    json_logger logger(std::move(name), std::move(sink), options);
+    install_error_handler(*logger.spdlog_logger(), std::move(on_error));
+    return logger;
+}
+
+} // namespace detail
+
 /**
  * @brief A logger writing JSON lines to standard output, through spdlog's thread-safe stdout sink.
  *
  * The sink has no colors, because a JSON line has no range to color.
  */
-[[nodiscard]] inline json_logger make_stdout_logger(std::string name, const json_options &options = {})
+[[nodiscard]] inline json_logger
+make_stdout_logger(std::string name, const json_options &options = {}, const factory_options &factory = {})
 {
-    return {std::move(name), std::make_shared<spdlog::sinks::stdout_sink_mt>(), options};
+    return detail::make_sync_logger(
+        std::move(name), std::make_shared<spdlog::sinks::stdout_sink_mt>(), options, factory
+    );
 }
 
 /** @brief A logger writing JSON lines to standard error, through spdlog's thread-safe stderr sink. */
-[[nodiscard]] inline json_logger make_stderr_logger(std::string name, const json_options &options = {})
+[[nodiscard]] inline json_logger
+make_stderr_logger(std::string name, const json_options &options = {}, const factory_options &factory = {})
 {
-    return {std::move(name), std::make_shared<spdlog::sinks::stderr_sink_mt>(), options};
+    return detail::make_sync_logger(
+        std::move(name), std::make_shared<spdlog::sinks::stderr_sink_mt>(), options, factory
+    );
 }
 
 /**
- * @brief A logger writing JSON lines to a file that is rotated when it would grow past max_size bytes.
+ * @brief A logger writing JSON lines to a file that is rotated when it would grow past rotation.max_size bytes.
  *
- * The sink is thread-safe and keeps max_files old files besides the current one, numbered from 1, the newest. It
- * creates missing directories and appends to an existing file. Like spdlog's sink it throws spdlog::spdlog_ex when the
- * file cannot be opened or max_size is 0.
+ * The sink is thread-safe and keeps rotation.max_files old files besides the current one. It creates missing
+ * directories and appends to an existing file, unless rotate_on_open rotates it first. Like spdlog's sink it throws
+ * spdlog::spdlog_ex when the file cannot be opened or max_size is 0.
+ *
+ * @code
+ * const auto logger = jspdlog::make_rotating_file_logger("app", "app.log", {10 * 1024 * 1024, 5});
+ * @endcode
  */
 [[nodiscard]] inline json_logger make_rotating_file_logger(
     std::string name,
     const spdlog::filename_t &path,
-    std::size_t max_size,
-    std::size_t max_files,
-    const json_options &options = {}
+    const rotating_options &rotation,
+    const json_options &options = {},
+    const factory_options &factory = {}
 )
 {
-    return {
-        std::move(name), std::make_shared<spdlog::sinks::rotating_file_sink_mt>(path, max_size, max_files), options
-    };
+    auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+        path, rotation.max_size, rotation.max_files, rotation.rotate_on_open
+    );
+    return detail::make_sync_logger(std::move(name), std::move(sink), options, factory);
 }
 
 /** @brief What a logging call does when the queue of an asynchronous logger is full. */
@@ -207,13 +281,7 @@ struct owned_async_logger
         throw std::invalid_argument("jspdlog: the queue of an async logger holds at most 250000 lines with spdlog v2");
     }
 #endif
-    spdlog::err_handler on_error;
-    if (async.json_errors)
-    {
-        error_report_options report;
-        report.format = options;
-        on_error = make_error_handler(name, std::move(report));
-    }
+    const spdlog::err_handler on_error = detail::factory_error_handler(name, options, async.json_errors);
 
 #if JSPDLOG_SPDLOG_V2
     spdlog::sinks::async_sink::config config;
@@ -223,11 +291,8 @@ struct owned_async_logger
     // Errors of the sinks are raised on the worker thread, which has a handler of its own.
     config.custom_err_handler = on_error;
     json_logger logger(std::move(name), std::make_shared<spdlog::sinks::async_sink>(std::move(config)), options);
-    if (on_error)
-    {
-        // Errors on the calling thread, such as a serializer that throws, go to the logger's handler.
-        logger.spdlog_logger()->set_error_handler(std::move(on_error));
-    }
+    // Errors on the calling thread, such as a serializer that throws, go to the logger's handler.
+    detail::install_error_handler(*logger.spdlog_logger(), on_error);
     return logger;
 #else
     const auto policy = detail::to_spdlog_policy<spdlog::async_overflow_policy>(async.overflow);
@@ -235,10 +300,7 @@ struct owned_async_logger
     owner->pool = std::make_shared<spdlog::details::thread_pool>(async.queue_size, std::size_t{1});
     owner->logger =
         std::make_shared<spdlog::async_logger>(std::move(name), sinks.begin(), sinks.end(), owner->pool, policy);
-    if (on_error)
-    {
-        owner->logger->set_error_handler(std::move(on_error));
-    }
+    detail::install_error_handler(*owner->logger, on_error);
     // The aliasing constructor: the pointer is the logger, and holding it keeps the whole owner alive.
     const std::shared_ptr<spdlog::logger> handle(owner, owner->logger.get());
     return json_logger::adopt(handle, options);

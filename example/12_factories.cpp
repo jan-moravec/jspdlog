@@ -14,9 +14,13 @@ int main()
     const auto errors = jspdlog::make_stderr_logger("app");
     errors.warn("this line goes to standard error");
 
+    // Every factory reports its logger's errors as JSON lines on standard error; factory_options switches that off.
     constexpr std::size_t BYTES_PER_MEGABYTE = 1024 * 1024;
-    const auto file =
-        jspdlog::make_rotating_file_logger("app", "example_12_rotating.log", 10 * BYTES_PER_MEGABYTE, /*max_files=*/5);
+    jspdlog::rotating_options rotation;
+    rotation.max_size = 10 * BYTES_PER_MEGABYTE;
+    rotation.max_files = 5;
+    rotation.rotate_on_open = true; // each run starts with an empty file
+    const auto file = jspdlog::make_rotating_file_logger("app", "example_12_rotating.log", rotation);
     file.info("written to a file");
 
     // A worker thread owned by this logger writes to the sinks. When the last copy of the logger goes away, here at the
