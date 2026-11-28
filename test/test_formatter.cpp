@@ -22,6 +22,7 @@
 #include <unistd.h>
 #endif
 
+using jspdlog::fields;
 using test_support::deterministic_options;
 using test_support::fixture;
 
@@ -447,7 +448,19 @@ TEST_CASE("formatter: key markers become the exception keys of the sink", "[form
     const std::string expected = R"({"E":{"T\"":1,"M":2,"C":{"T\"":3}}})"
                                  "\n";
     CHECK(format_payload(formatter, payload_of('1', fields)) == expected);
-    CHECK(format_payload(formatter, payload_of('3', fields)) == expected);
+}
+
+TEST_CASE("formatter: a payload with flags it does not know is foreign", "[formatter]")
+{
+    jspdlog::json_formatter formatter(no_header_options());
+    for (const char flags : {'2', '3', 'f'})
+    {
+        const std::string payload = payload_of(flags, ",\"a\":1");
+        std::string expected = R"({"message":)";
+        jspdlog::detail::append_json_quoted(expected, payload);
+        expected += "}\n";
+        CHECK(format_payload(formatter, payload) == expected);
+    }
 }
 
 TEST_CASE("formatter: markers are not replaced in a payload without the flag", "[formatter]")
@@ -465,89 +478,273 @@ TEST_CASE("formatter: a damaged payload with the real token does not break the f
     SECTION("a marker cut short at the end of the fields")
     {
         const std::string fields = ",\"a\":1,\x01";
-        for (const char flags : {'1', '2', '3'})
-        {
-            CHECK(format_payload(formatter, payload_of(flags, fields)) == "{\"a\":1,\x01}\n");
-        }
+        CHECK(format_payload(formatter, payload_of('1', fields)) == "{\"a\":1,\x01}\n");
     }
     SECTION("an unknown marker letter")
     {
         const std::string fields = ",\x01Z1,\x01"
                                    "E2";
         CHECK(format_payload(formatter, payload_of('1', fields)) == "{\x01Z1,\"E\":2}\n");
-        CHECK(format_payload(formatter, payload_of('3', fields)) == "{\x01Z1,\"E\":2}\n");
     }
     SECTION("fields that end inside a key or a value")
     {
         for (const std::string fields :
              {",", ",\"", ",\"a", ",\"a\"", ",\"a\":", R"(,"a":"b)", R"(,"a":"b\)", R"(,"a":[{"b":1)", ",\x01"})
         {
-            for (const char flags : {'0', '1', '2', '3'})
+            for (const char flags : {'0', '1'})
             {
                 CHECK(format_payload(formatter, payload_of(flags, fields)) == "{" + fields.substr(1) + "}\n");
             }
         }
     }
-    SECTION("damaged fields next to the error key keep their order")
-    {
-        // The error key appears, so the fields are walked. The walk cannot finish, and nothing moves.
-        for (const std::string tail : {",", ",x", ",x:1", ",\x01", ",\"a\"", ",\"a\":", ",\"a\":[1"})
-        {
-            std::string fields = ",\x01"
-                                 "E2,\"E\":1";
-            fields.append(tail);
-            std::string expected = R"({"E":2,"E":1)";
-            expected.append(tail).append("}\n");
-            CHECK(format_payload(formatter, payload_of('3', fields)) == expected);
-        }
-    }
-    SECTION("another marker where a key stands")
-    {
-        const std::string fields = ",\x01"
-                                   "T1,\"E\":0,\x01"
-                                   "E2";
-        // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
-        const std::string expected = R"({"T\"":1,"E":2})"
-                                     "\n";
-        CHECK(format_payload(formatter, payload_of('3', fields)) == expected);
-    }
-    SECTION("an exception flag without an exception")
-    {
-        const std::string fields = R"(,"E":1,"E":2)";
-        CHECK(format_payload(formatter, payload_of('3', fields)) == "{\"E\":1,\"E\":2}\n");
-    }
     SECTION("no fields")
     {
-        CHECK(format_payload(formatter, payload_of('3', "")) == "{}\n");
+        CHECK(format_payload(formatter, payload_of('1', "")) == "{}\n");
     }
 }
 
-TEST_CASE("formatter: the exception is the only field under the error key", "[formatter]")
+TEST_CASE("formatter: the exception stays at its position", "[formatter]")
 {
     jspdlog::json_formatter formatter(renamed_exception_keys());
-    const std::string error = ",\x01"
-                              "E9";
-    const auto line = [&](const std::string &fields) { return format_payload(formatter, payload_of('3', fields)); };
-
-    CHECK(line(",\"a\":1" + error + ",\"b\":2") == "{\"a\":1,\"E\":9,\"b\":2}\n");
-    // It moves to the first other field with the key, whether that comes before or after it.
-    CHECK(line(",\"E\":1,\"a\":2" + error) == "{\"E\":9,\"a\":2}\n");
-    CHECK(line(error + ",\"a\":2,\"E\":1,\"b\":3") == "{\"a\":2,\"E\":9,\"b\":3}\n");
-    CHECK(line(",\"E\":1,\"E\":2" + error + ",\"E\":3,\"z\":4") == "{\"E\":9,\"z\":4}\n");
-    // Only top-level keys count, whatever the values hold, including raw JSON with white space.
-    const std::string raw = R"(,"a": [ 1, "]", {"E": 2} ] ,"b":",\"E\":3" ,"c": true )";
-    std::string field_after = raw;
-    field_after.append(error).append(R"(,"E":0)");
-    std::string field_before = raw;
-    field_before.append(R"(,"E":0)").append(error);
+    // The key of the exception appears inside values only, whatever they hold, raw JSON with white space included.
+    const std::string values = R"(,"a": [ 1, "]", {"E": 2} ] ,"b":",\"E\":3" )";
+    std::string fields = values;
+    fields.append(
+        ",\x01"
+        "E9,\"c\":true"
+    );
     std::string expected = "{";
-    expected.append(raw, 1).append(",\"E\":9}\n");
-    CHECK(line(field_after) == expected);
-    CHECK(line(field_before) == expected);
-    // With the key only inside values, the exception stays where it is.
-    std::string nested_only = raw;
-    nested_only.append(error);
-    CHECK(line(nested_only) == expected);
+    expected.append(values, 1).append(",\"E\":9,\"c\":true}\n");
+    CHECK(format_payload(formatter, payload_of('1', fields)) == expected);
+}
+
+TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[formatter]")
+{
+    using keys = std::vector<std::string>;
+    using jspdlog::reserved_keys;
+    jspdlog::json_options opts;
+    CHECK(reserved_keys(opts) == keys{"timestamp", "logger", "level", "process", "thread", "message"});
+
+    SECTION("the source object, whose members are not keys of the line")
+    {
+        opts.severity_key = "severity";
+        opts.source_key = "src";
+        const keys expected{"timestamp", "logger", "level", "severity", "process", "thread", "src", "message"};
+        CHECK(reserved_keys(opts) == expected);
+    }
+    SECTION("the flat call site, which does not use the text of source_key")
+    {
+        opts.source_key = "src";
+        opts.source_flat = true;
+        const keys flat{"timestamp", "logger", "level", "process", "thread", "file", "line", "function", "message"};
+        CHECK(reserved_keys(opts) == flat);
+        opts.source_key = std::nullopt; // the call site is off
+        CHECK(reserved_keys(opts) == keys{"timestamp", "logger", "level", "process", "thread", "message"});
+    }
+    SECTION("keys left out")
+    {
+        opts.timestamp_key = std::nullopt;
+        opts.logger_key = std::nullopt;
+        opts.level_key = std::nullopt;
+        opts.process_key = std::nullopt;
+        opts.thread_key = std::nullopt;
+        CHECK(reserved_keys(opts) == keys{"message"});
+    }
+    SECTION("keys are given as they are, not quoted")
+    {
+        opts.message_key = "a\"b";
+        CHECK(reserved_keys(opts).back() == "a\"b");
+    }
+}
+
+TEST_CASE("formatter: static fields are in every line, after the header fields", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.static_fields = {"service.name", "checkout", "replicas", 3};
+    const std::string static_text = R"("service.name":"checkout","replicas":3)";
+    const fixture f("t", opts);
+
+    SECTION("a json_logger, with and without fields and a message")
+    {
+        f.logger.info("x");
+        CHECK(f.last() == R"({"logger":"t","level":"info",)" + static_text + R"(,"message":"x"})");
+        f.logger.info({"k", 1});
+        CHECK(f.last() == R"({"logger":"t","level":"info",)" + static_text + R"(,"k":1})");
+    }
+    SECTION("before the bound fields, the exception and the fields of the call")
+    {
+        f.logger.with({"bound", 1}).error(std::runtime_error("boom"), {"call", 2}, "x");
+        CHECK(
+            f.last() == R"({"logger":"t","level":"error",)" + static_text +
+                            R"(,"bound":1,"error":{"type":"std::runtime_error","message":"boom"},"call":2,)"
+                            R"("message":"x"})"
+        );
+    }
+    SECTION("after the call site")
+    {
+        opts.source_key = "src";
+        const fixture with_source("t", opts);
+        with_source.logger.at(jspdlog::call_site::of("a.cpp", 3, "f")).info("x");
+        CHECK(
+            with_source.last() == R"({"logger":"t","level":"info","src":{"file":"a.cpp","line":3,"function":"f"},)" +
+                                      static_text + R"(,"message":"x"})"
+        );
+    }
+    SECTION("a plain spdlog logger with an installed formatter")
+    {
+        const auto sink = std::make_shared<test_support::capture_sink>();
+        const auto logger = test_support::make_plain_logger("plain", sink, opts);
+        logger->info("x");
+        CHECK(sink->last() == R"({"logger":"plain","level":"info",)" + static_text + R"(,"message":"x"})");
+    }
+    SECTION("an error report")
+    {
+        const auto sink = std::make_shared<test_support::capture_sink>();
+        jspdlog::install_json_formatter(*sink, opts);
+        jspdlog::error_report_options report;
+        report.sink = sink;
+        jspdlog::make_error_handler("t", report)("failed");
+        CHECK(sink->last() == R"({"logger":"t","level":"error",)" + static_text + R"(,"message":"failed"})");
+    }
+    SECTION("a clone of the formatter")
+    {
+        const jspdlog::json_formatter formatter(opts);
+        const auto copy = formatter.clone();
+        const spdlog::details::log_msg msg("t", jspdlog::level::info, "x");
+        spdlog::memory_buf_t buf;
+        copy->format(msg, buf);
+        CHECK(
+            std::string(buf.data(), buf.size()) ==
+            R"({"logger":"t","level":"info",)" + static_text + R"(,"message":"x"})" + "\n"
+        );
+    }
+}
+
+TEST_CASE("formatter: static fields alone start the line", "[formatter]")
+{
+    auto opts = no_header_options();
+    opts.static_fields = {"a", 1};
+    jspdlog::json_formatter formatter(opts);
+    CHECK(format_payload(formatter, "x") == "{\"a\":1,\"message\":\"x\"}\n");
+    CHECK(format_payload(formatter, payload_of('0', ",\"b\":2")) == "{\"a\":1,\"b\":2}\n");
+    CHECK(format_payload(formatter, payload_of('0', "")) == "{\"a\":1}\n");
+}
+
+TEST_CASE("formatter: an exception as a static value has the exception keys of the sink", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.error_type_key = "kind";
+    opts.error_message_key = "text";
+    opts.static_fields = {"started_after", std::runtime_error("crash"), "keys\"", fields{"e", std::runtime_error("x")}};
+    const fixture f("t", opts);
+    f.logger.info("x");
+    const std::string expected = std::string(R"({"logger":"t","level":"info",)") +
+                                 R"("started_after":{"kind":"std::runtime_error","text":"crash"},)"
+                                 R"("keys\"":{"e":{"kind":"std::runtime_error","text":"x"}},"message":"x"})";
+    CHECK(f.last() == expected);
+    CHECK(f.last().find('\x01') == std::string::npos);
+}
+
+TEST_CASE("formatter: a static field with a key of the line throws", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.source_key = "src";
+    for (const char *key : {"logger", "level", "src", "message", "error"})
+    {
+        INFO(key);
+        opts.static_fields.clear();
+        opts.static_fields.insert(key, 1);
+        CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    }
+    // Keys that are off, and the members of the call site object and of an exception object, are free.
+    opts.static_fields = {"timestamp", 1, "file", 2, "type", 3};
+    CHECK_NOTHROW(jspdlog::json_formatter(opts));
+    // With source_flat the three call site keys are keys of the line, and the text of source_key is not.
+    opts.source_flat = true;
+    CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    opts.static_fields = {"src", 1};
+    CHECK_NOTHROW(jspdlog::json_formatter(opts));
+}
+
+TEST_CASE("formatter: reserved_keys lists the keys of the static fields", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.static_fields = {"ecs.version", "8.11.0", "a\"b", 1};
+    const std::vector<std::string> expected{"logger", "level", "ecs.version", "a\"b", "message"};
+    CHECK(jspdlog::reserved_keys(opts) == expected);
+    CHECK(jspdlog::presets::ecs().static_fields.empty());
+    CHECK(jspdlog::presets::gcp().static_fields.empty());
+    CHECK(jspdlog::presets::datadog().static_fields.empty());
+    CHECK(jspdlog::presets::otel().static_fields.empty());
+}
+
+TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
+{
+    using keys = std::vector<std::string>;
+    using jspdlog::reserved_keys;
+
+    auto ecs = jspdlog::presets::ecs();
+    const keys ecs_plain{"@timestamp", "log.logger", "log.level", "process.pid", "process.thread.id", "message"};
+    CHECK(reserved_keys(ecs) == ecs_plain);
+    ecs.source_key = "source";
+    const keys ecs_source{
+        "@timestamp",
+        "log.logger",
+        "log.level",
+        "process.pid",
+        "process.thread.id",
+        "log.origin.file.name",
+        "log.origin.file.line",
+        "log.origin.function",
+        "message",
+    };
+    CHECK(reserved_keys(ecs) == ecs_source);
+
+    auto gcp = jspdlog::presets::gcp();
+    CHECK(reserved_keys(gcp) == keys{"time", "logger", "severity", "process", "thread", "message"});
+    gcp.source_key = "logging.googleapis.com/sourceLocation";
+    const keys gcp_source{
+        "time",
+        "logger",
+        "severity",
+        "process",
+        "thread",
+        "logging.googleapis.com/sourceLocation",
+        "message",
+    };
+    CHECK(reserved_keys(gcp) == gcp_source);
+
+    auto datadog = jspdlog::presets::datadog();
+    CHECK(reserved_keys(datadog) == keys{"timestamp", "logger.name", "status", "logger.thread_name", "message"});
+    datadog.source_key = "source";
+    const keys datadog_source{"timestamp", "logger.name", "status", "logger.thread_name", "source", "message"};
+    CHECK(reserved_keys(datadog) == datadog_source);
+
+    auto otel = jspdlog::presets::otel();
+    const keys otel_plain{
+        "timestamp",
+        "logger",
+        "severity_text",
+        "severity_number",
+        "process.pid",
+        "thread.id",
+        "body",
+    };
+    CHECK(reserved_keys(otel) == otel_plain);
+    otel.source_key = "source";
+    const keys otel_source{
+        "timestamp",
+        "logger",
+        "severity_text",
+        "severity_number",
+        "process.pid",
+        "thread.id",
+        "code.file.path",
+        "code.line.number",
+        "code.function.name",
+        "body",
+    };
+    CHECK(reserved_keys(otel) == otel_source);
 }
 
 TEST_CASE("formatter: the field scanner reads whole fields and stops at anything else", "[formatter]")

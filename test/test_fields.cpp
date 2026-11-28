@@ -1,5 +1,7 @@
 #include <jspdlog/jspdlog.h>
 
+#include "test_support.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
@@ -74,6 +76,64 @@ TEST_CASE("fields: keys and strings are escaped", "[fields]")
     const std::string backslash = R"({"a\\b":1})";
     CHECK(fields{"a\\b", 1}.to_json() == backslash);
     CHECK(fields{std::string_view{"sv"}, 1}.to_json() == R"({"sv":1})");
+}
+
+TEST_CASE("fields: a char array key ends at its first null character or at its end", "[fields]")
+{
+    // Buffers filled at run time, which need not hold a null character. AddressSanitizer reports a read past them.
+    // NOLINTBEGIN(misc-const-correctness)
+    char unterminated[4] = {'a', 'b', 'c', 'd'};
+    char early[8] = {'a', 'b', '\0', 'c', 'd', 'e', 'f', 'g'};
+    char padded[8] = {'a', 'b'};
+    char escaped[3] = {'a', '"', 'b'};
+    // NOLINTEND(misc-const-correctness)
+
+    SECTION("in a braced list")
+    {
+        const test_support::fixture f;
+        f.logger.info({unterminated, 1, early, 2});
+        CHECK(f.last() == R"({"logger":"t","level":"info","abcd":1,"ab":2})");
+        f.logger.info({padded, 1, escaped, 2});
+        const std::string expected = R"({"logger":"t","level":"info","ab":1,"a\"b":2})"; // MSVC quirk
+        CHECK(f.last() == expected);
+    }
+    SECTION("in a fields object")
+    {
+        CHECK(fields{unterminated, 1}.to_json() == R"({"abcd":1})");
+        CHECK(fields{early, 1}.to_json() == R"({"ab":1})");
+        CHECK(fields{padded, 1, "n", 2}.to_json() == R"({"ab":1,"n":2})");
+        const std::string expected = R"({"a\"b":1})"; // outside CHECK(): MSVC raw-literal quirk
+        CHECK(fields{escaped, 1}.to_json() == expected);
+        const fields two{"k", 0, unterminated, 1};
+        CHECK(two.contains("abcd"));
+        CHECK(two.to_json() == R"({"k":0,"abcd":1})");
+    }
+    SECTION("in insert and contains")
+    {
+        fields f;
+        f.insert(unterminated, 1);
+        f.insert(early, 2);
+        f.insert(padded, 3);
+        CHECK(f.contains(unterminated));
+        CHECK(f.contains(early));
+        CHECK(f.to_json() == R"({"abcd":1,"ab":3})");
+    }
+    SECTION("in a serializer")
+    {
+        std::string out;
+        jspdlog::json_writer w(out);
+        w.begin_object();
+        w.key(unterminated);
+        w.value(1);
+        w.member(early, 2);
+        w.end_object();
+        CHECK(out == R"({"abcd":1,"ab":2})");
+    }
+    SECTION("a literal is its text")
+    {
+        const char literal[] = "key";
+        CHECK(fields{literal, 1}.to_json() == R"({"key":1})");
+    }
 }
 
 TEST_CASE("fields: text beyond the 4 GiB of the payload protocol is rejected", "[fields]")

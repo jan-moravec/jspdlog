@@ -2,10 +2,12 @@
 
 #include "test_support.h"
 
+#include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/ostream_sink.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -128,6 +130,33 @@ TEST_CASE("json_logger: logging through a const reference", "[json_logger]")
     CHECK(f.last() == R"({"logger":"t","level":"info","k":1,"message":"const ref"})");
     logger.log(jspdlog::level::warn, std::string{"value"});
     CHECK(f.last() == R"({"logger":"t","level":"warning","message":"value"})");
+}
+
+namespace
+{
+
+// Counts the flushes that reach the sink.
+class flush_counting_sink final : public spdlog::sinks::base_sink<std::mutex>
+{
+public:
+    int flushes = 0;
+
+protected:
+    void sink_it_(const spdlog::details::log_msg & /*msg*/) override {}
+    void flush_() override { ++flushes; }
+};
+
+} // namespace
+
+TEST_CASE("json_logger: flushing through a const reference", "[json_logger]")
+{
+    const auto sink = std::make_shared<flush_counting_sink>();
+    const jspdlog::json_logger logger("t", sink);
+    logger.flush();
+    CHECK(sink->flushes == 1);
+
+    const jspdlog::json_logger null;
+    null.flush();
 }
 
 static_assert(std::is_nothrow_default_constructible_v<jspdlog::json_logger>);

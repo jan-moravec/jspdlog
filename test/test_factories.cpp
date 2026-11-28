@@ -216,6 +216,21 @@ std::vector<std::string> read_lines(const std::filesystem::path &path)
     return lines;
 }
 
+// What reaches standard error when a logger fails to write: a failing sink replaces the sinks of the logger that make
+// returns.
+template <typename Make>
+std::string report_of_failing_sink(const Make &make)
+{
+    stderr_capture capture;
+    {
+        const jspdlog::json_logger logger = make();
+        auto &sinks = logger.spdlog_logger()->sinks();
+        sinks.assign(1, std::make_shared<failing_sink>());
+        CHECK_NOTHROW(logger.info("line"));
+    }
+    return capture.finish();
+}
+
 // The line of logger "app" with deterministic options for info({"n", n}, "line").
 std::string numbered_line(int n)
 {
@@ -264,7 +279,7 @@ TEST_CASE("factories: the rotating file logger writes JSON lines and rotates", "
     const std::string base = (dir.path() / "app.log").string();
     {
         // Each line is longer than half of max_size, so every line after the first starts a new file.
-        const auto logger = jspdlog::make_rotating_file_logger("app", base, 64, 5, deterministic_options());
+        const auto logger = jspdlog::make_rotating_file_logger("app", base, {64, 5}, deterministic_options());
         for (int i = 0; i < 3; ++i)
         {
             logger.info({"n", i}, "line");
@@ -274,6 +289,80 @@ TEST_CASE("factories: the rotating file logger writes JSON lines and rotates", "
     CHECK(read_lines(dir.path() / "app.1.log") == std::vector<std::string>{numbered_line(1)});
     CHECK(read_lines(dir.path() / "app.2.log") == std::vector<std::string>{numbered_line(0)});
     CHECK_FALSE(std::filesystem::exists(dir.path() / "app.3.log"));
+}
+
+TEST_CASE("factories: rotate_on_open rotates a file that exists when the logger is made", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    constexpr std::size_t MAX_SIZE = 1024 * 1024;
+    const auto write = [&](int n, bool rotate_on_open) {
+        jspdlog::rotating_options rotation{MAX_SIZE, 2};
+        rotation.rotate_on_open = rotate_on_open;
+        const auto logger = jspdlog::make_rotating_file_logger("app", base, rotation, deterministic_options());
+        logger.info({"n", n}, "line");
+    };
+
+    write(0, false);
+    write(1, false); // appends
+    CHECK(read_lines(dir.path() / "app.log") == std::vector<std::string>{numbered_line(0), numbered_line(1)});
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "app.1.log"));
+
+    write(2, true);
+    CHECK(read_lines(dir.path() / "app.log") == std::vector<std::string>{numbered_line(2)});
+    CHECK(read_lines(dir.path() / "app.1.log") == std::vector<std::string>{numbered_line(0), numbered_line(1)});
+}
+
+TEST_CASE("factories: the rotating file logger needs a size", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {}), spdlog::spdlog_ex);
+}
+
+TEST_CASE("factories: every sync factory reports a failing sink as JSON on standard error", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    auto options = deterministic_options();
+    options.level_key = "severity";
+    // spdlog v1 appends the call site to the message, so only the start is compared.
+    const std::string expected = R"({"logger":"app","severity":"error","message":"disk full)";
+
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", options); }).find(expected) == 0);
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", options); }).find(expected) == 0);
+    const auto rotating = [&] { return jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options); };
+    CHECK(report_of_failing_sink(rotating).find(expected) == 0);
+}
+
+TEST_CASE("factories: json_errors off keeps spdlog's error handler in a sync factory", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    jspdlog::factory_options factory;
+    factory.json_errors = false;
+    // spdlog's handler writes plain text, and at most once a second for a whole program, so nothing is required of it
+    // but that no JSON report appears.
+    const auto json_report = [](const std::string &text) { return text.find(R"({"logger")") != std::string::npos; };
+
+    CHECK_FALSE(json_report(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); })));
+    CHECK_FALSE(json_report(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", {}, factory); })));
+    const auto rotating = [&] { return jspdlog::make_rotating_file_logger("app", base, {1024, 1}, {}, factory); };
+    CHECK_FALSE(json_report(report_of_failing_sink(rotating)));
+}
+
+TEST_CASE("factories: every factory rejects options that write a key twice", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    auto options = deterministic_options();
+    options.message_key = "level";
+    jspdlog::factory_options silent;
+    silent.json_errors = false;
+    CHECK_THROWS_AS(jspdlog::make_stdout_logger("app", options), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_stderr_logger("app", options, silent), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, {}, options), std::invalid_argument);
 }
 
 TEST_CASE("factories: an async logger writes every queued line before its worker stops", "[factories][async]")

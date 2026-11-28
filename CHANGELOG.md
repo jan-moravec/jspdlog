@@ -6,6 +6,48 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
+  lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
+- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
+  or a start-up check can find a clash.
+- The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
+  site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
+  MSVC can warn where its result is kept too long.
+- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
+  `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
+- `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
+- `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
+
+### Changed
+
+- **Breaking:** `make_rotating_file_logger` takes a `rotating_options` in place of the two numbers: write
+  `make_rotating_file_logger(name, path, {max_size, max_files}, options)`.
+- **Behavior:** the stdout, stderr and rotating file factories report their logger's errors as JSON lines on standard
+  error, as `make_async_logger` does. Pass `factory_options` with `json_errors = false` to keep spdlog's handler.
+- **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
+  is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
+  goes after the bound fields and before the new fields of the call.
+- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, no longer has a flag for
+  the exception of an exception call.
+- `json_logger::flush` is `const`.
+
+### Fixed
+
+- A key that is a `char` array without a null character is read to its end and not past it: in a braced list, in the
+  constructor of `fields`, in `fields::insert` and `fields::contains`, and in `json_writer::key` and
+  `json_writer::member`.
+
+### Performance
+
+- A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
+  `std::string`. In a benchmark, a line with four floating-point fields costs about 10 percent less with MSVC and 13 to
+  17 percent less with GCC.
+- A line with the exception of an exception call is written without a search for the error key among the fields. In a
+  benchmark it costs 3 percent less with MSVC and 8 percent less with GCC, and about 30 percent less when a nested value
+  also has the error key.
+
 ## [0.7.0] - 2026-11-28
 
 The sink owns the schema: `json_options` are applied by the `json_formatter` of each sink and by nothing else, so a
