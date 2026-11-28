@@ -704,7 +704,13 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
     CHECK(reserved_keys(gcp) == keys{"time", "logger", "severity", "process", "thread", "message"});
     gcp.source_key = "logging.googleapis.com/sourceLocation";
     const keys gcp_source{
-        "time", "logger", "severity", "process", "thread", "logging.googleapis.com/sourceLocation", "message"
+        "time",
+        "logger",
+        "severity",
+        "process",
+        "thread",
+        "logging.googleapis.com/sourceLocation",
+        "message",
     };
     CHECK(reserved_keys(gcp) == gcp_source);
 
@@ -716,7 +722,13 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
 
     auto otel = jspdlog::presets::otel();
     const keys otel_plain{
-        "timestamp", "logger", "severity_text", "severity_number", "process.pid", "thread.id", "body"
+        "timestamp",
+        "logger",
+        "severity_text",
+        "severity_number",
+        "process.pid",
+        "thread.id",
+        "body",
     };
     CHECK(reserved_keys(otel) == otel_plain);
     otel.source_key = "source";

@@ -190,7 +190,8 @@ TEST_CASE("assert: the error key is reserved in a line with the exception of an 
     {
         f.logger.with({"error", "none"}).error(ex, "x");
         CHECK(failures().size() == 1);
-        CHECK(f.last() == head + R"("error":"none",)" + error + R"(,"message":"x"})");
+        const std::string expected = head + R"("error":"none",)" + error + R"(,"message":"x"})";
+        CHECK(f.last() == expected);
     }
     SECTION("a field of the call, in a braced list or a fields object")
     {

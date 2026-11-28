@@ -431,7 +431,8 @@ TEST_CASE("exceptions: the exception comes after the bound fields and before the
     const auto child = f.logger.with({"a", 1}).with({"b", 2});
 
     child.error(ex, "x");
-    CHECK(f.last() == head + R"("a":1,"b":2,)" + error + R"(,"message":"x"})");
+    const std::string bound_only = head + R"("a":1,"b":2,)" + error + R"(,"message":"x"})";
+    CHECK(f.last() == bound_only);
     // A field of the call with a bound key replaces the value at the bound position, before the exception.
     const std::string both = head + R"("a":1,"b":20,)" + error + R"(,"c":3,"message":"x"})";
     child.error(ex, {"c", 3, "b", 20}, "x");
