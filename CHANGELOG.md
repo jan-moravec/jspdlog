@@ -40,8 +40,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Performance
 
-- Writing a floating-point number or the name of an enum allocates nothing. In a benchmark of a line with four
-  floating-point fields it costs 9 percent less with MSVC and 17 percent less with GCC.
+- A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
+  `std::string`. In a benchmark, a line with four floating-point fields costs about 10 percent less with MSVC and 13 to
+  17 percent less with GCC.
 - A line with the exception of an exception call is written without a search for the error key among the fields. In a
   benchmark it costs 3 percent less with MSVC and 8 percent less with GCC, and about 30 percent less when a nested value
   also has the error key.

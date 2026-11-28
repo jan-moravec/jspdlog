@@ -282,9 +282,9 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 
 - Keys are written in the order they were first inserted. Inserting a key that exists replaces its value and keeps its
   position. When sets are merged, the right-hand side wins.
-- Lines read: header, fields of outer loggers, fields of inner loggers, fields of the call, message. A key that appears
-  again keeps its first position, so `with({"step", "a"})` followed by `info({"step", "b"})` writes `step` once, where
-  the logger's field was.
+- Lines read: header, the sink's [static fields](#configuring-the-line), fields of outer loggers, fields of inner
+  loggers, fields of the call, message. A key that appears again keeps its first position, so `with({"step", "a"})`
+  followed by `info({"step", "b"})` writes `step` once, where the logger's field was.
 - Fields are meant to be small (a handful of keys); lookups scan the keys. A `fields` object keeps the text of all its
   fields in one buffer, so building one costs two allocations however many fields it has.
 - Wide characters and pointers other than `const char*` don't compile. More types are covered under
