@@ -35,8 +35,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A key that is a `char` array without a null character is read to its end and not past it, in a braced list and in
-  the constructor of `fields`.
+- A key that is a `char` array without a null character is read to its end and not past it: in a braced list, in the
+  constructor of `fields`, in `fields::insert` and `fields::contains`, and in `json_writer::key` and
+  `json_writer::member`.
 
 ### Performance
 

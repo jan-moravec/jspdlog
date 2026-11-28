@@ -1433,6 +1433,12 @@ public:
         out_.push_back(':');
         after_key_ = true;
     }
+    /** @brief Writes a char array key, which ends at its first null character or at its end. */
+    template <std::size_t N>
+    void key(const char (&k)[N])
+    {
+        key(detail::char_array_view(k));
+    }
     /** @brief Closes the innermost object. */
     void end_object() { close_('}'); }
     /** @brief Opens an array. Call value for each element, then end_array. */
@@ -1443,6 +1449,14 @@ public:
     /** @brief Writes key(k) followed by value(v). */
     template <typename T>
     void member(std::string_view k, const T &v)
+    {
+        key(k);
+        value(v);
+    }
+
+    /** @brief Writes key(k) followed by value(v) for a char array key, which ends at its first null character. */
+    template <std::size_t N, typename T>
+    void member(const char (&k)[N], const T &v)
     {
         key(k);
         value(v);
@@ -1635,6 +1649,16 @@ public:
         put_value_(key, !detail::needs_escape(key), value);
     }
 
+    /**
+     * @brief Inserts under a char array key, which ends at its first null character or at its end, so a buffer that
+     * holds no null character is not read past.
+     */
+    template <std::size_t N, typename T>
+    void insert(const char (&key)[N], const T &value)
+    {
+        insert(detail::char_array_view(key), value);
+    }
+
     /** @brief Inserts a value under a key that was checked when the program was compiled, so the key is not scanned. */
     template <typename T>
     void insert(const jspdlog::key &k, const T &value)
@@ -1674,6 +1698,12 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
     /** @brief Whether a key is present. */
     [[nodiscard]] bool contains(std::string_view key) const noexcept { return index_of_(key) != entries_.size(); }
+    /** @brief Whether a char array key is present. It ends at its first null character or at its end. */
+    template <std::size_t N>
+    [[nodiscard]] bool contains(const char (&key)[N]) const noexcept
+    {
+        return contains(detail::char_array_view(key));
+    }
     /** @brief Removes every field. */
     void clear() noexcept
     {

@@ -108,6 +108,27 @@ TEST_CASE("fields: a char array key ends at its first null character or at its e
         CHECK(two.contains("abcd"));
         CHECK(two.to_json() == R"({"k":0,"abcd":1})");
     }
+    SECTION("in insert and contains")
+    {
+        fields f;
+        f.insert(unterminated, 1);
+        f.insert(early, 2);
+        f.insert(padded, 3);
+        CHECK(f.contains(unterminated));
+        CHECK(f.contains(early));
+        CHECK(f.to_json() == R"({"abcd":1,"ab":3})");
+    }
+    SECTION("in a serializer")
+    {
+        std::string out;
+        jspdlog::json_writer w(out);
+        w.begin_object();
+        w.key(unterminated);
+        w.value(1);
+        w.member(early, 2);
+        w.end_object();
+        CHECK(out == R"({"abcd":1,"ab":2})");
+    }
     SECTION("a literal is its text")
     {
         const char literal[] = "key";
