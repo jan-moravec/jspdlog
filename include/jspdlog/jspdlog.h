@@ -152,6 +152,16 @@
 #define JSPDLOG_HAS_RTTI 0
 #endif
 
+// Marks that the result of a member function refers to its object, so the compiler can warn where it outlives the
+// object. MSVC knows the attribute from Visual Studio 2022 17.7 on.
+#if defined(__clang__)
+#define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
+#elif defined(_MSC_VER) && _MSC_VER >= 1937
+#define JSPDLOG_DETAIL_LIFETIMEBOUND [[msvc::lifetimebound]]
+#else
+#define JSPDLOG_DETAIL_LIFETIMEBOUND
+#endif
+
 #ifdef __cpp_consteval
 /** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
  */
@@ -183,7 +193,7 @@
  * sites. Define it to JSPDLOG_UTF8_ESCAPE or JSPDLOG_UTF8_PASS before including jspdlog, the same in every translation
  * unit, or set the CMake cache variable JSPDLOG_UTF8_POLICY. The default is JSPDLOG_UTF8_REPLACE. Unlike
  * JSPDLOG_ACTIVE_LEVEL, which only the statement macros read, inline functions of the header read this setting, so
- * translation units that disagree break the one-definition rule.
+ * translation units that disagree break the one-definition rule. With MSVC and clang-cl the linker rejects them.
  */
 #define JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_REPLACE
 #endif
@@ -197,9 +207,18 @@
 /**
  * @brief When nonzero, U+2028 and U+2029 are written as JSON u2028 and u2029 escapes. They are valid in JSON but end a
  * line in JavaScript source before ES2019, which matters for consumers that embed lines in scripts. Off by default.
- * Like JSPDLOG_UTF8_POLICY it must be the same in every translation unit.
+ * Like JSPDLOG_UTF8_POLICY it must be the same in every translation unit, which the linker of MSVC checks.
  */
 #define JSPDLOG_ESCAPE_LINE_SEPARATORS 0
+#endif
+
+#ifdef _MSC_VER
+// Records the settings that inline functions of the header read in every object file, so the linker rejects object
+// files that disagree (LNK2038). The two levels of macros turn the value of a setting into a string, not its name.
+#define JSPDLOG_DETAIL_STRINGIZE_VALUE(x) #x
+#define JSPDLOG_DETAIL_STRINGIZE(x) JSPDLOG_DETAIL_STRINGIZE_VALUE(x)
+#pragma detect_mismatch("jspdlog_utf8_policy", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_UTF8_POLICY))
+#pragma detect_mismatch("jspdlog_escape_line_separators", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_ESCAPE_LINE_SEPARATORS))
 #endif
 
 namespace jspdlog
@@ -613,11 +632,44 @@ constexpr bool needs_escape(std::string_view s) noexcept
     return false;
 }
 
-/** @brief Whether a key needs no escaping, so it can be copied between quotes. Scans the key once. */
-template <typename K>
-constexpr bool is_plain_key(const K &key) noexcept
+/** @brief Whether a type is an array of char, such as a string literal or a buffer. */
+template <typename T>
+inline constexpr bool is_char_array_v =
+    std::is_array_v<T> && std::is_same_v<std::remove_cv_t<std::remove_extent_t<T>>, char>;
+
+/** @brief Views a char array up to its first null character, or to its end when it has none. */
+template <typename A>
+std::string_view char_array_view(const A &array) noexcept
 {
-    return !needs_escape(std::string_view(key));
+    const char *const begin = std::begin(array);
+    constexpr std::size_t SIZE = std::extent_v<A>;
+// A literal must cost nothing here, as its length is then known when the program is compiled. GCC and Clang work that
+// out for memchr. MSVC does so only for the length of a C string, which an array that ends in a null character holds.
+#ifdef _MSC_VER
+    if (begin[SIZE - 1] == '\0')
+    {
+        return std::string_view{begin};
+    }
+#endif
+    const auto *const end = static_cast<const char *>(std::memchr(begin, 0, SIZE));
+    return std::string_view{begin, end != nullptr ? static_cast<std::size_t>(end - begin) : SIZE};
+}
+
+/**
+ * @brief Views a field key. A char array of a known size ends at its first null character or at its end, so a buffer
+ * that holds no null character is not read past.
+ */
+template <typename K>
+std::string_view key_view(K &key)
+{
+    if constexpr (is_char_array_v<std::remove_cv_t<K>> && std::extent_v<K> != 0)
+    {
+        return char_array_view(key);
+    }
+    else
+    {
+        return std::string_view(key);
+    }
 }
 
 /** @brief Appends text to a buffer unchanged. The buffer can be a std::string or an spdlog memory buffer. */
@@ -1995,12 +2047,6 @@ struct key_access
     /** @brief Creates a key from the characters of a user-defined literal. */
     static JSPDLOG_CONSTEVAL key make(const char *s, std::size_t n) { return {s, n}; }
 };
-
-/** @brief A key type is known to need no escaping. */
-constexpr bool is_plain_key(const key & /*key*/) noexcept
-{
-    return true;
-}
 } // namespace detail
 
 namespace literals
@@ -2264,12 +2310,14 @@ private:
             scalar_("null");
             return;
         }
-        std::string text = spdlog::fmt_lib::format("{}", number);
-        if (text.find_first_of(".eE") == std::string::npos)
+        // On the stack, so writing a number allocates nothing where the buffer has inline storage.
+        spdlog::memory_buf_t text;
+        spdlog::fmt_lib::format_to(std::back_inserter(text), "{}", number);
+        if (std::string_view{text.data(), text.size()}.find_first_of(".eE") == std::string_view::npos)
         {
-            text += ".0";
+            detail::append(text, ".0");
         }
-        scalar_(text);
+        scalar_(std::string_view{text.data(), text.size()});
     }
 
     /** @brief Opens an object or an array. */
@@ -2481,7 +2529,7 @@ private:
         std::size_t size = PUNCTUATION_AND_VALUE;
         if constexpr (std::is_convertible_v<const K &, std::string_view>)
         {
-            size += std::string_view(key).size();
+            size += detail::key_view(key).size();
         }
         if constexpr (sizeof...(Rest) > 0)
         {
@@ -2497,7 +2545,10 @@ private:
             std::is_convertible_v<std::decay_t<K>, std::string_view>,
             "fields: key must be convertible to std::string_view"
         );
-        put_value_(std::string_view(key), detail::is_plain_key(key), std::forward<V>(value));
+        // A jspdlog::key was checked when it was created, so it is not scanned again.
+        constexpr bool CHECKED = std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>;
+        const std::string_view text = detail::key_view(key);
+        put_value_(text, CHECKED || !detail::needs_escape(text), std::forward<V>(value));
         if constexpr (sizeof...(Rest) > 0)
         {
             insert_pairs_(std::forward<Rest>(rest)...);
@@ -2685,11 +2736,6 @@ inline constexpr bool is_rejected_char_v =
     || std::is_same_v<T, char8_t>
 #endif
     ;
-
-/** @brief Whether a type is an array of char, such as a string literal or a buffer. */
-template <typename T>
-inline constexpr bool is_char_array_v =
-    std::is_array_v<T> && std::is_same_v<std::remove_cv_t<std::remove_extent_t<T>>, char>;
 
 /** @brief Whether a type is a std::optional. */
 template <typename T>
@@ -2894,7 +2940,9 @@ void write_enum(json_writer &w, E e)
     }
     else if constexpr (!std::is_void_v<format_as_result> || enum_has_formatter_v<E>)
     {
-        writer_access::string(w, spdlog::fmt_lib::format("{}", e));
+        spdlog::memory_buf_t name;
+        spdlog::fmt_lib::format_to(std::back_inserter(name), "{}", e);
+        writer_access::string(w, std::string_view{name.data(), name.size()});
     }
     else
     {
@@ -3105,14 +3153,6 @@ void write_variant(json_writer &w, const std::variant<Ts...> &v)
         return;
     }
     std::visit([&w](const auto &alternative) { w.value(alternative); }, v);
-}
-
-/** @brief Views a char array up to its first null character, or to its end when it has none. */
-template <typename A>
-std::string_view char_array_view(const A &array) noexcept
-{
-    const char *const end = std::find(std::begin(array), std::end(array), char{0});
-    return std::string_view{std::begin(array), static_cast<std::size_t>(end - std::begin(array))};
 }
 
 /** @brief How many nested causes are written at most. Deeper ones are left out. */
@@ -3814,7 +3854,7 @@ private:
             std::is_convertible_v<const K &, std::string_view>, "fields: key must be convertible to std::string_view"
         );
         refs_[size_++] = ref{
-            std::string_view(key),
+            key_view(key),
             static_cast<const void *>(std::addressof(value)),
             &write_item<&write_ref_<V>, std::is_same_v<K, ::jspdlog::key>>,
         };
@@ -4293,11 +4333,12 @@ public:
     /**
      * @brief The same logger with a fixed call site, for one call: logger.at(where).info(...).
      *
-     * Every call form works, and where replaces the call site of the expression. The result holds a reference to this
-     * logger, so use it in the same expression. A function that logs for its caller takes a call_site parameter that
-     * defaults to {} and passes it on here.
+     * Every call form works, and where replaces the call site of the expression. The JSPDLOG_* macros take the result
+     * too. It holds a reference to this logger, so use it in the same expression; Clang and MSVC can warn where it is
+     * kept longer than the logger. A function that logs for its caller takes a call_site parameter that defaults to {}
+     * and passes it on here.
      */
-    [[nodiscard]] located_logger at(const call_site &where) const noexcept;
+    [[nodiscard]] located_logger at(const call_site &where) const noexcept JSPDLOG_DETAIL_LIFETIMEBOUND;
 
     /** @brief Whether the logger writes anywhere, that is, whether it is not a null logger. */
     explicit operator bool() const noexcept { return logger_ != nullptr; }
@@ -4341,8 +4382,11 @@ public:
     /**
      * @brief Flushes every sink. On an asynchronous logger it only queues the request behind the waiting lines and
      * returns at once.
+     *
+     * It changes no setting, so unlike set_level and flush_on it is const, and code that only has a const json_logger
+     * can call it.
      */
-    void flush()
+    void flush() const
     {
         if (logger_ != nullptr)
         {
@@ -4627,19 +4671,39 @@ private:
  * @brief A json_logger with a fixed call site, made by json_logger::at.
  *
  * It has the call forms of json_logger and nothing else: each writes what the same call on the logger writes, with the
- * given call site. It refers to the logger, which must outlive it, so use it in the expression that makes it.
+ * given call site. The JSPDLOG_* macros take it in place of a json_logger. It refers to the logger, which must outlive
+ * it, so use it in the expression that makes it.
  */
 class located_logger : public detail::call_api<located_logger>
 {
 private:
     friend class detail::call_api<located_logger>;
     friend class json_logger;
+    friend struct detail::logger_access;
 
     /** @brief Refers to a logger. */
     located_logger(const json_logger &logger, const call_site &where) noexcept
-        : logger_(logger), where_(where)
+        : referenced_(&logger), where_(where)
     {
     }
+
+    /** @brief Selects the constructor that owns its logger. */
+    struct owning_tag
+    {
+        explicit owning_tag() = default;
+    };
+
+    /**
+     * @brief Owns a logger. A macro keeps such a copy, because the logger that at was called on may be a temporary,
+     * which ends before the macro writes the line.
+     */
+    located_logger(owning_tag /*tag*/, json_logger logger, const call_site &where) noexcept
+        : owned_(std::move(logger)), where_(where)
+    {
+    }
+
+    /** @brief The logger that writes. */
+    [[nodiscard]] const json_logger &target_() const noexcept { return referenced_ != nullptr ? *referenced_ : owned_; }
 
     /** @brief Hands a call to the logger with the fixed call site in place of the one of the expression. */
     template <typename WriteMessage>
@@ -4652,11 +4716,13 @@ private:
         const WriteMessage &write_message
     ) const
     {
-        logger_.dispatch_(lvl, ex, f, where_, kind, write_message);
+        target_().dispatch_(lvl, ex, f, where_, kind, write_message);
     }
 
-    /** @brief The logger that writes. */
-    const json_logger &logger_; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): used within a statement
+    /** @brief The logger of at, or null when this owns its logger. */
+    const json_logger *referenced_ = nullptr;
+    /** @brief The logger when this owns it, and a null logger otherwise. */
+    json_logger owned_;
     /** @brief The call site of the lines. */
     call_site where_;
 };
@@ -4670,11 +4736,46 @@ inline located_logger json_logger::at(const call_site &where) const noexcept
 namespace detail
 {
 
-/** @brief Lets the JSPDLOG_* macros ask whether a call does any work, without making that a member of the API. */
+/**
+ * @brief What the JSPDLOG_* macros need of a json_logger or a located_logger, without making it a member of the API.
+ */
 struct logger_access
 {
+    /**
+     * @brief What keep returns for a logger argument of type L: a reference to a json_logger that outlives the macro,
+     * and otherwise a json_logger of the macro's own.
+     */
+    template <typename L>
+    using kept_logger = std::conditional_t<
+        std::is_lvalue_reference_v<L> && std::is_base_of_v<json_logger, std::decay_t<L>>,
+        const json_logger &,
+        json_logger>;
+
+    /**
+     * @brief The logger a macro logs through, taken while the temporaries of its logger argument still live. A
+     * temporary logger is moved in, so it lives as long as the macro needs it.
+     */
+    template <typename L, std::enable_if_t<!std::is_same_v<std::decay_t<L>, located_logger>, int> = 0>
+    static kept_logger<L> keep(L &&logger, level /*lvl*/)
+    {
+        return std::forward<L>(logger);
+    }
+
+    /**
+     * @brief The same for a located_logger, whose logger may be a temporary such as the result of with: a
+     * located_logger that owns a copy of it. A call that does nothing gets a null logger, so it copies nothing.
+     */
+    static located_logger keep(const located_logger &logger, level lvl) noexcept
+    {
+        const json_logger &target = logger.target_();
+        return {located_logger::owning_tag{}, target.processes_(lvl) ? target : json_logger{}, logger.where_};
+    }
+
     /** @brief Whether a call at this level reaches spdlog. */
     static bool processes(const json_logger &logger, level lvl) noexcept { return logger.processes_(lvl); }
+
+    /** @brief The same for a located_logger, which asks its logger. */
+    static bool processes(const located_logger &logger, level lvl) noexcept { return logger.target_().processes_(lvl); }
 };
 
 /** @brief The number of bytes of a W3C trace id. */
@@ -5090,8 +5191,9 @@ inline spdlog::err_handler make_error_handler(std::string logger_name, error_rep
     do                                                                                                                 \
     {                                                                                                                  \
         JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION                                                                        \
-        const ::jspdlog::json_logger &JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) = (logger);                              \
         const ::jspdlog::level JSPDLOG_DETAIL_CAT(jspdlog_level_, id) = (lvl);                                         \
+        const auto &JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) =                                                          \
+            ::jspdlog::detail::logger_access::keep((logger), JSPDLOG_DETAIL_CAT(jspdlog_level_, id));                  \
         if (JSPDLOG_DETAIL_ENABLED(JSPDLOG_DETAIL_CAT(jspdlog_level_, id)) &&                                          \
             ::jspdlog::detail::logger_access::processes(                                                               \
                 JSPDLOG_DETAIL_CAT(jspdlog_logger_, id), JSPDLOG_DETAIL_CAT(jspdlog_level_, id)                        \
@@ -5118,14 +5220,16 @@ inline spdlog::err_handler make_error_handler(std::string logger_name, error_rep
 /**
  * @brief Logs through a json_logger at a level that may be a variable, evaluating nothing else when it is off.
  *
- * The arguments after the level are anything that json_logger::log takes: a format string and its arguments, a runtime
- * string, or a braced list of fields with or without a message. None of them is evaluated when the level is below
- * JSPDLOG_ACTIVE_LEVEL, or below the logger's level without spdlog v1's backtrace enabled, which stores such calls. So
- * use it for format arguments that are costly to build. The logger and the level are evaluated once. The macro is a
- * statement. The recorded source line is the line of the macro.
+ * The logger is a json_logger, or what json_logger::at returns. The arguments after the level are anything that
+ * json_logger::log takes: a format string and its arguments, a runtime string, or a braced list of fields with or
+ * without a message. None of them is evaluated when the level is below JSPDLOG_ACTIVE_LEVEL, or below the logger's
+ * level without spdlog v1's backtrace enabled, which stores such calls. So use it for format arguments that are costly
+ * to build. The logger and the level are evaluated once. The macro is a statement. The recorded source line is the line
+ * of the macro, or the call site given to at.
  *
  * @code
  * JSPDLOG_LOG(logger, level, {"plan", explain(q)}, "planned {}", describe(q));
+ * JSPDLOG_INFO(logger.at(where), "called from there");
  * @endcode
  */
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off

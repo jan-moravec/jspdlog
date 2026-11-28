@@ -314,6 +314,12 @@ Kept only if the benchmark shows a gain on GCC and MSVC, as in 0.5.0.
   `with()` + a `fields` object and `with()` + a braced list, and check that
   the cost of the overlap check does not eat the gain for short lists.
 
+Not planned for 1.0.0:
+
+- `raw_json_view`, a `raw_json` that refers to text instead of owning it.
+- Factories for daily and basic file loggers.
+- A timestamp style `epoch_nanos`.
+
 ## 6. Fuzzing
 
 jspdlog's main promise is that every line is one valid JSON object, whatever
@@ -421,6 +427,9 @@ separate per-version headers aren't needed.
 | 28  | One message type (2026-11-28)         | One `basic_message` takes format strings with arguments, `fmt::runtime`, and without arguments any string, literals included, which is written as it is. It replaces `basic_format_here` without an alias, and each level has seven overloads instead of eleven. Every call resolves as before.                     |
 | 29  | Call sites (2026-11-28)               | `call_site` is public, default-constructible through a tag, so that `call_site where = {}` works and no string converts to it, and passed on with `json_logger::at()`.                                                                                                                                              |
 | 30  | Null logger (2026-11-28)              | A default-constructed or moved-from `json_logger` writes nothing, so a member can be set later and a moved-from object is safe.                                                                                                                                                                                     |
+| 31  | Settings that differ (2026-11-28)     | MSVC and clang-cl reject translation units with different text settings through `#pragma detect_mismatch`, at no run-time cost. No version namespace.                                                                                                                                                               |
+| 32  | Const `flush` (2026-11-28)            | `flush()` is const because it changes no setting; `set_level` and `flush_on` do, and stay non-const.                                                                                                                                                                                                                |
+| 33  | `at()` and macros (2026-11-28)        | `at()` has a lifetime-bound attribute on Clang and MSVC. The macros take its result too, and keep a copy of the logger while the call lasts, so `log.with(f).at(where)` is safe in them.                                                                                                                            |
 
 ## 10. Quality gates (every milestone)
 

@@ -194,8 +194,10 @@ void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call
 }
 ```
 
-`at(where)` takes every call form, including `log(level, ...)` and the exception forms. Use it in the same expression:
-it refers to the logger. A call site from elsewhere, such as another logging framework, comes from
+`at(where)` takes every call form, including `log(level, ...)` and the exception forms, and the
+[level macros](#level-macros-optional) take it in place of a logger: `JSPDLOG_INFO(log.at(where), "audit")`. Use it in
+the same expression: it refers to the logger, and Clang and MSVC can warn where you keep it longer than the logger. A
+call site from elsewhere, such as another logging framework, comes from
 `call_site::of(file, line, function)`, `call_site::of(spdlog::source_loc)` or, in C++20,
 `call_site::of(std::source_location)`. The file and function are pointers, which must stay valid until the line is
 written: string literals and the compiler's names do, also with an asynchronous logger.
@@ -336,8 +338,9 @@ JSPDLOG_DEBUG(logger, {"plan", explain(q)}, "planned {}", describe(q));
 
 They are optional: every feature works through the member functions. Each is one statement, a `do { } while (false)`,
 so clang-tidy's `cppcoreguidelines-avoid-do-while` reports every call unless its `IgnoreMacros` option is set. The
-source line a macro records is the line of the macro. A macro is also the only way to remove calls at compile time. Define
-`JSPDLOG_ACTIVE_LEVEL` to one of spdlog's `SPDLOG_LEVEL_*` values, and the macros below it are removed:
+source line a macro records is the line of the macro, or the [call site given to `at()`](#logging-for-your-caller). A
+macro is also the only way to remove calls at compile time. Define `JSPDLOG_ACTIVE_LEVEL` to one of spdlog's
+`SPDLOG_LEVEL_*` values, and the macros below it are removed:
 
 ```cmake
 target_compile_definitions(app PRIVATE JSPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
@@ -635,9 +638,9 @@ opts.severity_key = "severity";
 // {"timestamp":"...","logger":"app","level":"WARN","severity":13,...}
 ```
 
-**Timestamps.** `timestamp_style` chooses how the time is written:
+**Timestamps.** `timestamp_style`, a `timestamp_format`, chooses how the time is written:
 
-| `timestamp_format`        | Example                                 |
+| `timestamp_style`         | Example                                 |
 | ------------------------- | --------------------------------------- |
 | `rfc3339_millis`, default | `"2026-11-23T08:00:00.123+01:00"`       |
 | `rfc3339_micros`          | `"2026-11-23T08:00:00.123456+01:00"`    |
@@ -782,7 +785,10 @@ unit: inline functions of the header read it, so a mismatch breaks the one-defin
 
 U+2028 and U+2029 are valid in JSON but end a line in JavaScript source before ES2019. Set
 `JSPDLOG_ESCAPE_LINE_SEPARATORS` (`ON` in CMake, or define it to 1) to write them as the JSON escapes `\u2028` and
-`\u2029`.
+`\u2029`. It must be the same in every translation unit too.
+
+MSVC and clang-cl enforce both rules: the linker rejects object files with different values (`LNK2038`), at no cost at
+run time. GCC and Clang have no such check.
 
 `raw_json` is not checked: it is your JSON by contract, UTF-8 included. Values written through `jspdlog/nlohmann.h`
 always get replacement (see [nlohmann/json](#nlohmannjson)). The payload protocol is ASCII.

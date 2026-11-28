@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
 #include <string>
 
 using test_support::fixture;
@@ -167,6 +168,68 @@ TEST_CASE("macros: the source line of a one-line call is the line of the macro",
     INFO(f.last());
     CHECK(f.last().find(expected) != std::string::npos);
     CHECK(f.last().find(R"("file":"test_macros.cpp")") != std::string::npos);
+}
+
+TEST_CASE("macros: a macro on at() records the given call site", "[macros]")
+{
+    auto options = test_support::deterministic_options();
+    options.source_key = "src";
+    const fixture f("t", options);
+    const auto where = jspdlog::call_site::of("dir/elsewhere.cpp", 7, "caller");
+    const std::string head = R"("src":{"file":"elsewhere.cpp","line":7,"function":"caller"},)";
+
+    JSPDLOG_INFO(f.logger.at(where), "x");
+    CHECK(f.last() == R"({"logger":"t","level":"info",)" + head + R"("message":"x"})");
+    JSPDLOG_LOG(f.logger.at(where), jspdlog::level::warn, {"k", 1});
+    CHECK(f.last() == R"({"logger":"t","level":"warning",)" + head + R"("k":1})");
+    const auto located = f.logger.at(where);
+    JSPDLOG_ERROR(located, {"k", 2}, "{}", "y");
+    CHECK(f.last() == R"({"logger":"t","level":"error",)" + head + R"("k":2,"message":"y"})");
+    CHECK(f.sink->lines.size() == 3);
+}
+
+TEST_CASE("macros: a macro on at() of a temporary logger writes through it", "[macros]")
+{
+    // The child ends with the expression that makes it, before the macro writes. AddressSanitizer reports a macro that
+    // would still refer to it.
+    auto options = test_support::deterministic_options();
+    options.source_key = "src";
+    const fixture f("t", options);
+    const auto where = jspdlog::call_site::of("a.cpp", 1, "f");
+    const std::string head = R"({"logger":"t","level":"info","src":{"file":"a.cpp","line":1,"function":"f"},)";
+
+    JSPDLOG_INFO(f.logger.with({"child", std::string(64, 'c')}).at(where), "x");
+    CHECK(f.last() == head + R"("child":")" + std::string(64, 'c') + R"(","message":"x"})");
+    JSPDLOG_INFO(f.logger.with({"child", 1}), "y");
+    CHECK(f.last().find(R"("child":1,"message":"y")") != std::string::npos);
+    CHECK(f.sink->lines.size() == 2);
+}
+
+TEST_CASE("macros: a macro on at() below the level evaluates nothing", "[macros]")
+{
+    fixture f;
+    f.logger.set_level(jspdlog::level::warn);
+    evaluations = 0;
+    const jspdlog::call_site where;
+
+    JSPDLOG_INFO(f.logger.at(where), {"v", next()}, "format argument {}", next());
+    JSPDLOG_DEBUG(f.logger.with({"a", 1}).at(where), "{}", next());
+    JSPDLOG_LOG(jspdlog::json_logger{}.at(where), jspdlog::level::critical, "{}", next());
+    CHECK(evaluations == 0);
+    CHECK(f.sink->lines.empty());
+
+    JSPDLOG_WARN(f.logger.at(where), "{}", next());
+    CHECK(evaluations == 1);
+    CHECK(f.sink->lines.size() == 1);
+}
+
+TEST_CASE("macros: the logger argument may be anything that converts to a json_logger", "[macros]")
+{
+    fixture f;
+    const auto reference = std::ref(f.logger);
+    JSPDLOG_INFO(reference, "by reference wrapper");
+    JSPDLOG_INFO(std::ref(f.logger), "by temporary reference wrapper");
+    CHECK(f.sink->lines.size() == 2);
 }
 
 TEST_CASE("macros: a variable that only a macro uses is used", "[macros]")

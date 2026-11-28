@@ -6,6 +6,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
+  site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
+  MSVC can warn where its result is kept too long.
+- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
+  `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
+
+### Changed
+
+- `json_logger::flush` is `const`.
+
+### Fixed
+
+- A key that is a `char` array without a null character is read to its end and not past it, in a braced list and in
+  the constructor of `fields`.
+
+### Performance
+
+- Writing a floating-point number or the name of an enum allocates nothing. In a benchmark of a line with four
+  floating-point fields it costs 9 percent less with MSVC and 17 percent less with GCC.
+
 ## [0.7.0] - 2026-11-28
 
 The sink owns the schema: `json_options` are applied by the `json_formatter` of each sink and by nothing else, so a

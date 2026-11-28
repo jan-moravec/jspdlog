@@ -211,6 +211,35 @@ foreach(
     set_tests_properties(compile_fail.${case} PROPERTIES WILL_FAIL TRUE)
 endforeach()
 
+# Translation units with different text settings must not link, which the linker of MSVC checks, also under clang-cl.
+# As above, a control target with the same settings in both units must link. These targets do not link jspdlog::jspdlog,
+# whose interface definitions would clash with the settings defined here.
+function(jspdlog_add_link_check case setting fail_value control_value)
+    foreach(kind fail control)
+        set(target link_${kind}_${case})
+        add_library(${target}_other OBJECT EXCLUDE_FROM_ALL link_fail/other.cpp)
+        add_executable(${target} EXCLUDE_FROM_ALL link_fail/main.cpp $<TARGET_OBJECTS:${target}_other>)
+        foreach(part ${target} ${target}_other)
+            target_include_directories(${part} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+            target_compile_features(${part} PRIVATE cxx_std_17)
+            target_link_libraries(${part} PRIVATE spdlog::spdlog)
+        endforeach()
+        target_compile_definitions(${target}_other PRIVATE ${setting}=${${kind}_value})
+        add_test(
+            NAME link_${kind}.${case}
+            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${target} --config $<CONFIG>
+        )
+        set_tests_properties(link_${kind}.${case} PROPERTIES RESOURCE_LOCK jspdlog_build_dir)
+    endforeach()
+    # The linker's report of a mismatch, so a build that fails for another reason does not pass.
+    set_tests_properties(link_fail.${case} PROPERTIES PASS_REGULAR_EXPRESSION "LNK2038")
+endfunction()
+
+if(MSVC)
+    jspdlog_add_link_check(utf8_policy JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_ESCAPE JSPDLOG_UTF8_REPLACE)
+    jspdlog_add_link_check(line_separators JSPDLOG_ESCAPE_LINE_SEPARATORS 1 0)
+endif()
+
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     # nlohmann.cpp only includes jspdlog/nlohmann.h, so the header is also compiled on its own.
     add_executable(jspdlog_nlohmann_interop_test test_nlohmann_interop.cpp nlohmann.cpp)

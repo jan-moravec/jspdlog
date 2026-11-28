@@ -33,6 +33,7 @@ TEST_CASE("active level: calls below it are removed, calls at or above it are wr
 
     JSPDLOG_TRACE(f.logger, {"v", next()}, "trace {}", next());
     JSPDLOG_DEBUG(f.logger, {"v", next()}, "debug {}", next());
+    JSPDLOG_DEBUG(f.logger.at({}), {"v", next()}, "debug on at() {}", next());
     CHECK(evaluations == 0);
     CHECK(f.sink->lines.empty());
 
