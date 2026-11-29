@@ -93,6 +93,45 @@ std::string masked_model(std::string_view secret, std::size_t keep)
     return std::string(hidden, '*') + fuzz::written_text(kept);
 }
 
+std::string hex_model(std::string_view bytes)
+{
+    std::string out;
+    for (const char c : bytes)
+    {
+        char digits[3];
+        std::snprintf(digits, sizeof(digits), "%02x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+        out += digits;
+    }
+    return out;
+}
+
+// Base64 from the bits of the bytes, six at a time, padded to a multiple of four characters.
+std::string base64_model(std::string_view bytes)
+{
+    const std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string bits;
+    for (const char c : bytes)
+    {
+        const unsigned byte = static_cast<unsigned char>(c);
+        for (unsigned bit = 8; bit > 0; --bit)
+        {
+            bits.push_back(((byte >> (bit - 1U)) & 1U) != 0 ? '1' : '0');
+        }
+    }
+    std::string out;
+    for (std::size_t at = 0; at < bits.size(); at += 6)
+    {
+        unsigned value = 0;
+        for (std::size_t i = at; i < at + 6; ++i)
+        {
+            value = (value * 2U) + (i < bits.size() && bits[i] == '1' ? 1U : 0U);
+        }
+        out.push_back(alphabet[value]);
+    }
+    out.append((4 - (out.size() % 4)) % 4, '=');
+    return out;
+}
+
 struct builder
 {
     fuzz::reader &r;
@@ -120,7 +159,7 @@ struct builder
     node leaf()
     {
         node n;
-        const auto kind = static_cast<unsigned>(r.byte()) % 14U;
+        const auto kind = static_cast<unsigned>(r.byte()) % 16U;
         const auto set = [&n](const auto &value, fuzz::ojson model) {
             n.write_leaf = [value](jspdlog::json_writer &w) { w.value(value); };
             n.model = std::move(model);
@@ -299,6 +338,19 @@ struct builder
         case 12:
         {
             set(jspdlog::redacted(text(8)), fuzz::ojson("[redacted]"));
+            break;
+        }
+        case 13:
+        {
+            // A temporary, which the value keeps.
+            const std::string bytes = text(24);
+            set(jspdlog::as_hex(std::string{bytes}), fuzz::ojson(hex_model(bytes)));
+            break;
+        }
+        case 14:
+        {
+            const std::string bytes = text(24);
+            set(jspdlog::as_base64(std::string{bytes}), fuzz::ojson(base64_model(bytes)));
             break;
         }
         default:

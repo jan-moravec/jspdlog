@@ -178,7 +178,6 @@ foreach(
     value_pointer
     value_wchar
     value_unknown
-    value_path_like
     value_steady_clock
     value_implicit_bool
     too_many_fields

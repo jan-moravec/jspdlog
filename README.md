@@ -438,6 +438,8 @@ Values keep their JSON type, however deeply they are nested. Everything below al
 | `std::optional<T>`                                               | the value, or `null` when empty                                                                     |
 | enums                                                            | the name if {fmt} has a formatter for the enum, otherwise the number                                |
 | `std::byte`                                                      | a number                                                                                            |
+| `std::filesystem::path`                                          | UTF-8 string                                                                                        |
+| `jspdlog::as_hex(bytes)`, `jspdlog::as_base64(bytes)`            | string                                                                                              |
 | `std::chrono::duration`                                          | milliseconds as a number                                                                            |
 | `std::chrono::system_clock::time_point` (any duration)           | RFC 3339 UTC string with milliseconds, `"2026-11-23T08:00:00.123Z"`                                 |
 | ranges (`vector`, `array`, `span`, `list`, `set`, C arrays)      | array                                                                                               |
@@ -452,18 +454,36 @@ Values keep their JSON type, however deeply they are nested. Everything below al
   as an integer, and jspdlog still writes a number for it, so the output does not depend on the {fmt} version.
   `std::byte` is the one standard enum that {fmt} formats, from version 10 on. It is a byte and not a named value, so
   it is a number everywhere, and a `std::vector<std::byte>` is an array of numbers.
+
 - **Durations** are milliseconds. A duration with an integer representation and a period that is a whole number of
   milliseconds (`milliseconds`, `seconds`, `minutes`, `hours`) is an integer. Any other (`microseconds`, `nanoseconds`,
   floating-point) is a float, which keeps `.0`: `1500us` is `1.5` and `1000000ns` is `1.0`. The JSON type depends on the
   C++ type only, so an index that first sees `1500` does not later reject `1.5`. Put the unit in the key
   (`elapsed_ms`), or convert to `std::chrono::duration<double>` first for seconds. An integer duration that does not fit
   `long long` stops at its limit instead of wrapping.
+
 - **Time points** are written in UTC with milliseconds whatever the logger's `time_type`, rounded toward the past. A
   year outside 0000 to 9999 cannot be written as RFC 3339 and becomes `null`. Other clocks are rejected at compile
   time: convert to `system_clock` first.
+
 - **Maps** are written in the iteration order of the map, which is the key order for `std::map` and unspecified for
   `std::unordered_map`. A `std::multimap` can write a key twice.
-- `std::filesystem::path` is rejected, because it is a range of paths. Write `path.string()` or `path.u8string()`.
+
+- A **`std::filesystem::path`** is the UTF-8 string of its `u8string()`. On Windows a path that has no UTF-8 form, such
+  as one with an unpaired surrogate, makes `u8string()` throw: the value is then a
+  [placeholder](#expensive-values) in a braced list, and the exception reaches you from a `fields` object.
+
+- **Bytes** in a range are an array of numbers. `jspdlog::as_hex(bytes)` writes them as lowercase hex and
+  `jspdlog::as_base64(bytes)` as standard Base64 with padding, both for any contiguous range of `std::byte`,
+  `unsigned char` or `char`, a char array whole with its null characters. They refer to an lvalue and move a temporary
+  into themselves.
+
+  ```cpp
+  logger.info({"config", std::filesystem::path{"/etc/app.toml"}}, "loaded");  // "config":"/etc/app.toml"
+  logger.debug({"frame", jspdlog::as_hex(bytes)});                           // "frame":"0a1bff"
+  logger.debug({"frame", jspdlog::as_base64(bytes)});                        // "frame":"Chv/"
+  ```
+
 - A class that only converts implicitly to `bool`, `char` or `const char *` is not accepted as a value; cast it or give
   it a serializer. A class that converts to `std::string_view` is written as a string.
 
@@ -1391,6 +1411,8 @@ public:
 struct raw_json { std::string value; };
 
 redacted_value redacted(const T &value);                       // "[redacted]"
+hex_value_of<...> as_hex(Bytes &&bytes);                       // lowercase hex of a contiguous range of bytes
+base64_value_of<...> as_base64(Bytes &&bytes);                 // standard Base64 with padding
 masked_value<...> masked(Text &&text, std::size_t keep_last);  // "*****" but the last keep_last code points
 
 // A field key checked at compile time (C++20; when created in C++17): no escape scan when it is written.

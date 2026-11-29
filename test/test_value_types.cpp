@@ -4,10 +4,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <list>
 #include <map>
@@ -639,4 +641,148 @@ TEST_CASE("value types: a masked text keeps its last characters", "[value_types]
         f.logger.info({"card", [] { return jspdlog::masked(std::string(40, '4') + "4242", 4); }});
         CHECK(f.last() == R"({"logger":"t","level":"info","card":")" + std::string(40, '*') + R"(4242"})");
     }
+}
+
+namespace
+{
+
+// The Base64 of RFC 4648, decoded by a table, independently of the library.
+std::string decoded_base64(const std::string &text)
+{
+    const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    unsigned bits = 0;
+    int count = 0;
+    for (const char c : text)
+    {
+        if (c == '=')
+        {
+            break;
+        }
+        const std::size_t value = alphabet.find(c);
+        REQUIRE(value != std::string::npos);
+        bits = (bits << 6U) | static_cast<unsigned>(value);
+        count += 6;
+        if (count >= 8)
+        {
+            count -= 8;
+            out.push_back(static_cast<char>((bits >> static_cast<unsigned>(count)) & 0xFFU));
+        }
+    }
+    return out;
+}
+
+// The text of the string value that a fields object holds under v.
+template <typename T>
+std::string written(const T &value)
+{
+    const std::string json = fields{"v", value}.to_json();
+    REQUIRE(json.size() >= 8);
+    REQUIRE(json.compare(0, 6, R"({"v":")") == 0);
+    return json.substr(6, json.size() - 8);
+}
+
+} // namespace
+
+TEST_CASE("value types: a path is its UTF-8 string", "[value_types]")
+{
+    const test_support::fixture f;
+    // Built from UTF-16, which every platform converts to its own encoding.
+    const std::filesystem::path path{u"/etc/gr\u00F6\u00DFe.toml"};
+    const std::string line = "{\"logger\":\"t\",\"level\":\"info\",\"config\":\"/etc/gr\xC3\xB6\xC3\x9F"
+                             "e.toml\"}";
+
+    f.logger.info({"config", path});
+    CHECK(f.last() == line);
+    f.logger.info(fields{"config", path});
+    CHECK(f.last() == line);
+    f.logger.with({"config", path}).info(fields{});
+    CHECK(f.last() == line);
+    CHECK(written(std::filesystem::path{"a"}) == "a");
+    CHECK(fields{"v", std::vector<std::filesystem::path>{"a", "b"}}.to_json() == R"({"v":["a","b"]})");
+    CHECK(fields{"v", std::optional<std::filesystem::path>{}}.to_json() == R"({"v":null})");
+    static_assert(jspdlog::detail::is_path_v<std::filesystem::path>);
+    static_assert(!jspdlog::detail::is_path_v<std::string>);
+}
+
+TEST_CASE("value types: as_hex and as_base64 of the vectors of RFC 4648", "[value_types]")
+{
+    const std::vector<std::pair<std::string, std::string>> base64 = {
+        {"", ""},
+        {"f", "Zg=="},
+        {"fo", "Zm8="}, // codespell:ignore fo
+        {"foo", "Zm9v"},
+        {"foob", "Zm9vYg=="},
+        {"fooba", "Zm9vYmE="},
+        {"foobar", "Zm9vYmFy"},
+    };
+    for (const auto &[text, expected] : base64)
+    {
+        INFO(text);
+        CHECK(written(jspdlog::as_base64(text)) == expected);
+    }
+    CHECK(written(jspdlog::as_hex(std::string{})).empty());
+    CHECK(written(jspdlog::as_hex(std::string{"f"})) == "66");
+    CHECK(written(jspdlog::as_hex(std::string{"foobar"})) == "666f6f626172");
+
+    const std::vector<std::uint8_t> frame{0x0A, 0x1B, 0xFF};
+    const test_support::fixture f;
+    f.logger.info({"hex", jspdlog::as_hex(frame), "base64", jspdlog::as_base64(frame)});
+    CHECK(f.last() == R"({"logger":"t","level":"info","hex":"0a1bff","base64":"Chv/"})");
+}
+
+TEST_CASE("value types: as_hex and as_base64 of every byte and every length", "[value_types]")
+{
+    std::string all;
+    std::string all_hex;
+    for (int i = 0; i < 256; ++i)
+    {
+        all.push_back(static_cast<char>(i));
+        all_hex.push_back("0123456789abcdef"[i / 16]);
+        all_hex.push_back("0123456789abcdef"[i % 16]);
+    }
+    CHECK(written(jspdlog::as_hex(all)) == all_hex);
+
+    // Each length modulo 3, up to the whole of the bytes.
+    for (const std::size_t size : {0U, 1U, 2U, 3U, 4U, 5U, 6U, 254U, 255U, 256U})
+    {
+        INFO(size);
+        const std::string bytes = all.substr(all.size() - size);
+        const std::string text = written(jspdlog::as_base64(bytes));
+        CHECK(text.size() == (size + 2) / 3 * 4);
+        CHECK(decoded_base64(text) == bytes);
+        CHECK(std::count(text.begin(), text.end(), '=') == static_cast<std::ptrdiff_t>((3 - (size % 3)) % 3));
+    }
+}
+
+TEST_CASE("value types: as_hex and as_base64 take any contiguous range of bytes", "[value_types]")
+{
+    const std::array<std::byte, 2> bytes{std::byte{0x00}, std::byte{0xFE}};
+    const unsigned char raw[2] = {0x00, 0xFE};
+    const char text[3] = {'a', '\0', 'b'};
+    CHECK(written(jspdlog::as_hex(bytes)) == "00fe");
+    CHECK(written(jspdlog::as_hex(raw)) == "00fe");
+    // A char array is bytes, not text, so it is written whole.
+    CHECK(written(jspdlog::as_hex(text)) == "610062");
+    CHECK(written(jspdlog::as_hex(std::string_view{"ab"})) == "6162");
+    CHECK(written(jspdlog::as_base64(bytes)) == "AP4=");
+#ifdef __cpp_lib_span
+    CHECK(written(jspdlog::as_hex(std::span<const std::byte>{bytes})) == "00fe");
+#endif
+    // The default form of a range of bytes stays an array.
+    CHECK(fields{"v", bytes}.to_json() == R"({"v":[0,254]})");
+
+    // A temporary is moved into the value, so a lazy value may return it.
+    const test_support::fixture f;
+    f.logger.info({"v", [] { return jspdlog::as_hex(std::vector<std::uint8_t>(40, 0xAB)); }});
+    std::string expected;
+    for (int i = 0; i < 40; ++i)
+    {
+        expected += "ab";
+    }
+    // Built outside CHECK: MSVC mis-stringifies raw strings with backslashes inside Catch2 macros.
+    const std::string line = R"({"logger":"t","level":"info","v":")" + expected + "\"}";
+    CHECK(f.last() == line);
+    static_assert(!jspdlog::detail::is_byte_range_v<std::vector<int>>);
+    static_assert(!jspdlog::detail::is_byte_range_v<std::list<char>>);
 }

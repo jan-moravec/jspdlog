@@ -311,6 +311,83 @@ template <
     return {std::forward<Text>(text), keep_last};
 }
 
+/** @brief Bytes written as lowercase hex, made by as_hex. */
+template <typename Bytes>
+struct hex_value_of
+{
+    /** @brief The bytes, or a reference to them. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Bytes bytes;
+};
+
+/** @brief Bytes written as Base64, made by as_base64. */
+template <typename Bytes>
+struct base64_value_of
+{
+    /** @brief The bytes, or a reference to them. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Bytes bytes;
+};
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
+/** @brief Whether a type is a byte: std::byte, unsigned char or char. */
+template <typename T>
+inline constexpr bool is_byte_v =
+    std::is_same_v<T, std::byte> || std::is_same_v<T, unsigned char> || std::is_same_v<T, char>;
+
+/** @brief Whether a type is a contiguous range of bytes, with std::data and std::size. */
+template <typename T, typename = void>
+inline constexpr bool is_byte_range_v = false;
+template <typename T>
+inline constexpr bool is_byte_range_v<
+    T,
+    std::void_t<decltype(std::data(std::declval<const T &>())), decltype(std::size(std::declval<const T &>()))>> =
+    is_byte_v<std::remove_cv_t<std::remove_pointer_t<decltype(std::data(std::declval<const T &>()))>>>;
+} // namespace detail
+
+/**
+ * @brief Stands for bytes that are written as a string of lowercase hex, two digits per byte, instead of an array of
+ * numbers.
+ *
+ * Takes any contiguous range of std::byte, unsigned char or char, such as a std::vector, a std::array, a std::span or a
+ * std::string. Every element is a byte, so a char array is written whole, with its null characters. An lvalue is
+ * referred to and must outlive the result, which a logging call needs no care for; a temporary is moved into the
+ * result.
+ *
+ * @code
+ * logger.debug({"frame", jspdlog::as_hex(bytes)}); // "frame":"0a1bff"
+ * @endcode
+ */
+template <typename Bytes>
+[[nodiscard]] hex_value_of<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
+{
+    static_assert(
+        detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
+        "jspdlog: as_hex takes a contiguous range of std::byte, unsigned char or char"
+    );
+    return {std::forward<Bytes>(bytes)};
+}
+
+/**
+ * @brief Stands for bytes that are written as a string of Base64, the standard alphabet with padding of RFC 4648. It
+ * takes what as_hex takes, in the same way.
+ *
+ * @code
+ * logger.debug({"frame", jspdlog::as_base64(bytes)}); // "frame":"Chv/"
+ * @endcode
+ */
+template <typename Bytes>
+[[nodiscard]] base64_value_of<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
+{
+    static_assert(
+        detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
+        "jspdlog: as_base64 takes a contiguous range of std::byte, unsigned char or char"
+    );
+    return {std::forward<Bytes>(bytes)};
+}
+
 /** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
@@ -1450,6 +1527,8 @@ struct serializer
  * - bool, integers, floating-point numbers (NaN and infinity are null), nullptr and a null C string (null), std::string
  *   and anything that converts to std::string_view, char (a one-character string), raw_json and fields.
  * - What redacted and masked return: a string that hides all or most of a sensitive value.
+ * - What as_hex and as_base64 return: the bytes as a string, instead of an array of numbers.
+ * - std::filesystem::path: the UTF-8 string that u8string gives.
  * - std::optional (the value, or null when empty), std::variant (the active alternative, null when valueless) and
  *   std::monostate (null).
  * - Enums: the name when {fmt} has a formatter for the enum (a fmt::formatter specialization, or format_as in {fmt} 10
@@ -1469,8 +1548,7 @@ struct serializer
  * - Your own types, through jspdlog_serialize or serializer. They win over the exception form.
  *
  * Everything is recursive, so a std::map of std::optional of std::vector of your own type works. Wide characters,
- * pointers other than C strings and types without a JSON form are rejected at compile time. std::filesystem::path is
- * one of them: convert it with string() or u8string().
+ * pointers other than C strings and types without a JSON form are rejected at compile time.
  *
  * Commas are inserted automatically. Inside an object call key before each value, inside an array call value for each
  * element. A serializer must write exactly one value. The writer does not validate structure in release builds, like
@@ -2082,6 +2160,19 @@ template <typename T>
 inline constexpr bool is_range_v<T, std::enable_if_t<range_adl::has_begin_end<T>::value>> =
     !std::is_same_v<range_adl::element_t<T>, T>;
 
+/**
+ * @brief Whether a type is a path like std::filesystem::path: a range of itself with a u8string function. This does not
+ * need the header of std::filesystem.
+ */
+template <typename T, typename = void>
+inline constexpr bool is_path_v = false;
+template <typename T>
+inline constexpr bool is_path_v<
+    T,
+    std::void_t<
+        std::enable_if_t<std::is_same_v<range_adl::element_t<T>, T>>,
+        decltype(std::declval<const T &>().u8string())>> = true;
+
 /** @brief Whether a type is a map whose keys convert to std::string_view. */
 template <typename T, typename = void>
 inline constexpr bool is_string_keyed_map_v = false;
@@ -2440,6 +2531,102 @@ void write_masked_value(json_writer &w, const masked_value<Text> &v)
     }
 }
 
+/** @brief Whether a type is a hex_value_of or a base64_value_of. */
+template <typename T>
+inline constexpr bool is_hex_value_v = false;
+template <typename Bytes>
+inline constexpr bool is_hex_value_v<hex_value_of<Bytes>> = true;
+template <typename T>
+inline constexpr bool is_base64_value_v = false;
+template <typename Bytes>
+inline constexpr bool is_base64_value_v<base64_value_of<Bytes>> = true;
+
+/** @brief The value of a byte of any of the byte types. */
+inline unsigned byte_value(std::byte b) noexcept
+{
+    return std::to_integer<unsigned>(b);
+}
+/** @brief The same for an unsigned char. */
+inline unsigned byte_value(unsigned char b) noexcept
+{
+    return b;
+}
+/** @brief The same for a char, whatever its sign. */
+inline unsigned byte_value(char b) noexcept
+{
+    return static_cast<unsigned char>(b);
+}
+
+/** @brief Writes bytes as a string of lowercase hex digits. */
+template <typename R>
+void write_hex(json_writer &w, const R &bytes)
+{
+    spdlog::memory_buf_t out;
+    out.push_back('"');
+    const auto *const data = std::data(bytes);
+    for (std::size_t i = 0; i < std::size(bytes); ++i)
+    {
+        const unsigned b = byte_value(data[i]);
+        out.push_back(HEX_DIGITS[b >> 4U]);
+        out.push_back(HEX_DIGITS[b & 0x0FU]);
+    }
+    out.push_back('"');
+    // Hex digits need no escaping.
+    writer_access::scalar(w, std::string_view{out.data(), out.size()});
+}
+
+/** @brief Writes bytes as a string of Base64 with padding. */
+template <typename R>
+void write_base64(json_writer &w, const R &bytes)
+{
+    static constexpr std::string_view ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static constexpr std::size_t GROUP = 3; // three bytes give four characters of six bits each
+    static constexpr unsigned SIX_BITS = 0x3FU;
+    spdlog::memory_buf_t out;
+    out.push_back('"');
+    const auto *const data = std::data(bytes);
+    const std::size_t size = std::size(bytes);
+    for (std::size_t at = 0; at < size; at += GROUP)
+    {
+        const std::size_t count = std::min(size - at, GROUP);
+        unsigned bits = byte_value(data[at]) << 16U;
+        if (count > 1)
+        {
+            bits |= byte_value(data[at + 1]) << 8U;
+        }
+        if (count > 2)
+        {
+            bits |= byte_value(data[at + 2]);
+        }
+        out.push_back(ALPHABET[bits >> 18U]);
+        out.push_back(ALPHABET[(bits >> 12U) & SIX_BITS]);
+        out.push_back(count > 1 ? ALPHABET[(bits >> 6U) & SIX_BITS] : '=');
+        out.push_back(count > 2 ? ALPHABET[bits & SIX_BITS] : '=');
+    }
+    out.push_back('"');
+    // No character of Base64 needs escaping.
+    writer_access::scalar(w, std::string_view{out.data(), out.size()});
+}
+
+/**
+ * @brief Writes a path, a range of paths with u8string, such as std::filesystem::path, as the UTF-8 string that
+ * u8string gives. u8string can throw for a path that has no UTF-8 form, as on Windows.
+ */
+template <typename P>
+void write_path(json_writer &w, const P &path)
+{
+    // A std::string before C++20, a std::u8string from then on.
+    const auto text = path.u8string();
+    if constexpr (std::is_same_v<typename std::remove_cv_t<decltype(text)>::value_type, char>)
+    {
+        writer_access::string(w, text);
+    }
+    else
+    {
+        writer_access::string(w, std::string_view{reinterpret_cast<const char *>(text.data()), text.size()});
+    }
+}
+
 /** @brief Writes a std::pair or std::tuple as an array. */
 template <typename T>
 void write_tuple(json_writer &w, const T &t)
@@ -2639,8 +2826,9 @@ template <typename T>
 inline constexpr bool has_json_form_v =
     std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> || is_char_array_v<T> ||
     std::is_same_v<T, std::nullptr_t> || std::is_same_v<T, std::monostate> || std::is_same_v<T, raw_json> ||
-    std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> || is_masked_value_v<T> || has_serializer_v<T> ||
-    has_adl_serialize_v<T> || std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
+    std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> || is_masked_value_v<T> || is_hex_value_v<T> ||
+    is_base64_value_v<T> || is_path_v<T> || has_serializer_v<T> || has_adl_serialize_v<T> ||
+    std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
     std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> || is_variant_v<T> || is_duration_v<T> ||
     is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> || is_range_v<T>;
 
@@ -2724,6 +2912,14 @@ void write_value(json_writer &w, const T &v)
     {
         write_masked_value(w, v);
     }
+    else if constexpr (is_hex_value_v<value_type>)
+    {
+        write_hex(w, v.bytes);
+    }
+    else if constexpr (is_base64_value_v<value_type>)
+    {
+        write_base64(w, v.bytes);
+    }
     else if constexpr (has_serializer_v<value_type>)
     {
         serializer<value_type>::write(w, v);
@@ -2777,6 +2973,10 @@ void write_value(json_writer &w, const T &v)
     {
         write_time_point(w, v);
     }
+    else if constexpr (is_path_v<value_type>)
+    {
+        write_path(w, v);
+    }
     else if constexpr (is_tuple_like_v<value_type>)
     {
         write_tuple(w, v);
@@ -2809,8 +3009,7 @@ void write_value(json_writer &w, const T &v)
         static_assert(
             dependent_false_v<value_type>,
             "jspdlog: no JSON form for this type. Define jspdlog_serialize(json_writer &, const T &) next to the type, "
-            "or specialize jspdlog::serializer<T>. A std::filesystem::path is rejected: convert it with string() or "
-            "u8string()"
+            "or specialize jspdlog::serializer<T>"
         );
     }
 }

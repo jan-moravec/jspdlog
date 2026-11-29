@@ -13,6 +13,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A debug build reports through `JSPDLOG_ASSERT` a payload that matches the protocol in everything but its token, which
   a `json_logger` of another module wrote. The README section "Libraries and modules" gives the rule for modules.
   Example `16_libraries.cpp`.
+- `std::filesystem::path` values, written as the UTF-8 string of `u8string()`; they did not compile before.
+- `jspdlog::as_hex(bytes)` and `jspdlog::as_base64(bytes)`, which write a contiguous range of bytes as a string instead
+  of an array of numbers.
 - `jspdlog::redacted(v)`, which writes `"[redacted]"` in place of a value, and `jspdlog::masked(text, keep_last)`,
   which writes every code point of a text but the last `keep_last` as `*`.
 - `jspdlog/testing.h`, an optional header for tests of what your code logs: `testing::capture_sink` keeps every line in
