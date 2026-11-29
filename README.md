@@ -72,7 +72,7 @@ optional headers next to it include it and add to it:
 
 | Header                                               | Adds                                                       | Needs besides the core header                  |
 | ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers                 | spdlog's stdout, rotating file and async parts |
+| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers                 | spdlog's stdout, file and async parts          |
 | [`jspdlog/testing.h`](include/jspdlog/testing.h)     | A sink that [keeps lines for tests](#testing-your-logging) | spdlog's `base_sink`                           |
 | [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values                    | nlohmann/json 3.10 or newer, which you provide |
 
@@ -216,11 +216,12 @@ Example: [08_source_location.cpp](example/08_source_location.cpp).
 const auto console = jspdlog::make_stdout_logger("app");
 const auto errors = jspdlog::make_stderr_logger("app");
 const auto file = jspdlog::make_rotating_file_logger("app", "app.log", {10 * 1024 * 1024, 5});  // size, old files kept
+const auto daily = jspdlog::make_daily_file_logger("app", "app.log", {2, 30});  // app_<date>.log, a new one at 02:30
 ```
 
 Each takes `json_options` and then `factory_options`, and returns an ordinary `json_logger`. The sinks are spdlog's
-thread-safe `stdout_sink_mt`, `stderr_sink_mt` and `rotating_file_sink_mt`, without colors, which a JSON line has no
-use for. Nothing is registered with spdlog. Like the constructors, every factory throws `std::invalid_argument` for
+thread-safe `stdout_sink_mt`, `stderr_sink_mt`, `rotating_file_sink_mt` and `daily_file_sink_mt`, without colors, which
+a JSON line has no use for. Nothing is registered with spdlog. Like the constructors, every factory throws `std::invalid_argument` for
 options that would [write a key twice](#configuring-the-line).
 
 | `factory_options` | Default | Meaning                                                                                                                                                     |
@@ -232,6 +233,13 @@ options that would [write a key twice](#configuring-the-line).
 | `max_size`         | 0       | Bytes past which the file is rotated. spdlog throws for 0, so set it.      |
 | `max_files`        | 0       | Old files kept besides the current one.                                    |
 | `rotate_on_open`   | `false` | Rotate a file that exists when the logger is made, so each run starts one. |
+
+| `daily_options`   | Default | Meaning                                                                                                     |
+| ----------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `rotation_hour`   | 0       | Hour of the local time, 0 to 23, at which a new file begins. spdlog throws for another.                     |
+| `rotation_minute` | 0       | Minute of that hour, 0 to 59.                                                                               |
+| `truncate`        | `false` | Empty a file that exists when it is opened, instead of appending to it.                                     |
+| `max_files`       | 0       | Files kept, the current one included; 0 keeps all. Earlier runs' files count where their days run to today. |
 
 `make_async_logger` takes the sinks and gives the logger a worker thread of its own: an spdlog thread pool of one
 thread with v1, an `async_sink` with v2. There is no global thread pool, and `spdlog::shutdown()` does not affect it.
@@ -1481,6 +1489,14 @@ json_logger make_stderr_logger(std::string name, const json_options &options = {
 json_logger make_rotating_file_logger(std::string name, const spdlog::filename_t &path,
                                       const rotating_options &rotation, const json_options &options = {},
                                       const factory_options &factory = {});
+struct daily_options {
+    int rotation_hour = 0;        // local time; spdlog throws outside a day
+    int rotation_minute = 0;
+    bool truncate = false;
+    std::uint16_t max_files = 0;  // 0 keeps all
+};
+json_logger make_daily_file_logger(std::string name, const spdlog::filename_t &path, const daily_options &daily = {},
+                                   const json_options &options = {}, const factory_options &factory = {});
 enum class overflow_policy { block, overrun_oldest, discard_new };
 struct async_options {
     std::size_t queue_size = 8192;

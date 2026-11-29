@@ -317,7 +317,7 @@ Kept only if the benchmark shows a gain on GCC and MSVC, as in 0.5.0.
 Not planned for 1.0.0:
 
 - `raw_json_view`, a `raw_json` that refers to text instead of owning it.
-- Factories for daily and basic file loggers.
+- A factory for a basic file logger. The one for daily files is done.
 - A timestamp style `epoch_nanos`.
 
 ## 6. Fuzzing

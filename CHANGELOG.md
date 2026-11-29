@@ -13,6 +13,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A debug build reports through `JSPDLOG_ASSERT` a payload that matches the protocol in everything but its token, which
   a `json_logger` of another module wrote. The README section "Libraries and modules" gives the rule for modules.
   Example `16_libraries.cpp`.
+- `jspdlog::make_daily_file_logger` and `daily_options`, a factory for a file per day through spdlog's daily file sink.
 - `std::filesystem::path` values, written as the UTF-8 string of `u8string()`; they did not compile before.
 - `jspdlog::as_hex(bytes)` and `jspdlog::as_base64(bytes)`, which write a contiguous range of bytes as a string instead
   of an array of numbers.
