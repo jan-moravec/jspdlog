@@ -197,9 +197,9 @@ void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call
 ```
 
 `at(where)` takes every call form, including `log(level, ...)` and the exception forms, and the
-[level macros](#level-macros-optional) take it in place of a logger: `JSPDLOG_INFO(log.at(where), "audit")`. Use it in
-the same expression: it refers to the logger, and Clang and MSVC can warn where you keep it longer than the logger. A
-call site from elsewhere, such as another logging framework, comes from
+[level macros](#level-macros-optional) take it in place of a logger: `JSPDLOG_INFO(log.at(where), "audit")`. What it
+returns holds a copy of the logger, which costs what copying a `json_logger` costs, so you may keep it as long as you
+like. A call site from elsewhere, such as another logging framework, comes from
 `call_site::of(file, line, function)`, `call_site::of(spdlog::source_loc)` or, in C++20,
 `call_site::of(std::source_location)`. The file and function are pointers, which must stay valid until the line is
 written: string literals and the compiler's names do, also with an asynchronous logger.
@@ -1254,7 +1254,7 @@ public:
     // Fields: a braced list {"key", value, ...} of at most 16 pairs, serialized when the line is written and with
     // callables allowed as values, or a jspdlog::fields object.
 
-    located_logger at(const call_site &where) const noexcept;  // the same forms with another call site, for one call
+    located_logger at(const call_site &where) const noexcept;  // the same forms with another call site
 
     json_logger with(const fields &f) const;  // new values win on collisions; keys keep their position
     json_logger clone(std::string name) const;  // another name and level; the same sinks and bound fields

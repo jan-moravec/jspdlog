@@ -155,16 +155,6 @@
 #define JSPDLOG_HAS_RTTI 0
 #endif
 
-// Marks that the result of a member function refers to its object, so the compiler can warn where it outlives the
-// object. MSVC knows the attribute from Visual Studio 2022 17.7 on.
-#ifdef __clang__
-#define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
-#elif defined(_MSC_VER) && _MSC_VER >= 1937
-#define JSPDLOG_DETAIL_LIFETIMEBOUND [[msvc::lifetimebound]]
-#else
-#define JSPDLOG_DETAIL_LIFETIMEBOUND
-#endif
-
 #ifdef __cpp_consteval
 /** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
  */
@@ -4406,14 +4396,13 @@ public:
     [[nodiscard]] const fields &context() const noexcept { return ctx_().values; }
 
     /**
-     * @brief The same logger with a fixed call site, for one call: logger.at(where).info(...).
+     * @brief The same logger with a fixed call site: logger.at(where).info(...).
      *
      * Every call form works, and where replaces the call site of the expression. The JSPDLOG_* macros take the result
-     * too. It holds a reference to this logger, so use it in the same expression; Clang and MSVC can warn where it is
-     * kept longer than the logger. A function that logs for its caller takes a call_site parameter that defaults to {}
-     * and passes it on here.
+     * too. It holds a copy of this logger, so it may be kept past it. A function that logs for its caller takes a
+     * call_site parameter that defaults to {} and passes it on here.
      */
-    [[nodiscard]] located_logger at(const call_site &where) const noexcept JSPDLOG_DETAIL_LIFETIMEBOUND;
+    [[nodiscard]] located_logger at(const call_site &where) const noexcept;
 
     /** @brief Whether the logger writes anywhere, that is, whether it is not a null logger. */
     explicit operator bool() const noexcept { return logger_ != nullptr; }
@@ -4763,8 +4752,7 @@ private:
  * @brief A json_logger with a fixed call site, made by json_logger::at.
  *
  * It has the call forms of json_logger and nothing else: each writes what the same call on the logger writes, with the
- * given call site. The JSPDLOG_* macros take it in place of a json_logger. It refers to the logger, which must outlive
- * it, so use it in the expression that makes it.
+ * given call site. The JSPDLOG_* macros take it in place of a json_logger. It owns a copy of the logger.
  */
 class located_logger : public detail::call_api<located_logger>
 {
@@ -4773,29 +4761,11 @@ private:
     friend class json_logger;
     friend struct detail::logger_access;
 
-    /** @brief Refers to a logger. */
-    located_logger(const json_logger &logger, const call_site &where) noexcept
-        : referenced_(&logger), where_(where)
+    /** @brief Owns a logger. */
+    located_logger(json_logger logger, const call_site &where) noexcept
+        : logger_(std::move(logger)), where_(where)
     {
     }
-
-    /** @brief Selects the constructor that owns its logger. */
-    struct owning_tag
-    {
-        explicit owning_tag() = default;
-    };
-
-    /**
-     * @brief Owns a logger. A macro keeps such a copy, because the logger that at was called on may be a temporary,
-     * which ends before the macro writes the line.
-     */
-    located_logger(owning_tag /*tag*/, json_logger logger, const call_site &where) noexcept
-        : owned_(std::move(logger)), where_(where)
-    {
-    }
-
-    /** @brief The logger that writes. */
-    [[nodiscard]] const json_logger &target_() const noexcept { return referenced_ != nullptr ? *referenced_ : owned_; }
 
     /** @brief Hands a call to the logger with the fixed call site in place of the one of the expression. */
     template <typename WriteMessage>
@@ -4808,19 +4778,18 @@ private:
         const WriteMessage &write_message
     ) const
     {
-        target_().dispatch_(lvl, ex, f, where_, kind, write_message);
+        logger_.dispatch_(lvl, ex, f, where_, kind, write_message);
     }
 
-    /** @brief The logger of at, or null when this owns its logger. */
-    const json_logger *referenced_ = nullptr;
-    /** @brief The logger when this owns it, and a null logger otherwise. */
-    json_logger owned_;
+    /** @brief The logger that writes. */
+    json_logger logger_;
     /** @brief The call site of the lines. */
     call_site where_;
 };
 
 inline located_logger json_logger::at(const call_site &where) const noexcept
 {
+    static_assert(std::is_nothrow_copy_constructible_v<json_logger>, "at copies the logger and does not throw");
     return {*this, where};
 }
 
@@ -4853,21 +4822,14 @@ struct logger_access
         return std::forward<L>(logger);
     }
 
-    /**
-     * @brief The same for a located_logger, whose logger may be a temporary such as the result of with: a
-     * located_logger that owns a copy of it. A call that does nothing gets a null logger, so it copies nothing.
-     */
-    static located_logger keep(const located_logger &logger, level lvl) noexcept
-    {
-        const json_logger &target = logger.target_();
-        return {located_logger::owning_tag{}, target.processes_(lvl) ? target : json_logger{}, logger.where_};
-    }
+    /** @brief A located_logger as it is, since it owns its logger. */
+    static located_logger keep(located_logger logger, level /*lvl*/) noexcept { return logger; }
 
     /** @brief Whether a call at this level reaches spdlog. */
     static bool processes(const json_logger &logger, level lvl) noexcept { return logger.processes_(lvl); }
 
     /** @brief The same for a located_logger, which asks its logger. */
-    static bool processes(const located_logger &logger, level lvl) noexcept { return logger.target_().processes_(lvl); }
+    static bool processes(const located_logger &logger, level lvl) noexcept { return logger.logger_.processes_(lvl); }
 };
 
 /** @brief The number of bytes of a W3C trace id. */

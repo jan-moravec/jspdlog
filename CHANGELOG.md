@@ -22,8 +22,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are written, so a test or a start-up check can find a clash with `fields::contains_written`, which takes keys in
   that form.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
-  site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
-  MSVC can warn where its result is kept too long.
+  site and evaluates nothing when the level is off.
 - With MSVC and clang-cl, translation units built with different values of `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer
   link: the linker reports `LNK2038`.
 - `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
@@ -46,6 +45,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Behavior:** an exception that is a field value, also a static field, has the keys `type`, `message` and `cause`.
   `error_type_key`, `error_message_key` and `error_cause_key` name the members of the exception passed first to a
   logging call only. Lines of that exception do not change.
+- What `json_logger::at` returns holds a copy of the logger instead of referring to it, so it may be kept past the
+  logger it came from.
 - `json_logger::flush` is `const`.
 
 ### Removed
