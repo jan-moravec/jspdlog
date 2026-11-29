@@ -1,6 +1,11 @@
-// Smallest possible consumer of the installed jspdlog package. The test is "this file builds and runs", plus two
-// checks: the compile definitions of the package reach the consumer (the default package replaces invalid UTF-8), and
-// the consumer can set JSPDLOG_ACTIVE_LEVEL for its own target.
+// Smallest possible consumer of the installed jspdlog package. The test is "this file builds and runs", plus checks:
+// the compile definition of the package reaches the consumer, invalid UTF-8 is replaced, and the consumer can set
+// JSPDLOG_ACTIVE_LEVEL for its own target.
+
+// Checked before the header, which gives the setting its default where nothing else does.
+#if !defined(JSPDLOG_ESCAPE_LINE_SEPARATORS) || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0
+#error "the installed package must carry the default text setting to its consumers"
+#endif
 
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
@@ -12,10 +17,6 @@
 #include <memory>
 #include <sstream>
 #include <string>
-
-#if JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_REPLACE || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0
-#error "the installed package must carry the default text policy to its consumers"
-#endif
 
 static_assert(JSPDLOG_ACTIVE_LEVEL == SPDLOG_LEVEL_INFO, "the consumer's JSPDLOG_ACTIVE_LEVEL must reach the header");
 

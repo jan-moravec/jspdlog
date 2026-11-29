@@ -145,10 +145,6 @@ public:
     {
     }
 
-    // False once any key or string value is one that the build copies as invalid UTF-8, which the line then holds: it
-    // cannot be parsed, only shape-checked. Always true unless the pass policy is on.
-    bool all_utf8 = true;
-
     // Reads up to max_ops operations. A merge or a nested value reads a smaller set recursively.
     built build(unsigned depth, unsigned max_ops)
     {
@@ -171,7 +167,6 @@ private:
         {
             k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
         }
-        all_utf8 = all_utf8 && fuzz::parseable(k);
         return k;
     }
 
@@ -185,7 +180,6 @@ private:
             const std::string k = key_(depth == 0);
             const std::string v = r_.string(16);
             const bool checked = (r_.byte() & 1U) != 0; // a one-letter key may be inserted as a checked key
-            all_utf8 = all_utf8 && fuzz::parseable(v);
             if (checked && is_checked_letter(k))
             {
                 out.f.insert(checked_key(k[0]), std::string_view{v});
@@ -288,7 +282,6 @@ private:
             const std::string k = key_(depth == 0);
             const std::string outer = r_.string(16);
             const std::string inner = r_.string(8);
-            all_utf8 = all_utf8 && fuzz::parseable(outer) && fuzz::parseable(inner);
             try
             {
                 try
@@ -324,21 +317,11 @@ private:
 };
 
 // The fields as serialized, parsed back, must equal the model, in the same order.
-void check_set(const built &b, bool utf8)
+void check_set(const built &b)
 {
     FUZZ_CHECK(b.f.size() == b.m.items.size());
     FUZZ_CHECK(b.f.empty() == b.m.items.empty());
-    const std::string text = b.f.to_json();
-    if (!utf8)
-    {
-        FUZZ_CHECK(text.size() >= 2 && text.front() == '{' && text.back() == '}');
-        for (const char c : text)
-        {
-            FUZZ_CHECK(static_cast<unsigned char>(c) >= 0x20U);
-        }
-        return;
-    }
-    const ojson parsed = ojson::parse(text, nullptr, false);
+    const ojson parsed = ojson::parse(b.f.to_json(), nullptr, false);
     FUZZ_CHECK(parsed.is_object());
     FUZZ_CHECK(parsed.dump() == b.m.to_json().dump());
     for (const auto &item : b.m.items)
@@ -455,18 +438,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const built d = b.build(0, 6);  // passed per call
     const bool with_message = (r.byte() & 1U) != 0;
     const std::string message = r.string(24);
-    const bool utf8 = b.all_utf8 && fuzz::parseable(message);
 
     // 1. Each set on its own, and the operators that combine sets.
-    check_set(a, utf8);
-    check_set(c, utf8);
-    check_set(d, utf8);
+    check_set(a);
+    check_set(c);
+    check_set(d);
     {
         built sum;
         sum.f = a.f + c.f;
         sum.m = a.m;
         sum.m.merge(c.m);
-        check_set(sum, utf8);
+        check_set(sum);
     }
 
     // 2. Bound context: with() merges, and the original logger does not change.
@@ -499,11 +481,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     FUZZ_CHECK(h.sink->lines.size() == 1);
     const std::string text = h.sink->lines.front();
     check_braced_list(r, grandchild, h.sink->lines);
-    if (!utf8)
-    {
-        fuzz::check_shape(text, "\n");
-        return 0;
-    }
     ojson expected = ojson::object();
     expected["logger"] = "t";
     expected["level"] = "info";

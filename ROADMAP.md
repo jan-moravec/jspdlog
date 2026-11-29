@@ -67,8 +67,7 @@ loggers and sinks jspdlog does not wrap. Structural limits that remain:
   installs them on its sinks, replacing what was there. `attach` wraps without
   installing.
 
-Since 0.4.0 strings are valid UTF-8 by default: invalid bytes become U+FFFD, or
-`\u00XX` escapes, or pass, as the compile-time `JSPDLOG_UTF8_POLICY` says. Level
+Strings are valid UTF-8: invalid bytes become U+FFFD. Since 0.4.0 level
 names can be replaced and a numeric severity added, and the timestamp has four
 formats. The fuzz oracles parse every line. An exception is a value, and every
 level takes one as its first argument and writes it with its causes under
@@ -338,14 +337,14 @@ line with nlohmann/json.
 
 ### Targets
 
-| #   | Target                    | Input                                                                                                        | Checks                                                                                                                                   |
-| --- | ------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `escape`                  | Raw bytes                                                                                                    | The escaped string decodes to what the UTF-8 policy makes of the input, for every input: an independent decoder gives the replaced text. |
-| 2   | `fields`                  | A byte-coded sequence of operations: insert typed values under fuzzed keys, merge, `with()`, per-call fields | The line parses; keys, values, insertion order and override rules match a simple reference model.                                        |
-| 3   | `logger_line`             | Fuzzed logger name, header keys, time type, eol and message                                                  | Every line is one object; header fields are present with the configured keys; the message round-trips, also as a `traceparent`.          |
-| 4   | `foreign_payload` (0.2)   | Raw payloads logged directly on the underlying `spdlog::logger`, including prefixes of the payload token     | The line is valid JSON and the payload appears only inside the message; no injected fields.                                              |
-| 5   | `value_types` (0.3, done) | `FuzzedDataProvider`-built nested optionals, variants, ranges and maps                                       | The parsed value equals the serialized structure.                                                                                        |
-| 6   | `numbers`                 | Bit patterns for every integer width, `float`, `double`, `long double`                                       | Integers round-trip exactly; floats round-trip; NaN and infinity become `null`.                                                          |
+| #   | Target                    | Input                                                                                                        | Checks                                                                                                                          |
+| --- | ------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `escape`                  | Raw bytes                                                                                                    | The escaped string decodes to the input with each invalid part replaced, for every input, as an independent decoder shows.      |
+| 2   | `fields`                  | A byte-coded sequence of operations: insert typed values under fuzzed keys, merge, `with()`, per-call fields | The line parses; keys, values, insertion order and override rules match a simple reference model.                               |
+| 3   | `logger_line`             | Fuzzed logger name, header keys, time type, eol and message                                                  | Every line is one object; header fields are present with the configured keys; the message round-trips, also as a `traceparent`. |
+| 4   | `foreign_payload` (0.2)   | Raw payloads logged directly on the underlying `spdlog::logger`, including prefixes of the payload token     | The line is valid JSON and the payload appears only inside the message; no injected fields.                                     |
+| 5   | `value_types` (0.3, done) | `FuzzedDataProvider`-built nested optionals, variants, ranges and maps                                       | The parsed value equals the serialized structure.                                                                               |
+| 6   | `numbers`                 | Bit patterns for every integer width, `float`, `double`, `long double`                                       | Integers round-trip exactly; floats round-trip; NaN and infinity become `null`.                                                 |
 
 ### CI
 
@@ -393,7 +392,7 @@ line with nlohmann/json.
 The differences are small enough for **one header** with a few `#if`s;
 separate per-version headers aren't needed.
 
-## 9. Decisions (2026-11-21 to 2026-11-28)
+## 9. Decisions (2026-11-21 to 2026-11-29)
 
 | #   | Question                                | Decision                                                                                                                                                                                                                                                                                                                                      |
 | --- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -415,8 +414,8 @@ separate per-version headers aren't needed.
 | 16  | Per-call fields (2026-11-24)            | A braced list passed to a logging call is a separate type, `detail::call_fields`, that holds references to its keys and values and is serialized only when the line is written; at most 16 pairs. A disabled call costs a few nanoseconds, with no change at the call site.                                                                   |
 | 17  | Lazy values (2026-11-24)                | A value in a per-call braced list may be a callable taking no arguments, run only when the line is written. `fields` and `with()` reject callables at compile time, and a type with a JSON form is never lazy.                                                                                                                                |
 | 18  | Level macros (2026-11-24)               | Optional `JSPDLOG_*` statement macros skip every argument of a call whose level is off. `JSPDLOG_ACTIVE_LEVEL` is read only inside macros, so translation units with different values link together. A removed call is `if (false)`, not `(void)0`, so it stays type-checked and its variables stay used.                                     |
-| 19  | UTF-8 policy (2026-11-24)               | A compile-time setting, `JSPDLOG_UTF8_POLICY` (also a CMake cache variable), not a per-logger option: a `fields` object and bound context are serialized before any logger sees them, so one rule must cover every string, and a braced list and a `fields` object must give the same line. Replace is the default.                           |
-| 20  | Escaped invalid bytes (2026-11-24)      | The escape policy writes `\u00XX` for each invalid byte. Lone surrogate escapes are not offered, because strict parsers, nlohmann/json included, reject them.                                                                                                                                                                                 |
+| 19  | UTF-8 policy (2026-11-24)               | Replaced by decision 37.                                                                                                                                                                                                                                                                                                                      |
+| 20  | Escaped invalid bytes (2026-11-24)      | Replaced by decision 37.                                                                                                                                                                                                                                                                                                                      |
 | 21  | Optional headers (2026-11-26)           | The core stays one header, `jspdlog/jspdlog.h`. Factories and `jspdlog/nlohmann.h` are optional headers next to it, because they need more spdlog headers or another library.                                                                                                                                                                 |
 | 22  | Glaze and OTel C++ (2026-11-26)         | README recipes, no headers: a few lines each, while a header would need its own CI leg and version tracking.                                                                                                                                                                                                                                  |
 | 23  | Trace id formats (2026-11-26)           | Each vendor's current documentation decides: Google Cloud gets the bare trace id unless a project is given, and Datadog the full 128-bit id in hex under `trace_id`.                                                                                                                                                                          |
@@ -433,6 +432,7 @@ separate per-version headers aren't needed.
 | 34  | One rule for reserved keys (2026-11-28) | The error key of an exception call is one more reserved key, and the exception always follows the bound fields. A field with a reserved key is the caller's mistake: release builds write the line unchecked, debug builds assert, and `reserved_keys` lets users check. No run-time policy: every line on every sink would pay for a search. |
 | 35  | Factory options (2026-11-28)            | Every factory reports errors as JSON by default, set by `json_errors` in `factory_options` or `async_options`. The constructors, `adopt` and `attach` keep spdlog's handler, as the low-level way. The settings of a rotating file are a struct, `rotating_options`.                                                                          |
 | 36  | Static fields (2026-11-28)              | `json_options::static_fields` belongs to the sink, so every line carries it, third-party lines and error reports included. Its text is prepared when the formatter is created, its keys are reserved keys, and a clash with a key of the options throws. The presets leave it empty.                                                          |
+| 37  | Invalid UTF-8 (2026-11-29)              | Always replaced by U+FFFD, with no setting. An escaped byte decodes as another character, so data changed without a sign, and copied bytes made lines that are not JSON. A build that defines the old policy macro fails with an `#error`.                                                                                                    |
 
 ## 10. Quality gates (every milestone)
 

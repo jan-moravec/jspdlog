@@ -169,11 +169,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::string expected_message = fuzz::written_text(payload);
     FUZZ_CHECK(fuzz::decode_json_string_or_abort(quoted) == expected_message);
     fuzz::check_shape(line, "\n");
-    if (fuzz::parseable(payload))
-    {
-        const fuzz::ojson parsed = fuzz::parse_line(line, "\n");
-        FUZZ_CHECK((fuzz::keys_of(parsed) == std::vector<std::string>{"logger", "level", "message"}));
-        FUZZ_CHECK(parsed.at("message") == fuzz::ojson(expected_message));
-    }
+    const fuzz::ojson parsed = fuzz::parse_line(line, "\n");
+    FUZZ_CHECK((fuzz::keys_of(parsed) == std::vector<std::string>{"logger", "level", "message"}));
+    FUZZ_CHECK(parsed.at("message") == fuzz::ojson(expected_message));
     return 0;
 }

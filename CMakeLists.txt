@@ -73,17 +73,16 @@ target_include_directories(
 )
 target_link_libraries(jspdlog INTERFACE spdlog::spdlog)
 
-# The UTF-8 policy is read by inline functions of the header, so every translation unit must see the same value. The
-# interface definitions make a CMake build consistent, and the installed config file carries them to consumers.
-set(JSPDLOG_UTF8_POLICY "replace" CACHE STRING "Invalid UTF-8 in logged strings: replace, escape or pass")
-set_property(CACHE JSPDLOG_UTF8_POLICY PROPERTY STRINGS replace escape pass)
-option(JSPDLOG_ESCAPE_LINE_SEPARATORS "Escape U+2028 and U+2029, for consumers that embed lines in JavaScript" OFF)
-
-string(TOUPPER "${JSPDLOG_UTF8_POLICY}" _jspdlog_policy)
-if(NOT _jspdlog_policy MATCHES "^(REPLACE|ESCAPE|PASS)$")
-    message(FATAL_ERROR "JSPDLOG_UTF8_POLICY must be replace, escape or pass, not '${JSPDLOG_UTF8_POLICY}'")
+# Invalid UTF-8 is always replaced. A build that asks for something else fails, instead of getting replacement without a
+# word. A build tree may hold the cached value replace, which asks for what every build does.
+string(TOLOWER "${JSPDLOG_UTF8_POLICY}" _jspdlog_utf8_policy)
+if(NOT _jspdlog_utf8_policy MATCHES "^(replace)?$")
+    message(FATAL_ERROR "JSPDLOG_UTF8_POLICY was removed and invalid UTF-8 is always replaced; remove the variable")
 endif()
-target_compile_definitions(jspdlog INTERFACE JSPDLOG_UTF8_POLICY=JSPDLOG_UTF8_${_jspdlog_policy})
+
+# The line separator setting is read by inline functions of the header, so every translation unit must see the same
+# value. The interface definition makes a CMake build consistent, and the installed config file carries it to consumers.
+option(JSPDLOG_ESCAPE_LINE_SEPARATORS "Escape U+2028 and U+2029, for consumers that embed lines in JavaScript" OFF)
 if(JSPDLOG_ESCAPE_LINE_SEPARATORS)
     target_compile_definitions(jspdlog INTERFACE JSPDLOG_ESCAPE_LINE_SEPARATORS=1)
 endif()
@@ -105,8 +104,7 @@ if(JSPDLOG_INSTALL)
     )
 
     set(JSPDLOG_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/jspdlog)
-    # Written into the config file, so an installed consumer gets the policy the package was built with.
-    string(TOUPPER "${JSPDLOG_UTF8_POLICY}" JSPDLOG_UTF8_POLICY_UPPER)
+    # Written into the config file, so an installed consumer gets the setting the package was built with.
     if(JSPDLOG_ESCAPE_LINE_SEPARATORS)
         set(JSPDLOG_ESCAPE_LINE_SEPARATORS_VALUE 1)
     else()

@@ -124,61 +124,6 @@ private:
     std::size_t pos_ = 0;
 };
 
-/** True when the bytes are valid UTF-8 (RFC 3629: no overlong forms, no surrogates, at most U+10FFFF). */
-inline bool is_valid_utf8(std::string_view s)
-{
-    std::size_t i = 0;
-    const auto at = [&](std::size_t k) { return static_cast<unsigned>(static_cast<unsigned char>(s[k])); };
-    const auto continuation = [&](std::size_t k) { return k < s.size() && (at(k) & 0xC0U) == 0x80U; };
-    while (i < s.size())
-    {
-        const unsigned c = at(i);
-        if (c < 0x80U)
-        {
-            i += 1;
-        }
-        else if (c >= 0xC2U && c <= 0xDFU)
-        {
-            if (!continuation(i + 1))
-            {
-                return false;
-            }
-            i += 2;
-        }
-        else if (c >= 0xE0U && c <= 0xEFU)
-        {
-            if (!continuation(i + 1) || !continuation(i + 2))
-            {
-                return false;
-            }
-            const unsigned c1 = at(i + 1);
-            if ((c == 0xE0U && c1 < 0xA0U) || (c == 0xEDU && c1 > 0x9FU)) // overlong, surrogate
-            {
-                return false;
-            }
-            i += 3;
-        }
-        else if (c >= 0xF0U && c <= 0xF4U)
-        {
-            if (!continuation(i + 1) || !continuation(i + 2) || !continuation(i + 3))
-            {
-                return false;
-            }
-            const unsigned c1 = at(i + 1);
-            if ((c == 0xF0U && c1 < 0x90U) || (c == 0xF4U && c1 > 0x8FU)) // overlong, above U+10FFFF
-            {
-                return false;
-            }
-            i += 4;
-        }
-        else
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 namespace text_detail
 {
 
@@ -298,8 +243,11 @@ inline void append_utf8(std::string &out, unsigned cp)
 
 } // namespace text_detail
 
-/** The text with one U+FFFD for each maximal ill-formed subpart: what the replace policy writes, decoded. */
-inline std::string reference_replace(std::string_view s)
+/**
+ * The text as the library writes it, decoded: one U+FFFD for each maximal ill-formed subpart. A model applies this to
+ * every key and string it stores.
+ */
+inline std::string written_text(std::string_view s)
 {
     std::string out;
     text_detail::scan_utf8(
@@ -310,54 +258,8 @@ inline std::string reference_replace(std::string_view s)
     return out;
 }
 
-/** The text with each ill-formed byte as U+00XX: what the escape policy writes, decoded. */
-inline std::string reference_escape(std::string_view s)
-{
-    std::string out;
-    text_detail::scan_utf8(
-        s,
-        [&out](std::string_view valid) { out.append(valid); },
-        [&out](std::string_view bad) {
-            for (const char c : bad)
-            {
-                text_detail::append_utf8(out, static_cast<unsigned char>(c));
-            }
-        }
-    );
-    return out;
-}
-
 /**
- * The text as the build of the library writes it, decoded. A model applies this to every key and string it stores. With
- * the pass policy it is the input itself, which the line then holds as invalid UTF-8 if the input is.
- */
-inline std::string written_text(std::string_view s)
-{
-#if JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_REPLACE
-    return reference_replace(s);
-#elif JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_ESCAPE
-    return reference_escape(s);
-#else
-    return std::string{s};
-#endif
-}
-
-/**
- * Whether a line with this string in it can be parsed by a JSON library. Always true unless the build copies invalid
- * UTF-8, which is the only case where an oracle falls back to checking the shape of the line.
- */
-inline bool parseable(std::string_view s)
-{
-#if JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_PASS
-    return is_valid_utf8(s);
-#else
-    (void)s;
-    return true;
-#endif
-}
-
-/**
- * Decodes a JSON string literal byte by byte, for text that is not valid UTF-8 and so cannot go through nlohmann.
+ * Decodes a JSON string literal byte by byte, independently of nlohmann/json.
  * Returns nothing unless the literal is exactly one string: an opening quote, no raw control bytes, only the escapes
  * JSON allows, a closing quote and nothing after it. Bytes other than escapes are copied unchanged.
  */
@@ -546,7 +448,7 @@ inline std::string_view strip_eol(std::string_view line, std::string_view eol)
 
 /**
  * Checks the JSON-lines property without parsing: one braced object, and no control byte anywhere, so no raw newline
- * or carriage return can split the line. It holds for any input, including text that is not valid UTF-8.
+ * or carriage return can split the line.
  */
 inline void check_shape(std::string_view line, std::string_view eol)
 {
@@ -561,8 +463,7 @@ inline void check_shape(std::string_view line, std::string_view eol)
 
 /**
  * Parses one line strictly. Aborts unless it is exactly one JSON object followed by the configured eol. With
- * json_lines set, which is the default, it also aborts on any control byte inside the object. Call it only when every
- * string in the line is valid UTF-8, because nlohmann rejects anything else.
+ * json_lines set, which is the default, it also aborts on any control byte inside the object.
  */
 inline ojson parse_line(std::string_view line, std::string_view eol, bool json_lines = true)
 {

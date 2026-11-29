@@ -91,7 +91,6 @@ project, so an embedding project gets a quiet build.
 | `JSPDLOG_BUILD_BENCH`            | Build the benchmark program. Default `OFF`; the `bench` preset sets it.                   |
 | `JSPDLOG_WARNINGS_AS_ERRORS`     | Treat warnings in the tests and examples as errors. Default `OFF`; presets set it.        |
 | `JSPDLOG_SPDLOG_GIT_TAG`         | spdlog tag or commit to fetch when no installed spdlog is found.                          |
-| `JSPDLOG_UTF8_POLICY`            | Invalid UTF-8 in logged strings: `replace` (default), `escape` or `pass`.                 |
 | `JSPDLOG_ESCAPE_LINE_SEPARATORS` | Write U+2028 and U+2029 as escapes. Default `OFF`.                                        |
 
 The tests and examples compile with a strict warning set ([cmake/CompilerWarnings.cmake](cmake/CompilerWarnings.cmake)):
@@ -181,11 +180,8 @@ an editor over them.
 - A fuzz finding is fixed with its minimized input added to `test/fuzz/regressions/<target>/`, so it replays in every
   build. Minimize it with `fuzz_<target> -minimize_crash=1 -runs=10000 crash-<hash>`.
 - Targets are deterministic and fast: no sleeps, no files, no network, no threads.
-- The oracle must not give false alarms. A failing oracle is fixed before merging, not ignored. With the default UTF-8
-  policy every line is valid UTF-8, so targets parse every line, and a model applies `fuzz::written_text` to each key and
-  string it stores. Only a build with `JSPDLOG_UTF8_POLICY=pass` copies invalid UTF-8, which nlohmann/json rejects, so
-  there the targets check only the shape of such a line. Fuzzing runs with the default policy; the replay tests of the
-  escape and pass test executables cover the others.
+- The oracle must not give false alarms. A failing oracle is fixed before merging, not ignored. Every line is valid
+  UTF-8, so targets parse every line, and a model applies `fuzz::written_text` to each key and string it stores.
 - Keep each corpus under about 50 small files. Shrink one with `fuzz_<target> -merge=1 new_corpus work/<target> test/fuzz/corpus/<target>` and copy the result back.
 - Change `escape`, the formatter or `fields`? Run `clang-fuzz` for 60 seconds per target before opening the PR.
 

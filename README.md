@@ -26,8 +26,8 @@ with spdlog **v1.x (1.12 or newer)** and **v2.x**.
   call gives the field names of Elastic ECS, OpenTelemetry, Google Cloud Logging or Datadog.
 - **Trace context.** Parse a W3C `traceparent` header and bind the trace and span id to a child logger, under the names
   those backends read. No tracing library needed.
-- **Always valid JSON, and valid UTF-8 by default** for lines written through jspdlog: messages, keys, values and
-  logger names are escaped, and invalid UTF-8 is replaced.
+- **Always valid JSON and valid UTF-8** for lines written through jspdlog: messages, keys, values and logger names are
+  escaped, and invalid UTF-8 is replaced.
 
 ## Contents
 
@@ -95,17 +95,16 @@ Pick one:
 With CMake, an installed spdlog of either major version is used if `find_package(spdlog CONFIG)` finds one. Otherwise
 spdlog is fetched at `JSPDLOG_SPDLOG_GIT_TAG` (default: a pinned v2.x commit; set for example `v1.17.0` for v1).
 
-| CMake option                     | Default            | Description                                                                                          |
-| -------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| `JSPDLOG_SPDLOG_GIT_TAG`         | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.                                                |
-| `JSPDLOG_BUILD_TESTS`            | top-level only     | Build the Catch2 tests.                                                                              |
-| `JSPDLOG_BUILD_EXAMPLES`         | top-level only     | Build the programs in [example/](example).                                                           |
-| `JSPDLOG_INSTALL`                | top-level only     | Generate install rules for the headers and the CMake package.                                        |
-| `JSPDLOG_TEST_WITH_NLOHMANN`     | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay.                                    |
-| `JSPDLOG_BUILD_FUZZERS`          | `OFF`              | Build the libFuzzer targets (Clang only).                                                            |
-| `JSPDLOG_BUILD_BENCH`            | `OFF`              | Build the benchmark program.                                                                         |
-| `JSPDLOG_UTF8_POLICY`            | `replace`          | Invalid UTF-8 in logged strings: `replace`, `escape` or `pass`. See [Text encoding](#text-encoding). |
-| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | `OFF`              | Write U+2028 and U+2029 as escapes. See [Text encoding](#text-encoding).                             |
+| CMake option                     | Default            | Description                                                              |
+| -------------------------------- | ------------------ | ------------------------------------------------------------------------ |
+| `JSPDLOG_SPDLOG_GIT_TAG`         | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.                    |
+| `JSPDLOG_BUILD_TESTS`            | top-level only     | Build the Catch2 tests.                                                  |
+| `JSPDLOG_BUILD_EXAMPLES`         | top-level only     | Build the programs in [example/](example).                               |
+| `JSPDLOG_INSTALL`                | top-level only     | Generate install rules for the headers and the CMake package.            |
+| `JSPDLOG_TEST_WITH_NLOHMANN`     | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay.        |
+| `JSPDLOG_BUILD_FUZZERS`          | `OFF`              | Build the libFuzzer targets (Clang only).                                |
+| `JSPDLOG_BUILD_BENCH`            | `OFF`              | Build the benchmark program.                                             |
+| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | `OFF`              | Write U+2028 and U+2029 as escapes. See [Text encoding](#text-encoding). |
 
 ### vcpkg and Conan
 
@@ -597,8 +596,8 @@ logger.info({"items", items}, "loaded {} items", items.size());
 ```
 
 - The value is dumped to compact text and not escaped again. An `ordered_json` keeps its order.
-- Invalid UTF-8 in its strings is replaced by U+FFFD **whatever `JSPDLOG_UTF8_POLICY` is**, because nlohmann/json
-  cannot escape such bytes or pass them through. `JSPDLOG_ESCAPE_LINE_SEPARATORS` does not apply either.
+- Invalid UTF-8 in its strings is replaced by U+FFFD, as [everywhere](#text-encoding).
+  `JSPDLOG_ESCAPE_LINE_SEPARATORS` does not apply to the value.
 - A discarded value (a failed `parse` without exceptions) is `null`. A discarded value nested inside another one is not
   looked for and makes the line invalid.
 - Include the header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
@@ -836,33 +835,20 @@ Example: [13_trace_context.cpp](example/13_trace_context.cpp).
 
 ### Text encoding
 
-Every string jspdlog writes goes through one rule for invalid UTF-8: keys, string values, messages, logger names, level
-names, file and function names, and the payload of a message logged directly on the `spdlog::logger`. The rule is a
-compile-time setting, `JSPDLOG_UTF8_POLICY`. A `fields` object and bound context are serialized before any logger sees
-them, so a per-logger option could not cover them, and the same data must give the same line as a braced list.
-
-| Policy                          | Invalid bytes                                                                                                                            |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `JSPDLOG_UTF8_REPLACE`, default | One U+FFFD for each maximal invalid subsequence, as the Unicode standard recommends. WHATWG and Python's `errors="replace"` do the same. |
-| `JSPDLOG_UTF8_ESCAPE`           | Each invalid byte as a `\u00XX` escape. A consumer reads U+00XX, not the original byte.                                                  |
-| `JSPDLOG_UTF8_PASS`             | Copied unchanged. The line is then not valid JSON for strict parsers. Costs what it cost before 0.4.                                     |
-
-Invalid are the bytes C0, C1 and F5 to FF, overlong forms, surrogates, code points above U+10FFFF, truncated sequences
-and lone continuation bytes. With CMake, set the cache variable, for example `-DJSPDLOG_UTF8_POLICY=escape`: the
-`jspdlog::jspdlog` target, installed or not, passes the value on to everything that links it. Without CMake, define
-`JSPDLOG_UTF8_POLICY` to one of the three macros before including the header. Use the same value in every translation
-unit: inline functions of the header read it, so a mismatch breaks the one-definition rule. This differs from
-`JSPDLOG_ACTIVE_LEVEL`, which only the level macros read.
+Every string jspdlog writes is valid UTF-8: keys, string values, messages, logger names, level names, file and
+function names, and the payload of a message logged directly on the `spdlog::logger`. Invalid bytes are replaced by one
+U+FFFD for each maximal invalid subsequence, as the Unicode standard recommends; WHATWG and Python's `errors="replace"`
+do the same. Invalid are the bytes C0, C1 and F5 to FF, overlong forms, surrogates, code points above U+10FFFF,
+truncated sequences and lone continuation bytes. To keep bytes that are not text, encode them before logging.
 
 U+2028 and U+2029 are valid in JSON but end a line in JavaScript source before ES2019. Set
 `JSPDLOG_ESCAPE_LINE_SEPARATORS` (`ON` in CMake, or define it to 1) to write them as the JSON escapes `\u2028` and
-`\u2029`. It must be the same in every translation unit too.
+`\u2029`. Use the same value in every translation unit: inline functions of the header read it, so a mismatch breaks
+the one-definition rule. This differs from `JSPDLOG_ACTIVE_LEVEL`, which only the level macros read. MSVC and clang-cl
+enforce it: the linker rejects object files with different values (`LNK2038`), at no cost at run time. GCC and Clang
+have no such check.
 
-MSVC and clang-cl enforce both rules: the linker rejects object files with different values (`LNK2038`), at no cost at
-run time. GCC and Clang have no such check.
-
-`raw_json` is not checked: it is your JSON by contract, UTF-8 included. Values written through `jspdlog/nlohmann.h`
-always get replacement (see [nlohmann/json](#nlohmannjson)). The payload protocol is ASCII.
+`raw_json` is not checked: it is your JSON by contract, UTF-8 included. The payload protocol is ASCII.
 
 ### Sinks
 
@@ -1342,16 +1328,14 @@ json_logger make_async_logger(std::string name, std::vector<spdlog::sink_ptr> si
 ## Guarantees and limits
 
 Every line written by a `json_formatter` is one valid JSON object and valid UTF-8, whoever logged it, as long as
-`raw_json` contents are valid JSON and UTF-8 and the UTF-8 policy is not `pass`. These can still produce invalid or
-surprising output:
+`raw_json` contents are valid JSON and UTF-8. These can still produce invalid or surprising output:
 
 - sinks that write the raw message instead of the formatted line, and `set_pattern()` or `set_formatter()` on a sink
   that replaces the formatter (see [Working with spdlog](#working-with-spdlog));
 - fields with a [reserved key](#reserved-keys) of a sink, the error key of an exception call included, which are
   duplicate keys. Release builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is
   written;
-- bytes that are not valid UTF-8 under `JSPDLOG_UTF8_PASS`, which are copied unchanged, and in `raw_json`, which is
-  never checked (see [Text encoding](#text-encoding));
+- bytes that are not valid UTF-8 in `raw_json`, which is never checked (see [Text encoding](#text-encoding));
 - two different invalid keys of one object that are replaced by the same text, which then appear twice. That includes
   two `json_options` keys, which are compared before they are replaced;
 - a serializer that writes more or less than one value, or leaves an object or array open: release builds do not check;

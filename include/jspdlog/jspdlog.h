@@ -28,10 +28,9 @@
  * is escaped into the message field. The json_options belong to a sink: only its json_formatter applies them, and where
  * the fields need a key from them, as in an exception object, the payload holds a marker that the formatter replaces.
  * So every line that a json_formatter writes is one valid JSON object, whoever logged it, and valid UTF-8: invalid
- * bytes in any string follow JSPDLOG_UTF8_POLICY, which replaces them by default. install_json_formatter gives the same
- * guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes the raw payload instead of the
- * formatted line shows the payload protocol, which is not JSON. Logging calls do not throw: a formatting error goes to
- * the spdlog error handler, as in spdlog.
+ * bytes in any string are replaced by U+FFFD. install_json_formatter gives the same guarantee to loggers and sinks that
+ * jspdlog does not wrap. A sink that writes the raw payload instead of the formatted line shows the payload protocol,
+ * which is not JSON. Logging calls do not throw: a formatting error goes to the spdlog error handler, as in spdlog.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -178,47 +177,26 @@
 #define JSPDLOG_FORMAT_CONSTEVAL FMT_CONSTEVAL
 #endif
 
-// The policy values are not 0: the preprocessor reads an unknown name such as escape as 0, and the check below must
-// reject it instead of taking it for one of the policies.
-/** @brief JSPDLOG_UTF8_POLICY value: invalid UTF-8 is replaced by U+FFFD, one per maximal invalid subsequence. */
-#define JSPDLOG_UTF8_REPLACE 1
-/** @brief JSPDLOG_UTF8_POLICY value: each invalid byte is written as a JSON u00XX escape of its value. */
-#define JSPDLOG_UTF8_ESCAPE 2
-/** @brief JSPDLOG_UTF8_POLICY value: invalid bytes are copied unchanged. The line is then not valid JSON for strict
- * parsers. */
-#define JSPDLOG_UTF8_PASS 3
-
-#ifndef JSPDLOG_UTF8_POLICY
-/**
- * @brief What jspdlog does with invalid UTF-8 in any string it writes: keys, values, messages, logger names and call
- * sites. Define it to JSPDLOG_UTF8_ESCAPE or JSPDLOG_UTF8_PASS before including jspdlog, the same in every translation
- * unit, or set the CMake cache variable JSPDLOG_UTF8_POLICY. The default is JSPDLOG_UTF8_REPLACE. Unlike
- * JSPDLOG_ACTIVE_LEVEL, which only the statement macros read, inline functions of the header read this setting, so
- * translation units that disagree break the one-definition rule. With MSVC and clang-cl the linker rejects them.
- */
-#define JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_REPLACE
-#endif
-
-#if JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_REPLACE && JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_ESCAPE &&                       \
-    JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS
-#error "JSPDLOG_UTF8_POLICY must be JSPDLOG_UTF8_REPLACE, JSPDLOG_UTF8_ESCAPE or JSPDLOG_UTF8_PASS"
+// Invalid UTF-8 is always replaced. A definition of this macro is rejected, so it is not ignored without a word.
+#ifdef JSPDLOG_UTF8_POLICY
+#error "jspdlog: JSPDLOG_UTF8_POLICY was removed and invalid UTF-8 is always replaced; remove the definition"
 #endif
 
 #ifndef JSPDLOG_ESCAPE_LINE_SEPARATORS
 /**
  * @brief When nonzero, U+2028 and U+2029 are written as JSON u2028 and u2029 escapes. They are valid in JSON but end a
  * line in JavaScript source before ES2019, which matters for consumers that embed lines in scripts. Off by default.
- * Like JSPDLOG_UTF8_POLICY it must be the same in every translation unit, which the linker of MSVC checks.
+ * Inline functions of the header read it, so unlike JSPDLOG_ACTIVE_LEVEL it must be the same in every translation unit,
+ * which the linker of MSVC and clang-cl checks.
  */
 #define JSPDLOG_ESCAPE_LINE_SEPARATORS 0
 #endif
 
 #ifdef _MSC_VER
-// Records the settings that inline functions of the header read in every object file, so the linker rejects object
-// files that disagree (LNK2038). The two levels of macros turn the value of a setting into a string, not its name.
+// Records the setting that inline functions of the header read in every object file, so the linker rejects object
+// files that disagree (LNK2038). The two levels of macros turn the value of the setting into a string, not its name.
 #define JSPDLOG_DETAIL_STRINGIZE_VALUE(x) #x
 #define JSPDLOG_DETAIL_STRINGIZE(x) JSPDLOG_DETAIL_STRINGIZE_VALUE(x)
-#pragma detect_mismatch("jspdlog_utf8_policy", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_UTF8_POLICY))
 #pragma detect_mismatch("jspdlog_escape_line_separators", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_ESCAPE_LINE_SEPARATORS))
 #endif
 
@@ -263,8 +241,7 @@ enum class timestamp_format
  * @brief A JSON value that is already serialized, written to the line unchanged.
  *
  * Use it to log arrays or objects produced by a JSON library. jspdlog does not check the text, neither as JSON nor as
- * UTF-8, so the caller must make sure it is valid JSON. The UTF-8 policy does not apply to it. An empty value is
- * written as null.
+ * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value is written as null.
  *
  * @code
  * logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded");
@@ -353,8 +330,8 @@ inline utf8_step next_utf8(const unsigned char *p, const unsigned char *end) noe
 /**
  * @brief Appends text to a buffer as a quoted JSON string.
  *
- * Quotes, backslashes and control characters are escaped. Bytes of 0x80 or more are checked as UTF-8, and invalid ones
- * follow JSPDLOG_UTF8_POLICY: replaced, escaped or copied. The buffer can be a std::string or an spdlog memory buffer.
+ * Quotes, backslashes and control characters are escaped. Bytes of 0x80 or more are checked as UTF-8, and each maximal
+ * invalid subsequence is replaced by U+FFFD. The buffer can be a std::string or an spdlog memory buffer.
  */
 template <typename Buffer>
 void append_json_quoted(Buffer &out, std::string_view s)
@@ -364,8 +341,6 @@ void append_json_quoted(Buffer &out, std::string_view s)
     static constexpr unsigned FIRST_NON_ASCII = 0x80U;
     static constexpr unsigned NIBBLE_BITS = 4U;
     static constexpr unsigned NIBBLE_MASK = 0xFU;
-    // Whether bytes of 0x80 or more need a look: the pass policy copies them unless line separators are escaped.
-    static constexpr bool CHECK_UTF8 = JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0;
     static constexpr std::size_t SEPARATOR_SIZE = 3; // U+2028 and U+2029 are E2 80 A8 and E2 80 A9.
     static constexpr unsigned SEPARATOR_LEAD = 0xE2U;
     static constexpr unsigned SEPARATOR_SECOND = 0x80U;
@@ -374,54 +349,30 @@ void append_json_quoted(Buffer &out, std::string_view s)
     out.push_back('"');
     const char *run = s.data(); // Start of the bytes not yet copied.
     const char *const end = s.data() + s.size();
-    [[maybe_unused]] const auto put = [&out](std::string_view text) {
-        out.append(text.data(), text.data() + text.size());
-    };
-    [[maybe_unused]] const auto put_u00 = [&out](unsigned c) {
-        out.push_back('\\');
-        out.push_back('u');
-        out.push_back('0');
-        out.push_back('0');
-        out.push_back(HEX_DIGITS[c >> NIBBLE_BITS]);
-        out.push_back(HEX_DIGITS[c & NIBBLE_MASK]);
-    };
+    const auto put = [&out](std::string_view text) { out.append(text.data(), text.data() + text.size()); };
     for (const char *p = run; p != end; ++p)
     {
         const unsigned c = static_cast<unsigned char>(*p);
         if (c >= FIRST_NON_ASCII)
         {
-            if constexpr (CHECK_UTF8)
+            const auto *const up = reinterpret_cast<const unsigned char *>(p);
+            const utf8_step step = next_utf8(up, reinterpret_cast<const unsigned char *>(end));
+            const bool separator = JSPDLOG_ESCAPE_LINE_SEPARATORS != 0 && step.valid && step.size == SEPARATOR_SIZE &&
+                                   up[0] == SEPARATOR_LEAD && up[1] == SEPARATOR_SECOND &&
+                                   (up[2] == LINE_SEPARATOR_LAST || up[2] == PARAGRAPH_SEPARATOR_LAST);
+            if (separator)
             {
-                const auto *const up = reinterpret_cast<const unsigned char *>(p);
-                const utf8_step step = next_utf8(up, reinterpret_cast<const unsigned char *>(end));
-                const bool separator = JSPDLOG_ESCAPE_LINE_SEPARATORS != 0 && step.valid &&
-                                       step.size == SEPARATOR_SIZE && up[0] == SEPARATOR_LEAD &&
-                                       up[1] == SEPARATOR_SECOND &&
-                                       (up[2] == LINE_SEPARATOR_LAST || up[2] == PARAGRAPH_SEPARATOR_LAST);
-                if (separator)
-                {
-                    out.append(run, p);
-                    put(up[2] == LINE_SEPARATOR_LAST ? std::string_view{"\\u2028"} : std::string_view{"\\u2029"});
-                    run = p + step.size;
-                }
-                else if (!step.valid && JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS)
-                {
-                    out.append(run, p);
-                    if constexpr (JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_REPLACE)
-                    {
-                        put(std::string_view{"\xEF\xBF\xBD"});
-                    }
-                    else
-                    {
-                        for (std::size_t i = 0; i < step.size; ++i)
-                        {
-                            put_u00(up[i]);
-                        }
-                    }
-                    run = p + step.size;
-                }
-                p += step.size - 1; // Valid sequences, and bytes that pass, stay in the copied run.
+                out.append(run, p);
+                put(up[2] == LINE_SEPARATOR_LAST ? std::string_view{"\\u2028"} : std::string_view{"\\u2029"});
+                run = p + step.size;
             }
+            else if (!step.valid)
+            {
+                out.append(run, p);
+                put(std::string_view{"\xEF\xBF\xBD"});
+                run = p + step.size;
+            }
+            p += step.size - 1; // Valid sequences stay in the copied run.
             continue;
         }
         if (c >= FIRST_PRINTABLE && c != '"' && c != '\\')

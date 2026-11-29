@@ -8,9 +8,8 @@
  * without exceptions, is written as null; a discarded value nested inside another one is not looked for and makes the
  * line invalid.
  *
- * Invalid UTF-8 inside the strings of the value is replaced by U+FFFD when it is dumped. This is jspdlog's default
- * policy, and these values get it whatever JSPDLOG_UTF8_POLICY is, because nlohmann/json cannot escape such bytes or
- * pass them through. JSPDLOG_ESCAPE_LINE_SEPARATORS does not apply to them either.
+ * Invalid UTF-8 inside the strings of the value is replaced by U+FFFD when it is dumped, as in every string jspdlog
+ * writes. JSPDLOG_ESCAPE_LINE_SEPARATORS does not apply to these values.
  *
  * Include this header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
  * and the logging call does not compile.

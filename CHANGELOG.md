@@ -15,8 +15,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
   MSVC can warn where its result is kept too long.
-- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
-  `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
+- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer
+  link: the linker reports `LNK2038`.
 - `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
 - `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
 
@@ -32,6 +32,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, no longer has a flag for
   the exception of an exception call.
 - `json_logger::flush` is `const`.
+
+### Removed
+
+- **Breaking:** the choice of what happens to invalid UTF-8. `JSPDLOG_UTF8_POLICY`, its three values and the CMake
+  cache variable are gone, and invalid bytes are always replaced by U+FFFD. A build that still defines the macro fails
+  with an `#error`.
 
 ### Fixed
 

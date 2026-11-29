@@ -73,14 +73,8 @@ struct builder
 {
     fuzz::reader &r;
     int nodes_left = MAX_NODES;
-    bool all_utf8 = true;
 
-    std::string text(std::size_t max_size)
-    {
-        std::string s = r.string(max_size);
-        all_utf8 = all_utf8 && fuzz::parseable(s);
-        return s;
-    }
+    std::string text(std::size_t max_size) { return r.string(max_size); }
 
     static fuzz::ojson number_or_null(double d) { return std::isfinite(d) ? fuzz::ojson(d) : fuzz::ojson(nullptr); }
 
@@ -350,12 +344,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::string line = h.sink->last();
     fuzz::check_shape(line, "\n");
 
-    if (b.all_utf8)
-    {
-        const fuzz::ojson expected = fuzz::ojson::object({{"v", root.model}});
-        FUZZ_CHECK(fuzz::ojson::parse(json) == expected);
-        const fuzz::ojson parsed = fuzz::parse_line(line, "\n");
-        FUZZ_CHECK(parsed["v"] == root.model);
-    }
+    const fuzz::ojson expected = fuzz::ojson::object({{"v", root.model}});
+    FUZZ_CHECK(fuzz::ojson::parse(json) == expected);
+    const fuzz::ojson parsed = fuzz::parse_line(line, "\n");
+    FUZZ_CHECK(parsed["v"] == root.model);
     return 0;
 }
