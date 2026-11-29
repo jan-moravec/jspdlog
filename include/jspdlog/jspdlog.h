@@ -24,12 +24,13 @@
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
  * static fields of its options, the fields of the call and the message. A json_logger hands it the fields, the
- * exception of the call and the message in a payload that starts with a random, process-wide token, and the formatter
- * recognizes that token. Any other payload, such as a message logged directly on the underlying spdlog::logger, by a
- * macro or by third-party code, is escaped into the message field. The json_options belong to a sink: only its
- * json_formatter applies them, so the payload holds the exception of a call apart from the fields, and the formatter
- * writes it under the exception keys of its options. So every line that a json_formatter writes is one valid JSON
- * object, whoever logged it, and valid UTF-8: invalid bytes in any string are replaced by U+FFFD.
+ * exception of the call and the message in a payload that starts with a random token, and the formatter recognizes
+ * that token. Each copy of this header in a process, an executable or a shared library that does not share its
+ * symbols, has a token of its own. Any other payload, such as a message logged directly on the underlying
+ * spdlog::logger, by a macro or by third-party code, is escaped into the message field. The json_options belong to a
+ * sink: only its json_formatter applies them, so the payload holds the exception of a call apart from the fields, and
+ * the formatter writes it under the exception keys of its options. So every line that a json_formatter writes is one
+ * valid JSON object, whoever logged it, and valid UTF-8: invalid bytes in any string are replaced by U+FFFD.
  * install_json_formatter gives the same guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes
  * the raw payload instead of the formatted line shows the payload protocol, which is not JSON. Logging calls do not
  * throw: a formatting error goes to the spdlog error handler, as in spdlog.
@@ -616,8 +617,21 @@ inline constexpr int MAX_EXCEPTION_DEPTH = 8;
 /** @brief The token that marks a payload as written by a json_logger. */
 using payload_token = std::array<char, TOKEN_SIZE>;
 
+/** @brief The start of every token. */
+inline constexpr std::string_view TOKEN_PREFIX = "jspdlog:";
+/** @brief The characters of the random part of a token, 64 of them, so six random bits choose one. */
+inline constexpr std::string_view TOKEN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/** @brief Whether the text has the form of a token, whichever copy of this header made it. */
+inline bool has_token_form(std::string_view text) noexcept
+{
+    return text.size() == TOKEN_SIZE && text.substr(0, TOKEN_PREFIX.size()) == TOKEN_PREFIX &&
+           text.find_first_not_of(TOKEN_ALPHABET, TOKEN_PREFIX.size()) == std::string_view::npos;
+}
+
 /**
- * @brief Returns the token shared by every json_logger and json_formatter of the program.
+ * @brief Returns the token shared by every json_logger and json_formatter of one copy of this header: of the program,
+ * or of an executable and of each shared library on its own where the platform does not merge them.
  *
  * It is random per run and never changes after the first call. A message from outside jspdlog can only be mistaken for
  * a payload if it starts with the token.
@@ -625,9 +639,8 @@ using payload_token = std::array<char, TOKEN_SIZE>;
 inline const payload_token &process_token()
 {
     static const payload_token TOKEN = [] {
-        static constexpr char ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        static constexpr std::size_t PREFIX_SIZE = 8;
         static constexpr unsigned ALPHABET_MASK = 63U;
+        static_assert(TOKEN_ALPHABET.size() == ALPHABET_MASK + 1);
         static constexpr std::size_t RANDOM_WORDS = 8;
         std::array<std::uint32_t, RANDOM_WORDS + 2> seed{};
         try
@@ -648,10 +661,10 @@ inline const payload_token &process_token()
         std::seed_seq seq(seed.begin(), seed.end());
         std::mt19937_64 gen(seq);
         payload_token t{};
-        std::memcpy(t.data(), "jspdlog:", PREFIX_SIZE);
-        for (std::size_t i = PREFIX_SIZE; i < TOKEN_SIZE; ++i)
+        std::memcpy(t.data(), TOKEN_PREFIX.data(), TOKEN_PREFIX.size());
+        for (std::size_t i = TOKEN_PREFIX.size(); i < TOKEN_SIZE; ++i)
         {
-            t[i] = ALPHABET[gen() & ALPHABET_MASK];
+            t[i] = TOKEN_ALPHABET[gen() & ALPHABET_MASK];
         }
         return t;
     }();
@@ -858,6 +871,12 @@ struct parsed_payload
 {
     /** @brief Whether the payload was written by a json_logger with the expected token. */
     bool ours = false;
+    /**
+     * @brief Whether the payload is not ours only because of its token: it has the form of a token and every other part
+     * of the protocol, which ordinary text practically never does. A json_logger of another copy of this header wrote
+     * it. The other members are empty then.
+     */
+    bool other_token = false;
     /** @brief The fields, each entry starting with a comma. May be empty. */
     std::string_view fields;
     /** @brief The size of the bound part at the start of the fields, after which the exception goes. */
@@ -876,7 +895,12 @@ struct parsed_payload
  */
 inline parsed_payload parse_payload(std::string_view p, const payload_token &token) noexcept
 {
-    if (p.size() < PAYLOAD_HEADER_SIZE || std::memcmp(p.data(), token.data(), TOKEN_SIZE) != 0)
+    if (p.size() < PAYLOAD_HEADER_SIZE)
+    {
+        return {};
+    }
+    const bool own = std::memcmp(p.data(), token.data(), TOKEN_SIZE) == 0;
+    if (!own && !has_token_form(p.substr(0, TOKEN_SIZE)))
     {
         return {};
     }
@@ -910,7 +934,13 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
     {
         return {};
     }
-    return {true, fields, split, exception, message};
+    if (!own)
+    {
+        parsed_payload other;
+        other.other_token = true;
+        return other;
+    }
+    return {true, false, fields, split, exception, message};
 }
 
 /**
@@ -3010,6 +3040,11 @@ public:
 
         const std::string_view payload = detail::view(msg.payload);
         const detail::parsed_payload parsed = detail::parse_payload(payload, token_);
+        JSPDLOG_ASSERT(
+            !parsed.other_token,
+            "jspdlog: a payload with another module's token; pass the json_logger to that module or clone() it instead "
+            "of attach, adopt or a constructor on a shared sink"
+        );
         if (parsed.ours)
         {
             JSPDLOG_ASSERT(
@@ -3311,8 +3346,9 @@ private:
  * @brief Makes a logger that jspdlog does not wrap write JSON lines.
  *
  * Plain messages become {"message":"..."} with the header fields and the static fields of the options. Use it on the
- * default logger or on third-party loggers. It replaces the formatter of every sink of the logger. Throws
- * std::invalid_argument when the options would write a key twice.
+ * default logger or on third-party loggers. It replaces the formatter of every sink of the logger, so call it in the
+ * module that owns the sinks, as json_logger describes. Throws std::invalid_argument when the options would write a key
+ * twice.
  */
 inline void install_json_formatter(spdlog::logger &logger, const json_options &options = {})
 {
@@ -4227,11 +4263,13 @@ private:
  * A serializer that throws, or a lazy value that does, fails while the line is written: the exception goes to the
  * error handler and the line is dropped.
  *
- * A json_logger and the formatter it installs agree on the payload token, so they work together even when the logger is
- * used from another module than the one that installed the formatter. Mixing a formatter installed by one module with a
- * json_logger of another module on one sink, which includes attach in another module than the one that installed the
- * formatter, is not supported on platforms where each module has its own token, such as Windows DLLs: the line stays
- * valid JSON, but the fields appear inside the message.
+ * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
+ * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a
+ * json_logger and its copies, so the module that owns a sink creates the json_loggers and the error handlers for it,
+ * and other modules receive a json_logger, or clone one. They never construct, adopt or attach a json_logger,
+ * install_json_formatter or make_error_handler with a sink that they do not own. Otherwise the line stays valid JSON,
+ * but its fields appear inside the message, and a debug build reports it through JSPDLOG_ASSERT. All modules of a
+ * process use the same version of jspdlog.
  */
 class json_logger : public detail::call_api<json_logger>
 {
@@ -4272,8 +4310,9 @@ public:
      * @brief Wraps an existing spdlog::logger, for example an async logger.
      *
      * The formatter of the logger's sinks is replaced by a json_formatter, which affects everyone using that
-     * spdlog::logger or those sinks. Its level and error handler stay as they are. Throws std::invalid_argument if the
-     * logger is null or the options would write a key twice.
+     * spdlog::logger or those sinks. Its level and error handler stay as they are. Call it in the module that owns the
+     * sinks, as the class describes. Throws std::invalid_argument if the logger is null or the options would write a
+     * key twice.
      */
     [[nodiscard]] static json_logger adopt(std::shared_ptr<spdlog::logger> logger, const json_options &options = {})
     {
@@ -4288,8 +4327,9 @@ public:
      * @brief Wraps an spdlog::logger whose sinks already have a json_formatter, without touching them.
      *
      * Use it when sinks are set up once with install_json_formatter and shared by several loggers, each sink with its
-     * own options. A sink without a json_formatter writes the payload protocol, as after set_pattern. Throws
-     * std::invalid_argument if the logger is null.
+     * own options. The formatters must be of the module that calls attach, as the class describes; another module that
+     * wants a logger of its own clones one instead. A sink without a json_formatter writes the payload protocol, as
+     * after set_pattern. Throws std::invalid_argument if the logger is null.
      *
      * @code
      * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
@@ -4327,6 +4367,39 @@ public:
         json_logger child = *this;
         child.context_ = std::move(ctx);
         return child;
+    }
+
+    /**
+     * @brief Returns a logger with another name that shares this logger's sinks and bound fields.
+     *
+     * It has a new spdlog::logger, made by spdlog::logger::clone, which starts with the same sinks, level, flush level
+     * and error handler; its level is its own from then on, and so is every other setting of the spdlog::logger. An
+     * error handler of make_error_handler still reports under the name it was made with. The formatters of the sinks
+     * stay as they are, and the new logger writes payloads they recognize, so this is how another module gets a logger
+     * of its own. It keeps this logger's spdlog::logger alive, so a clone of a logger from make_async_logger keeps its
+     * worker. The clone of a null logger is a null logger.
+     *
+     * @code
+     * void storage::init(const jspdlog::json_logger &app)
+     * {
+     *     log_ = app.clone("storage");          // its own name, the same sinks
+     *     log_.set_level(jspdlog::level::warn); // the app's logger keeps its level
+     * }
+     * @endcode
+     */
+    [[nodiscard]] json_logger clone(std::string name) const
+    {
+        if (logger_ == nullptr)
+        {
+            return {};
+        }
+        auto holder = std::make_shared<cloned_logger>();
+        holder->source = logger_;
+        holder->logger = logger_->clone(std::move(name));
+        json_logger copy = *this;
+        // The aliasing constructor: the pointer is the new logger, and holding it keeps both loggers alive.
+        copy.logger_ = std::shared_ptr<spdlog::logger>(holder, holder->logger.get());
+        return copy;
     }
 
     /** @brief The fields bound to this logger by with. */
@@ -4427,6 +4500,18 @@ private:
         fields values;
         /** @brief The token of the payloads, the same as in the formatter this logger installed. */
         detail::payload_token token{};
+    };
+
+    /**
+     * @brief The spdlog::logger that clone made, with the one it was made from. spdlog's asynchronous logger of v1 only
+     * observes its thread pool, which the source may own.
+     */
+    struct cloned_logger
+    {
+        /** @brief The logger that was cloned, released last. */
+        std::shared_ptr<spdlog::logger> source;
+        /** @brief The clone, released first. */
+        std::shared_ptr<spdlog::logger> logger;
     };
 
     /** @brief Selects the constructor that leaves the formatters of the sinks as they are. */
@@ -5142,6 +5227,9 @@ private:
  * recurse or deadlock when the failing sink fails again. It does not throw: if the report itself fails, it writes a
  * short plain-text line to stderr. Install it with spdlog::logger::set_error_handler, or in the config of an spdlog v2
  * async_sink.
+ *
+ * A report is a payload with the token of the module that makes the handler, so a report sink must be one that this
+ * module owns, as json_logger describes.
  *
  * Reports closer together than min_interval are not written; the next one carries their number under
  * error_report_options::dropped_key. The state lives in the returned handler and its copies, which share it, so there

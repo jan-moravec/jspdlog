@@ -242,9 +242,9 @@ struct owned_async_logger
  *
  * The worker and its queue live as long as the last copy of the logger, counting its children and the pointers returned
  * by spdlog_logger. When the last one goes away, the queued lines are written to the sinks and the thread is joined, so
- * that destructor can take as long as the sinks need. Let it happen before main returns. A clone of the spdlog::logger
- * does not keep the worker of spdlog v1 alive. No global thread pool or registry is used, so spdlog::shutdown does not
- * affect the logger.
+ * that destructor can take as long as the sinks need. Let it happen before main returns. json_logger::clone keeps the
+ * worker alive too, but spdlog::logger::clone does not keep the worker of spdlog v1 alive. No global thread pool or
+ * registry is used, so spdlog::shutdown does not affect the logger.
  *
  * Values and format arguments are serialized on the calling thread, so nothing captured by reference reaches the
  * worker. flush only queues a request behind the waiting lines and returns at once. Throws std::invalid_argument if a

@@ -142,6 +142,9 @@ if(UNIX)
     set_tests_properties(dlclose_fork PROPERTIES TIMEOUT 10 SKIP_RETURN_CODE 77)
 endif()
 
+# A json_logger handed to a shared library with a payload token of its own.
+add_subdirectory(modules)
+
 # Code that must not compile: each file is a target excluded from the build, and the test builds it and expects failure.
 # A control target builds the same file with the offending line replaced by a valid one and must succeed, so a failure
 # for an unrelated reason (a broken include, a typo) cannot pass as the expected one. The tests build in the shared

@@ -103,7 +103,7 @@ TEST_CASE("formatter: payloads that imitate jspdlog are escaped", "[formatter]")
         t + "G" + sizes("00000000", "00000000", "00000005") + R"("a""b)",      // a message cut short
         t + "G" + sizes("00000000", "00000000", "00000008") + R"(null"a""b")", // text after null
         t + "G" + sizes("00000000", "00000000", "00000007") + R"(null""n)",    // a type that is null
-        std::string("jspdlog:") + std::string(24, 'A') + "G" + none,           // wrong token
+        std::string("jspdlog:") + std::string(24, '!') + "G" + none,           // not a token
     };
     for (const std::string &fake : fakes)
     {

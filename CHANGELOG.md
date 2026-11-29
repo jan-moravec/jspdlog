@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `json_logger::clone(name)`, a logger with another name and a level of its own that shares the sinks and bound fields,
+  through `spdlog::logger::clone`. It is how another module, such as a DLL, gets a logger of its own.
+- A debug build reports through `JSPDLOG_ASSERT` a payload that matches the protocol in everything but its token, which
+  a `json_logger` of another module wrote. The README section "Libraries and modules" gives the rule for modules.
+  Example `16_libraries.cpp`.
 - `jspdlog/testing.h`, an optional header for tests of what your code logs: `testing::capture_sink` keeps every line in
   memory, `testing::make_capture_logger` makes a logger that writes to one, and `testing::stable_options` leaves out the
   header fields that change from run to run. Example `15_testing.cpp`.

@@ -35,6 +35,7 @@ with spdlog **v1.x (1.12 or newer)** and **v2.x**.
 - [Quick start](#quick-start)
 - [Install](#install)
 - [Usage](#usage)
+- [Libraries and modules](#libraries-and-modules)
 - [Working with spdlog](#working-with-spdlog)
 - [API reference](#api-reference)
 - [Guarantees and limits](#guarantees-and-limits)
@@ -249,9 +250,10 @@ const auto logger = jspdlog::make_async_logger("app", {sink}, async);  // json_o
 | `overflow`      | `block` | What a call does when the queue is full: `block`, `overrun_oldest` or `discard_new`.                                                                        |
 | `json_errors`   | `true`  | Report the logger's errors as JSON lines on stderr, with [`make_error_handler`](#errors-and-the-error-handler) and the keys of the logger's `json_options`. |
 
-- The worker and its queue live as long as the last copy of the logger, counting children and the pointers returned by
-  `spdlog_logger()`. When the last one goes away, the queued lines are written to the sinks and the thread is joined,
-  so let that happen before `main` returns. With spdlog v1, `spdlog::logger::clone()` does not keep the worker alive.
+- The worker and its queue live as long as the last copy of the logger, counting children, `clone()`s and the pointers
+  returned by `spdlog_logger()`. When the last one goes away, the queued lines are written to the sinks and the thread
+  is joined, so let that happen before `main` returns. With spdlog v1, `spdlog::logger::clone()` does not keep the
+  worker alive.
 - spdlog 1.12 has no `discard_new` policy, and `make_async_logger` throws `std::invalid_argument` for it there. It
   throws the same for a null sink, for a queue size of 0 and, with spdlog v2, for one above 250000.
 - `flush()` only queues a flush behind the waiting lines and returns at once. Every line is on the sinks when the last
@@ -558,6 +560,18 @@ threads safe. `context()` returns them. The logging calls are `const`, so pass l
 
 Example: [03_fields.cpp](example/03_fields.cpp).
 
+`clone(name)` gives a logger with a name and a level of its own that writes through the same sinks and keeps the bound
+fields. It has a new `spdlog::logger`, made by `spdlog::logger::clone`, which starts with the same level, flush level
+and error handler:
+
+```cpp
+auto storage = logger.clone("storage");
+storage.set_level(jspdlog::level::warn);  // the logger it came from keeps its level
+```
+
+A clone keeps the logger it came from alive, so a clone of a logger from [`make_async_logger`](#factories) keeps its
+worker. It is also how [another module](#libraries-and-modules) gets a logger of its own.
+
 #### Null logger
 
 A default-constructed `json_logger` writes nothing, so a class can declare one as a member and set it later. Every call
@@ -575,7 +589,7 @@ if (db.log) { /* it writes somewhere */ }
 ```
 
 `should_log` is false, `log_level` is `off`, `set_level`, `flush` and `flush_on` do nothing, `name()` and `context()`
-are empty, `with()` returns another null logger and `spdlog_logger()` is null.
+are empty, `with()` and `clone()` return another null logger and `spdlog_logger()` is null.
 
 ### Arrays and objects from a JSON library
 
@@ -925,6 +939,58 @@ CHECK(line.at("order_id") == 42);
 
 Example: [15_testing.cpp](example/15_testing.cpp).
 
+### Libraries and modules
+
+A `json_formatter` takes fields only from payloads that carry its own random token, so a message logged by other code can
+never add fields to a line. Each copy of the header has one token, and whether the modules of a process (the executable
+and its shared libraries) share a copy depends on the platform:
+
+| Platform and build                                                           | One token for all modules             |
+| ---------------------------------------------------------------------------- | ------------------------------------- |
+| One executable with static libraries                                         | yes                                   |
+| Linux and macOS shared libraries, default visibility                         | usually: the loader merges the static |
+| Linux and macOS with `-fvisibility=hidden`, `-Bsymbolic` or a version script | no                                    |
+| Windows DLLs                                                                 | no                                    |
+
+The token travels inside a `json_logger`, so one rule makes every platform work:
+
+> **The module that owns a sink creates the json_loggers and the error handlers for it. Other modules receive a
+> `json_logger`, or `clone()` one. They never construct, `adopt()`, `attach()`, `install_json_formatter` or
+> `make_error_handler` with a sink they do not own.**
+
+A library that wants a logger name and a level of its own clones the one it receives:
+
+```cpp
+// works everywhere: the token travels inside the logger
+void storage::init(const jspdlog::json_logger &app)
+{
+    log_ = app.clone("storage");          // its own name, same sinks, same token
+    log_.set_level(jspdlog::level::warn);  // the app's logger keeps its level
+}
+```
+
+These break the rule, on Windows and in builds with hidden visibility:
+
+```cpp
+// loses fields: attach makes a logger with the library's token
+auto log = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("storage", app_sink));
+log.info({"rows", 3}, "done");
+// {...,"logger":"storage","level":"info","message":"jspdlog:Xq3f...,\"rows\":3..."}
+
+// worse: the library's formatter replaces the app's, so the app's own lines lose their fields
+jspdlog::json_logger mine("storage", app_sink, options);
+```
+
+| What a module does with a sink it does not own                      | What happens                                              |
+| ------------------------------------------------------------------- | --------------------------------------------------------- |
+| `attach()` and log                                                  | Its lines have the fields inside the message              |
+| construct, `adopt()` or `install_json_formatter`                    | The owner's lines have the fields inside the message      |
+| `make_error_handler` with that sink as `error_report_options::sink` | The sink's formatter escapes each report into the message |
+
+Every such line is still valid JSON. A debug build reports each through `JSPDLOG_ASSERT`, in the module whose formatter
+writes the line; a release build writes it as described. All modules in a process use the same jspdlog version: the
+payload protocol is internal and may change between versions. Example: [16_libraries.cpp](example/16_libraries.cpp).
+
 ## Working with spdlog
 
 jspdlog is a thin layer, and almost all of spdlog stays available. This section explains how the two fit together and
@@ -950,9 +1016,10 @@ apart from the fields, and the formatter writes it under the keys of its options
 1. **The formatter lives on the sink, not on the logger.** Everything that shares a sink shares its formatter, and so
    its options (see [Options belong to sinks](#options-belong-to-sinks)).
 1. **Every payload becomes valid JSON.** The payload of a `json_logger` call starts with a random token that is
-   created once per process. The formatter splits such a payload into fields and message. Any other payload, whether
-   from `spdlog_logger()->info(...)`, from `SPDLOG_INFO`, from third-party code or from spdlog itself, is escaped into
-   the message field. A damaged payload also ends up there, never as broken JSON.
+   created once per copy of the header (see [Libraries and modules](#libraries-and-modules)). The formatter splits such
+   a payload into fields and message. Any other payload, whether from `spdlog_logger()->info(...)`, from `SPDLOG_INFO`,
+   from third-party code or from spdlog itself, is escaped into the message field. A damaged payload also ends up
+   there, never as broken JSON.
 
 To get the same guarantee for loggers and sinks that jspdlog does not wrap, install the formatter yourself:
 
@@ -1190,6 +1257,7 @@ public:
     located_logger at(const call_site &where) const noexcept;  // the same forms with another call site, for one call
 
     json_logger with(const fields &f) const;  // new values win on collisions; keys keep their position
+    json_logger clone(std::string name) const;  // another name and level; the same sinks and bound fields
     const fields &context() const noexcept;
 
     explicit operator bool() const noexcept;  // false for a null logger
@@ -1396,9 +1464,8 @@ Every line written by a `json_formatter` is one valid JSON object and valid UTF-
 - time points and header timestamps outside the years 0000 to 9999, which are `null`, and maps, which are written in
   iteration order;
 - a `long double` beyond the range of `double`: it is a valid JSON number, but many parsers cannot read it;
-- a `json_logger` and a formatter installed from another module on one sink, which includes a logger attached in
-  another module, where each module has its own copy of the header, such as Windows DLLs: the line stays valid JSON,
-  but the fields appear inside the message.
+- a `json_logger` and a formatter of another module on one sink, where each module has its own copy of the header: the
+  line stays valid JSON, but the fields appear inside the message (see [Libraries and modules](#libraries-and-modules)).
 
 The message is a single formatted string, and the call site is written only when `source_key` is set and the message
 has one: `json_logger` calls always record it, and for other loggers spdlog's macros and `logger->log(source_loc, ...)`

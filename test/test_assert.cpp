@@ -278,6 +278,49 @@ TEST_CASE("assert: a field that clashes with a key that needs escaping is report
     CHECK(failures().size() == 3);
 }
 
+TEST_CASE("assert: a payload with another token is reported and escaped", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    // A payload as a json_logger of another module writes it: only the token differs.
+    const std::string sizes = "000000060000000000000000";
+    const std::string payload = "jspdlog:" + std::string(24, 'A') + "N" + sizes + R"(,"a":1"x")";
+
+    f.logger.spdlog_logger()->info(payload);
+    REQUIRE(failures().size() == 1);
+    const std::string expected =
+        "jspdlog: a payload with another module's token; pass the json_logger to that module or "
+        "clone() it instead of attach, adopt or a constructor on a shared sink";
+    CHECK(failures().front() == expected);
+    std::string line = R"({"logger":"t","level":"info","message":)";
+    jspdlog::detail::append_json_quoted(line, payload);
+    CHECK(f.last() == line + "}");
+}
+
+TEST_CASE("assert: other messages that start like a token are not reported", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    const std::string token = "jspdlog:" + std::string(24, 'A');
+    for (const std::string &message : {
+             std::string("jspdlog: the disk is full"),
+             std::string("jspdlog:"),
+             token,
+             token + "N",
+             // A character that no token has.
+             "jspdlog:" + std::string(24, ' ') + "G" + std::string(24, '0'),
+             // An unknown kind.
+             token + "X" + std::string(24, '0'),
+             // Sizes that do not add up.
+             token + "G000000010000000000000000",
+         })
+    {
+        f.logger.spdlog_logger()->info(message);
+        INFO(message);
+        CHECK(failures().empty());
+    }
+}
+
 TEST_CASE("assert: flat call site keys are reserved instead of the source key", "[assert]")
 {
     failures().clear();
