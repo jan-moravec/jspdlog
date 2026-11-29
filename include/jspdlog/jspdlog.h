@@ -327,6 +327,9 @@ inline utf8_step next_utf8(const unsigned char *p, const unsigned char *end) noe
     return {true, lead->len};
 }
 
+/** @brief The lowercase hexadecimal digits, indexed by their value. */
+inline constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
+
 /**
  * @brief Appends text to a buffer as a quoted JSON string.
  *
@@ -336,7 +339,6 @@ inline utf8_step next_utf8(const unsigned char *p, const unsigned char *end) noe
 template <typename Buffer>
 void append_json_quoted(Buffer &out, std::string_view s)
 {
-    static constexpr char HEX_DIGITS[] = "0123456789abcdef";
     static constexpr unsigned FIRST_PRINTABLE = 0x20U; // Bytes below this are control characters.
     static constexpr unsigned FIRST_NON_ASCII = 0x80U;
     static constexpr unsigned NIBBLE_BITS = 4U;
@@ -944,7 +946,6 @@ inline void check_fields_size(std::size_t size)
  */
 inline void patch_hex_size(spdlog::memory_buf_t &out, std::size_t at, std::size_t size)
 {
-    static constexpr char HEX_DIGITS[] = "0123456789abcdef";
     static constexpr unsigned NIBBLE_BITS = 4U;
     static constexpr unsigned NIBBLE_MASK = 0xFU;
     check_fields_size(size);
@@ -1127,6 +1128,37 @@ inline bool break_down(long long second, bool local, broken_down &out)
         out.utc = true;
     }
     return out.year >= 0 && out.year <= LAST_YEAR;
+}
+
+/** @brief Appends a number of 0 or more as exactly digits decimal digits, with leading zeros. */
+template <typename Buffer>
+void append_digits(Buffer &out, long long value, int digits)
+{
+    static constexpr long long BASE = 10;
+    std::array<char, std::numeric_limits<long long>::digits10 + 1> text{};
+    for (int i = digits; i > 0; --i)
+    {
+        text[static_cast<std::size_t>(i - 1)] = static_cast<char>('0' + (value % BASE));
+        value /= BASE;
+    }
+    out.append(text.data(), text.data() + digits);
+}
+
+/** @brief Appends the date and time of parts as RFC 3339 writes them, such as 2026-11-23T08:00:00. */
+template <typename Buffer>
+void append_date_time(Buffer &out, const broken_down &parts)
+{
+    append_digits(out, parts.year, 4);
+    out.push_back('-');
+    append_digits(out, parts.month, 2);
+    out.push_back('-');
+    append_digits(out, parts.day, 2);
+    out.push_back('T');
+    append_digits(out, parts.hour, 2);
+    out.push_back(':');
+    append_digits(out, parts.minute, 2);
+    out.push_back(':');
+    append_digits(out, parts.second, 2);
 }
 
 } // namespace detail
@@ -1510,6 +1542,19 @@ private:
             detail::append(text, ".0");
         }
         scalar_(std::string_view{text.data(), text.size()});
+    }
+
+    /** @brief Writes a time in UTC as an RFC 3339 string with milliseconds. The year of parts is 0 to 9999. */
+    void utc_time_(const detail::broken_down &parts, long long milliseconds)
+    {
+        separate_();
+        out_.push_back('"');
+        detail::append_date_time(out_, parts);
+        out_.push_back('.');
+        detail::append_digits(out_, milliseconds, 3);
+        out_.push_back('Z');
+        out_.push_back('"');
+        done_();
     }
 
     /** @brief Opens an object or an array. */
@@ -2072,6 +2117,11 @@ struct writer_access
     {
         w.floating_(number);
     }
+    /** @brief Writes a time in UTC as a string. */
+    static void utc_time(json_writer &w, const broken_down &parts, long long milliseconds)
+    {
+        w.utc_time_(parts, milliseconds);
+    }
     /** @brief Writes fields as an object, keeping its key markers where the writer's text goes to a formatter. */
     static void object(json_writer &w, const fields &f)
     {
@@ -2237,35 +2287,6 @@ long long floor_milliseconds(std::chrono::duration<Rep, Period> d) noexcept
     }
 }
 
-/** @brief Builds an RFC 3339 timestamp in a fixed buffer, one zero-padded number and separator at a time. */
-class rfc3339_buffer
-{
-public:
-    /** @brief Appends a number zero-padded to width digits, then a separator. */
-    void put(long long number, int width, char separator) noexcept
-    {
-        static constexpr long long BASE = 10;
-        for (int i = width - 1; i >= 0; --i)
-        {
-            text_[size_ + static_cast<std::size_t>(i)] = static_cast<char>('0' + (number % BASE));
-            number /= BASE;
-        }
-        size_ += static_cast<std::size_t>(width);
-        text_[size_++] = separator;
-    }
-
-    /** @brief The text written so far. */
-    [[nodiscard]] std::string_view view() const noexcept { return {text_.data(), size_}; }
-
-private:
-    /** @brief The length of YYYY-MM-DDTHH:MM:SS.mmmZ. */
-    static constexpr std::size_t LENGTH = 24;
-    /** @brief The characters written so far. */
-    std::array<char, LENGTH> text_{};
-    /** @brief The number of characters written. */
-    std::size_t size_ = 0;
-};
-
 /**
  * @brief Writes a time point as an RFC 3339 UTC string with milliseconds, rounded toward negative infinity, so times
  * before 1970 get 0 to 999 milliseconds. Years outside 0000 to 9999 cannot be written in RFC 3339 and become null.
@@ -2278,39 +2299,21 @@ void write_time_point(json_writer &w, const std::chrono::time_point<Clock, Durat
         "jspdlog: only system_clock time points have a defined epoch; convert other clocks to system_clock first"
     );
     static constexpr long long MS_PER_SECOND = 1000;
-    static constexpr long long SECONDS_PER_MINUTE = 60;
-    static constexpr long long MINUTES_PER_HOUR = 60;
-    static constexpr long long MS_PER_MINUTE = MS_PER_SECOND * SECONDS_PER_MINUTE;
-    static constexpr long long MS_PER_HOUR = MS_PER_MINUTE * MINUTES_PER_HOUR;
-    static constexpr long long HOURS_PER_DAY = 24;
-    static constexpr long long MS_PER_DAY = MS_PER_HOUR * HOURS_PER_DAY;
-    static constexpr long long LAST_YEAR = 9999;
     const long long ms = floor_milliseconds(tp.time_since_epoch());
-    long long days = ms / MS_PER_DAY;
-    long long in_day = ms % MS_PER_DAY;
-    if (in_day < 0)
+    long long second = ms / MS_PER_SECOND;
+    long long fraction = ms % MS_PER_SECOND;
+    if (fraction < 0)
     {
-        in_day += MS_PER_DAY;
-        --days;
+        fraction += MS_PER_SECOND;
+        --second;
     }
-    long long year = 0;
-    unsigned month = 0;
-    unsigned day = 0;
-    civil_from_days(days, year, month, day);
-    if (year < 0 || year > LAST_YEAR)
+    broken_down parts;
+    if (!break_down(second, false, parts))
     {
         writer_access::scalar(w, "null");
         return;
     }
-    rfc3339_buffer text;
-    text.put(year, 4, '-');
-    text.put(month, 2, '-');
-    text.put(day, 2, 'T');
-    text.put(in_day / MS_PER_HOUR, 2, ':');
-    text.put((in_day / MS_PER_MINUTE) % MINUTES_PER_HOUR, 2, ':');
-    text.put((in_day / MS_PER_SECOND) % SECONDS_PER_MINUTE, 2, '.');
-    text.put(in_day % MS_PER_SECOND, 3, 'Z');
-    writer_access::string(w, text.view());
+    writer_access::utc_time(w, parts, fraction);
 }
 
 /** @brief Whether a range declares bool as its value type, as a std::vector of bool does. */
@@ -3186,29 +3189,6 @@ private:
         });
     }
 
-    /** @brief Appends two decimal digits of a value from 0 to 99. */
-    template <typename Buffer>
-    static void append_2_(Buffer &out, int value)
-    {
-        static constexpr int BASE = 10;
-        out.push_back(static_cast<char>('0' + (value / BASE)));
-        out.push_back(static_cast<char>('0' + (value % BASE)));
-    }
-
-    /** @brief Appends exactly digits decimal digits of value, with leading zeros. */
-    template <typename Buffer>
-    static void append_digits_(Buffer &out, std::int64_t value, int digits)
-    {
-        static constexpr std::int64_t BASE = 10;
-        std::array<char, NANO_DIGITS> text{}; // The fraction of a second has at most nine digits.
-        for (int i = digits; i > 0; --i)
-        {
-            text[static_cast<std::size_t>(i - 1)] = static_cast<char>('0' + (value % BASE));
-            value /= BASE;
-        }
-        out.append(text.data(), text.data() + digits);
-    }
-
     /**
      * @brief Appends the timestamp as chosen by timestamp_style: an RFC 3339 string, or null for a year it cannot
      * write, or a number of milliseconds.
@@ -3248,14 +3228,14 @@ private:
         switch (opts_.timestamp_style)
         {
         case timestamp_format::rfc3339_micros:
-            append_digits_(dest, nanos / NANOS_PER_MICRO, MICRO_DIGITS);
+            detail::append_digits(dest, nanos / NANOS_PER_MICRO, MICRO_DIGITS);
             break;
         case timestamp_format::rfc3339_nanos:
-            append_digits_(dest, nanos, NANO_DIGITS);
+            detail::append_digits(dest, nanos, NANO_DIGITS);
             break;
         case timestamp_format::rfc3339_millis:
         case timestamp_format::epoch_millis: // Returned above.
-            append_digits_(dest, nanos / NANOS_PER_MILLI, MILLI_DIGITS);
+            detail::append_digits(dest, nanos / NANOS_PER_MILLI, MILLI_DIGITS);
             break;
         }
         detail::append(dest, zone_);
@@ -3264,7 +3244,6 @@ private:
     /** @brief Builds the cached parts of the RFC 3339 string of one second: everything but the fraction. */
     void cache_second_(std::chrono::seconds second)
     {
-        static constexpr int CENTURY = 100;
         static constexpr int MINUTES_PER_HOUR = 60;
         detail::broken_down parts;
         const bool local = opts_.time_type != spdlog::pattern_time_type::utc;
@@ -3274,21 +3253,9 @@ private:
         {
             return;
         }
-        const int year = static_cast<int>(parts.year);
         cached_prefix_.clear();
         cached_prefix_.push_back('"');
-        append_2_(cached_prefix_, year / CENTURY);
-        append_2_(cached_prefix_, year % CENTURY);
-        cached_prefix_.push_back('-');
-        append_2_(cached_prefix_, static_cast<int>(parts.month));
-        cached_prefix_.push_back('-');
-        append_2_(cached_prefix_, static_cast<int>(parts.day));
-        cached_prefix_.push_back('T');
-        append_2_(cached_prefix_, static_cast<int>(parts.hour));
-        cached_prefix_.push_back(':');
-        append_2_(cached_prefix_, static_cast<int>(parts.minute));
-        cached_prefix_.push_back(':');
-        append_2_(cached_prefix_, static_cast<int>(parts.second));
+        detail::append_date_time(cached_prefix_, parts);
         cached_prefix_.push_back('.');
         zone_.clear();
         if (parts.utc)
@@ -3298,9 +3265,9 @@ private:
         }
         const int magnitude = parts.offset_minutes < 0 ? -parts.offset_minutes : parts.offset_minutes;
         zone_.push_back(parts.offset_minutes < 0 ? '-' : '+');
-        append_2_(zone_, magnitude / MINUTES_PER_HOUR);
+        detail::append_digits(zone_, magnitude / MINUTES_PER_HOUR, 2);
         zone_.push_back(':');
-        append_2_(zone_, magnitude % MINUTES_PER_HOUR);
+        detail::append_digits(zone_, magnitude % MINUTES_PER_HOUR, 2);
         zone_.push_back('"');
     }
 
@@ -4812,14 +4779,13 @@ bool all_zero(const std::array<std::uint8_t, N> &bytes) noexcept
 template <std::size_t N>
 std::array<char, 2 * N> lower_hex(const std::array<std::uint8_t, N> &bytes) noexcept
 {
-    static constexpr std::string_view DIGITS = "0123456789abcdef";
     static constexpr unsigned LOW_DIGIT_MASK = 0x0FU;
     std::array<char, 2 * N> out{};
     for (std::size_t i = 0; i < N; ++i)
     {
         const unsigned byte = bytes[i];
-        out[2 * i] = DIGITS[byte >> 4U];
-        out[(2 * i) + 1] = DIGITS[byte & LOW_DIGIT_MASK];
+        out[2 * i] = HEX_DIGITS[byte >> 4U];
+        out[(2 * i) + 1] = HEX_DIGITS[byte & LOW_DIGIT_MASK];
     }
     return out;
 }
@@ -4828,11 +4794,10 @@ std::array<char, 2 * N> lower_hex(const std::array<std::uint8_t, N> &bytes) noex
 template <std::size_t N>
 bool read_lower_hex(std::string_view text, std::array<std::uint8_t, N> &out) noexcept
 {
-    static constexpr std::string_view DIGITS = "0123456789abcdef";
     for (std::size_t i = 0; i < N; ++i)
     {
-        const std::size_t high = DIGITS.find(text[2 * i]);
-        const std::size_t low = DIGITS.find(text[(2 * i) + 1]);
+        const std::size_t high = HEX_DIGITS.find(text[2 * i]);
+        const std::size_t low = HEX_DIGITS.find(text[(2 * i) + 1]);
         if (high == std::string_view::npos || low == std::string_view::npos)
         {
             return false;
