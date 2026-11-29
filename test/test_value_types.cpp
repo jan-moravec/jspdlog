@@ -561,3 +561,82 @@ TEST_CASE("value types: a what() that throws gives the placeholder without its t
     CHECK(f.last() == R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw>"})");
 }
 #endif
+
+TEST_CASE("value types: a redacted value keeps its key and hides the value", "[value_types]")
+{
+    const test_support::fixture f;
+    const std::string email = "ada@example.com";
+    const std::string line = R"({"logger":"t","level":"info","email":"[redacted]"})";
+
+    f.logger.info({"email", jspdlog::redacted(email)});
+    CHECK(f.last() == line);
+    f.logger.info(fields{"email", jspdlog::redacted(email)});
+    CHECK(f.last() == line);
+    f.logger.with({"email", jspdlog::redacted(email)}).info(fields{});
+    CHECK(f.last() == line);
+    // The value needs no JSON form, since it is not looked at.
+    struct secret
+    {
+    };
+    CHECK(
+        fields{"v", jspdlog::redacted(secret{}), "n", jspdlog::redacted(42)}.to_json() ==
+        R"({"v":"[redacted]","n":"[redacted]"})"
+    );
+    f.logger.info({"email", [] { return jspdlog::redacted(std::string("x")); }});
+    CHECK(f.last() == line);
+}
+
+TEST_CASE("value types: a masked text keeps its last characters", "[value_types]")
+{
+    const test_support::fixture f;
+    const std::string card = "4111111111114242";
+    const std::string line = R"({"logger":"t","level":"info","card":"************4242"})";
+
+    f.logger.info({"card", jspdlog::masked(card, 4)});
+    CHECK(f.last() == line);
+    f.logger.info(fields{"card", jspdlog::masked(card, 4)});
+    CHECK(f.last() == line);
+    f.logger.with({"card", jspdlog::masked(card, 4)}).info(fields{});
+    CHECK(f.last() == line);
+
+    SECTION("keep_last of 0 and larger than the text")
+    {
+        CHECK(fields{"v", jspdlog::masked("secret", 0)}.to_json() == R"({"v":"******"})");
+        CHECK(fields{"v", jspdlog::masked("abc", 3)}.to_json() == R"({"v":"abc"})");
+        CHECK(fields{"v", jspdlog::masked("abc", 100)}.to_json() == R"({"v":"abc"})");
+        CHECK(fields{"v", jspdlog::masked("", 4)}.to_json() == R"({"v":""})");
+    }
+    SECTION("characters of several bytes are counted once and never cut")
+    {
+        // e with acute, the euro sign and a character of four bytes, five characters in all.
+        const std::string text = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z";
+        CHECK(fields{"v", jspdlog::masked(text, 2)}.to_json() == "{\"v\":\"***\xF0\x9F\x98\x80z\"}");
+        CHECK(fields{"v", jspdlog::masked(text, 3)}.to_json() == "{\"v\":\"**\xE2\x82\xAC\xF0\x9F\x98\x80z\"}");
+        CHECK(fields{"v", jspdlog::masked(text, 0)}.to_json() == R"({"v":"*****"})");
+    }
+    SECTION("each byte of invalid UTF-8 is a character")
+    {
+        // A cut sequence of two bytes, then an invalid byte.
+        const std::string text = "ab\xE2\x82\xFF";
+        CHECK(fields{"v", jspdlog::masked(text, 0)}.to_json() == R"({"v":"*****"})");
+        CHECK(fields{"v", jspdlog::masked(text, 2)}.to_json() == "{\"v\":\"***\xEF\xBF\xBD\xEF\xBF\xBD\"}");
+    }
+    SECTION("every kind of text")
+    {
+        const std::string expected = R"({"v":"**cd"})";
+        const char *pointer = "abcd";
+        const char buffer[8] = {'a', 'b', 'c', 'd'};
+        CHECK(fields{"v", jspdlog::masked(pointer, 2)}.to_json() == expected);
+        CHECK(fields{"v", jspdlog::masked(buffer, 2)}.to_json() == expected);
+        CHECK(fields{"v", jspdlog::masked(std::string_view{"abcd"}, 2)}.to_json() == expected);
+        CHECK(fields{"v", jspdlog::masked(std::string{"abcd"}, 2)}.to_json() == expected);
+        const char *none = nullptr;
+        CHECK(fields{"v", jspdlog::masked(none, 2)}.to_json() == R"({"v":null})");
+    }
+    SECTION("a temporary is moved into the value that a lazy value returns")
+    {
+        // Longer than a string keeps in itself, so a reference to the temporary would be to freed memory.
+        f.logger.info({"card", [] { return jspdlog::masked(std::string(40, '4') + "4242", 4); }});
+        CHECK(f.last() == R"({"logger":"t","level":"info","card":")" + std::string(40, '*') + R"(4242"})");
+    }
+}

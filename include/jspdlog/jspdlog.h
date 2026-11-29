@@ -250,6 +250,70 @@ struct raw_json
 /** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
+/**
+ * @brief How a wrapper such as masked holds its argument: a reference to an lvalue, and a temporary by value, moved in,
+ * so a wrapper that a lazy value returns does not refer to something that is gone.
+ */
+template <typename T>
+using held_t = std::conditional_t<
+    std::is_lvalue_reference_v<T>,
+    const std::remove_reference_t<T> &,
+    std::remove_cv_t<std::remove_reference_t<T>>>;
+} // namespace detail
+
+/** @brief A value that is not logged, made by redacted. It is written as the string "[redacted]". */
+struct redacted_value
+{
+};
+
+/**
+ * @brief Stands for a value that must not be logged: the field stays in the line with its key, so searches for the key
+ * still work, and holds "[redacted]". The value is neither kept nor looked at.
+ *
+ * @code
+ * logger.info({"email", jspdlog::redacted(email)}, "signed up"); // "email":"[redacted]"
+ * @endcode
+ */
+template <typename T>
+[[nodiscard]] constexpr redacted_value redacted(const T & /*value*/) noexcept
+{
+    return {};
+}
+
+/** @brief A text of which only the end is logged, made by masked. */
+template <typename Text>
+struct masked_value
+{
+    /** @brief The text, or a reference to it. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Text text;
+    /** @brief How many characters at the end are written as they are. */
+    std::size_t keep_last;
+};
+
+/**
+ * @brief Stands for a text of which only the last keep_last characters may be logged: every other one is written as *.
+ *
+ * It counts code points, so a character of several bytes is never cut, and each byte of invalid UTF-8 counts as one
+ * character. A text of keep_last characters or fewer is written whole, so keep_last must be smaller than the shortest
+ * secret. The length of the text shows in the line. An lvalue is referred to and must outlive the result, which a
+ * logging call needs no care for; a temporary is moved into the result. A null C string is written as null.
+ *
+ * @code
+ * logger.info({"card", jspdlog::masked(card, 4)}, "charged"); // "card":"************4242"
+ * @endcode
+ */
+template <
+    typename Text,
+    std::enable_if_t<std::is_convertible_v<const std::remove_reference_t<Text> &, std::string_view>, int> = 0>
+[[nodiscard]] masked_value<detail::held_t<Text>> masked(Text &&text, std::size_t keep_last)
+{
+    return {std::forward<Text>(text), keep_last};
+}
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
 
 /** @brief The result of checking one UTF-8 sequence. */
 struct utf8_step
@@ -1385,6 +1449,7 @@ struct serializer
  *
  * - bool, integers, floating-point numbers (NaN and infinity are null), nullptr and a null C string (null), std::string
  *   and anything that converts to std::string_view, char (a one-character string), raw_json and fields.
+ * - What redacted and masked return: a string that hides all or most of a sensitive value.
  * - std::optional (the value, or null when empty), std::variant (the active alternative, null when valueless) and
  *   std::monostate (null).
  * - Enums: the name when {fmt} has a formatter for the enum (a fmt::formatter specialization, or format_as in {fmt} 10
@@ -2311,6 +2376,70 @@ void write_object(json_writer &w, const M &m)
     w.end_object();
 }
 
+/** @brief The string written for a redacted_value. */
+inline constexpr std::string_view REDACTED_TEXT = "[redacted]";
+
+/** @brief Whether a type is a masked_value. */
+template <typename T>
+inline constexpr bool is_masked_value_v = false;
+template <typename Text>
+inline constexpr bool is_masked_value_v<masked_value<Text>> = true;
+
+/** @brief The bytes of the character of text that starts at at: a code point, or one byte of invalid UTF-8. */
+inline std::size_t masked_character_size(std::string_view text, std::size_t at) noexcept
+{
+    const auto *const p = reinterpret_cast<const unsigned char *>(text.data()) + at;
+    if (*p < 0x80U)
+    {
+        return 1;
+    }
+    const utf8_step step = next_utf8(p, reinterpret_cast<const unsigned char *>(text.data() + text.size()));
+    return step.valid ? step.size : 1;
+}
+
+/** @brief Writes text as a string with every character but the last keep_last replaced by *. */
+inline void write_masked(json_writer &w, std::string_view text, std::size_t keep_last)
+{
+    std::size_t characters = 0;
+    for (std::size_t at = 0; at < text.size(); at += masked_character_size(text, at))
+    {
+        ++characters;
+    }
+    spdlog::memory_buf_t out;
+    std::size_t at = 0;
+    for (std::size_t hidden = characters > keep_last ? characters - keep_last : 0; hidden > 0; --hidden)
+    {
+        out.push_back('*');
+        at += masked_character_size(text, at);
+    }
+    append(out, text.substr(at));
+    writer_access::string(w, std::string_view{out.data(), out.size()});
+}
+
+/** @brief Writes a masked_value, or null when it holds a null C string. */
+template <typename Text>
+void write_masked_value(json_writer &w, const masked_value<Text> &v)
+{
+    using text_type = std::remove_cv_t<std::remove_reference_t<Text>>;
+    if constexpr (std::is_pointer_v<text_type>)
+    {
+        if (v.text == nullptr)
+        {
+            writer_access::scalar(w, "null");
+            return;
+        }
+        write_masked(w, std::string_view{v.text}, v.keep_last);
+    }
+    else if constexpr (is_char_array_v<text_type>)
+    {
+        write_masked(w, char_array_view(v.text), v.keep_last);
+    }
+    else
+    {
+        write_masked(w, std::string_view(v.text), v.keep_last);
+    }
+}
+
 /** @brief Writes a std::pair or std::tuple as an array. */
 template <typename T>
 void write_tuple(json_writer &w, const T &t)
@@ -2510,8 +2639,8 @@ template <typename T>
 inline constexpr bool has_json_form_v =
     std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> || is_char_array_v<T> ||
     std::is_same_v<T, std::nullptr_t> || std::is_same_v<T, std::monostate> || std::is_same_v<T, raw_json> ||
-    std::is_same_v<T, fields> || has_serializer_v<T> || has_adl_serialize_v<T> ||
-    std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
+    std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> || is_masked_value_v<T> || has_serializer_v<T> ||
+    has_adl_serialize_v<T> || std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
     std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> || is_variant_v<T> || is_duration_v<T> ||
     is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> || is_range_v<T>;
 
@@ -2586,6 +2715,14 @@ void write_value(json_writer &w, const T &v)
     else if constexpr (std::is_same_v<value_type, fields>)
     {
         writer_access::object(w, v);
+    }
+    else if constexpr (std::is_same_v<value_type, redacted_value>)
+    {
+        writer_access::string(w, REDACTED_TEXT);
+    }
+    else if constexpr (is_masked_value_v<value_type>)
+    {
+        write_masked_value(w, v);
     }
     else if constexpr (has_serializer_v<value_type>)
     {

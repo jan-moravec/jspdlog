@@ -69,6 +69,30 @@ void jspdlog_serialize(jspdlog::json_writer &w, const node &n)
     }
 }
 
+// The text with every character but the last keep replaced by *, where a character is a code point or one byte of
+// invalid UTF-8, as it is written.
+std::string masked_model(std::string_view secret, std::size_t keep)
+{
+    std::vector<std::string_view> characters;
+    fuzz::text_detail::scan_utf8(
+        secret,
+        [&characters](std::string_view valid) { characters.push_back(valid); },
+        [&characters](std::string_view bad) {
+            for (std::size_t i = 0; i < bad.size(); ++i)
+            {
+                characters.push_back(bad.substr(i, 1));
+            }
+        }
+    );
+    const std::size_t hidden = characters.size() > keep ? characters.size() - keep : 0;
+    std::string kept;
+    for (std::size_t i = hidden; i < characters.size(); ++i)
+    {
+        kept += characters[i];
+    }
+    return std::string(hidden, '*') + fuzz::written_text(kept);
+}
+
 struct builder
 {
     fuzz::reader &r;
@@ -96,7 +120,7 @@ struct builder
     node leaf()
     {
         node n;
-        const auto kind = static_cast<unsigned>(r.byte()) % 12U;
+        const auto kind = static_cast<unsigned>(r.byte()) % 14U;
         const auto set = [&n](const auto &value, fuzz::ojson model) {
             n.write_leaf = [value](jspdlog::json_writer &w) { w.value(value); };
             n.model = std::move(model);
@@ -260,6 +284,21 @@ struct builder
                 model.push_back(fuzz::ojson::array({entry.first, fuzz::written_text(entry.second)}));
             }
             set(v, model);
+            break;
+        }
+        case 11:
+        {
+            const std::string secret = text(24);
+            const auto keep = static_cast<std::size_t>(r.byte() % 32U);
+            // Not through set: the value of masked refers to the secret, so the leaf keeps the text and wraps it when
+            // it is written.
+            n.model = fuzz::ojson(masked_model(secret, keep));
+            n.write_leaf = [secret, keep](jspdlog::json_writer &w) { w.value(jspdlog::masked(secret, keep)); };
+            break;
+        }
+        case 12:
+        {
+            set(jspdlog::redacted(text(8)), fuzz::ojson("[redacted]"));
             break;
         }
         default:

@@ -271,17 +271,18 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 // ...,"user_id":42,"admin":false,"ratio":0.25,"name":"ada","message":"login"}
 ```
 
-| Value type                                       | JSON                                             |
-| ------------------------------------------------ | ------------------------------------------------ |
-| `std::string`, `std::string_view`, `const char*` | string (a null `const char*` is `null`)          |
-| `char`                                           | one-character string                             |
-| `bool`                                           | `true` / `false`                                 |
-| integers, including `int8_t` / `uint8_t`         | number                                           |
-| `float`, `double`, `long double`                 | number; `2.0` keeps `.0`; NaN and Inf are `null` |
-| `std::nullptr_t`                                 | `null`                                           |
-| `jspdlog::fields`                                | nested object                                    |
-| `jspdlog::raw_json{"..."}`                       | inserted as is (an empty string is `null`)       |
-| `nlohmann::json`, with `jspdlog/nlohmann.h`      | the JSON value                                   |
+| Value type                                       | JSON                                              |
+| ------------------------------------------------ | ------------------------------------------------- |
+| `std::string`, `std::string_view`, `const char*` | string (a null `const char*` is `null`)           |
+| `char`                                           | one-character string                              |
+| `bool`                                           | `true` / `false`                                  |
+| integers, including `int8_t` / `uint8_t`         | number                                            |
+| `float`, `double`, `long double`                 | number; `2.0` keeps `.0`; NaN and Inf are `null`  |
+| `std::nullptr_t`                                 | `null`                                            |
+| `jspdlog::fields`                                | nested object                                     |
+| `jspdlog::raw_json{"..."}`                       | inserted as is (an empty string is `null`)        |
+| `jspdlog::redacted(v)`, `jspdlog::masked(s, n)`  | string, see [Sensitive values](#sensitive-values) |
+| `nlohmann::json`, with `jspdlog/nlohmann.h`      | the JSON value                                    |
 
 - Keys are written in the order they were first inserted. Inserting a key that exists replaces its value and keeps its
   position. When sets are merged, the right-hand side wins. Keys are compared as they are written, so two keys that
@@ -297,6 +298,24 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 - A braced list passed to a logging call is serialized only when the line is written. A `fields` object is
   serialized when it is built. A braced list holds at most 16 pairs; build a `fields` object for more.
 - A key that appears twice in one braced list takes the last value at the first position, as in a `fields` object.
+
+#### Sensitive values
+
+Wrap a value that must not appear in a log where you log it. Lines that don't use a wrapper pay nothing for it:
+
+```cpp
+logger.info({"email", jspdlog::redacted(email)}, "signed up");  // "email":"[redacted]"
+logger.info({"card", jspdlog::masked(card, 4)}, "charged");      // "card":"************4242"
+```
+
+- `redacted(v)` neither keeps nor looks at the value, which can be of any type. The key stays in the line, so searches
+  for it still work.
+- `masked(text, keep_last)` writes every character but the last `keep_last` as `*`. It counts code points, so a
+  character of several bytes is never cut, and each byte of invalid UTF-8 counts as one. A text of `keep_last`
+  characters or fewer is written whole, and the length of the text shows. It refers to an lvalue, and moves a temporary
+  into itself.
+- Both work in braced lists, `fields` objects, `with()`, containers and your serializers. They hide what you wrap, not
+  what a message or another field repeats; there is no redaction by key.
 
 #### Reserved keys
 
@@ -1370,6 +1389,9 @@ public:
 };
 
 struct raw_json { std::string value; };
+
+redacted_value redacted(const T &value);                       // "[redacted]"
+masked_value<...> masked(Text &&text, std::size_t keep_last);  // "*****" but the last keep_last code points
 
 // A field key checked at compile time (C++20; when created in C++17): no escape scan when it is written.
 class key {
