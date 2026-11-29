@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `jspdlog/testing.h`, an optional header for tests of what your code logs: `testing::capture_sink` keeps every line in
+  memory, `testing::make_capture_logger` makes a logger that writes to one, and `testing::stable_options` leaves out the
+  header fields that change from run to run. Example `15_testing.cpp`.
 - `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
   lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
 - `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test

@@ -7,7 +7,8 @@
 [![License: MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
 JSON-lines logging on top of [spdlog](https://github.com/gabime/spdlog), in a single C++17 header, with small optional
-headers for [factories](#factories) and [nlohmann/json](#arrays-and-objects-from-a-json-library).
+headers for [factories](#factories), [tests](#testing-your-logging) and
+[nlohmann/json](#arrays-and-objects-from-a-json-library).
 
 jspdlog wraps an `spdlog::logger` so that every call made through it writes one JSON object per line, with typed
 fields that you add per call or bind to a child logger. You keep spdlog's sinks, levels and async support. It works
@@ -65,13 +66,14 @@ int main()
 
 ## Install
 
-The library is one header, [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h), and depends only on spdlog. Two
+The library is one header, [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h), and depends only on spdlog. The
 optional headers next to it include it and add to it:
 
-| Header                                               | Adds                                       | Needs besides the core header                  |
-| ---------------------------------------------------- | ------------------------------------------ | ---------------------------------------------- |
-| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers | spdlog's stdout, rotating file and async parts |
-| [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values    | nlohmann/json 3.10 or newer, which you provide |
+| Header                                               | Adds                                                       | Needs besides the core header                  |
+| ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers                 | spdlog's stdout, rotating file and async parts |
+| [`jspdlog/testing.h`](include/jspdlog/testing.h)     | A sink that [keeps lines for tests](#testing-your-logging) | spdlog's `base_sink`                           |
+| [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values                    | nlohmann/json 3.10 or newer, which you provide |
 
 Pick one:
 
@@ -886,6 +888,41 @@ Example: [05_async.cpp](example/05_async.cpp).
 
 Several threads can log through the same `json_logger`. As in spdlog, use the `_mt` sinks when they do.
 
+### Testing your logging
+
+[`jspdlog/testing.h`](include/jspdlog/testing.h) lets a test check what your code logs.
+`jspdlog::testing::make_capture_logger` gives a logger at level trace and its `capture_sink`, which keeps every line in
+memory without the terminator:
+
+```cpp
+#include <jspdlog/testing.h>
+
+TEST_CASE("checkout logs the order id")
+{
+    auto [log, sink] = jspdlog::testing::make_capture_logger();
+    checkout(log, order{42});
+    CHECK(sink->last() == R"({"logger":"test","level":"info","order_id":42,"message":"checked out"})");
+}
+```
+
+- The default options, `jspdlog::testing::stable_options()`, are the default `json_options` without the timestamp, the
+  process id and the thread id, which change from run to run, so a whole line can be compared. Pass other options, and a
+  logger name, to `make_capture_logger`.
+- `lines()` returns a copy of the lines, `last()` the newest one or an empty string, and `clear()` removes them. All
+  three may be called while other threads log.
+- A `capture_sink` keeps what its formatter writes. One that you create yourself, for example to add to a logger of your
+  own, needs `install_json_formatter` first.
+
+The header does not parse lines. To check single members instead of a whole line, parse it with a JSON library, such as
+nlohmann/json:
+
+```cpp
+const auto line = nlohmann::json::parse(sink->last());
+CHECK(line.at("order_id") == 42);
+```
+
+Example: [15_testing.cpp](example/15_testing.cpp).
+
 ## Working with spdlog
 
 jspdlog is a thin layer, and almost all of spdlog stays available. This section explains how the two fit together and
@@ -1328,6 +1365,12 @@ json_logger make_async_logger(std::string name, std::vector<spdlog::sink_ptr> si
                               const json_options &options = {});
 
 }  // namespace jspdlog
+
+// <jspdlog/testing.h>, in namespace jspdlog::testing
+class capture_sink;           // a sink that keeps lines: lines(), last(), clear()
+json_options stable_options();  // the defaults without timestamp, process and thread; eol "\n"
+struct capture { json_logger logger; std::shared_ptr<capture_sink> sink; };
+capture make_capture_logger(std::string name = "test", const json_options &options = stable_options());
 
 // <jspdlog/nlohmann.h> specializes jspdlog::serializer for every nlohmann::basic_json.
 ```

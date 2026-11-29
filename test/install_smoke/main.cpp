@@ -9,6 +9,7 @@
 
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/testing.h>
 
 #include <spdlog/sinks/ostream_sink.h>
 
@@ -42,7 +43,14 @@ int main()
             (void)std::fputs("invalid UTF-8 was not replaced\n", stderr);
             return 1;
         }
-        // The optional factory header is installed next to the core and links against the installed spdlog.
+        // The optional headers are installed next to the core and link against the installed spdlog.
+        const auto capture = jspdlog::testing::make_capture_logger();
+        capture.logger.info("captured");
+        if (capture.sink->last() != R"({"logger":"test","level":"info","message":"captured"})")
+        {
+            (void)std::fputs("the capture sink did not keep the line\n", stderr);
+            return 1;
+        }
         jspdlog::make_stdout_logger("install_smoke").info("installed");
         return 0;
     }

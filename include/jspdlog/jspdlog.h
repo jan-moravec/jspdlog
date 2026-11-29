@@ -18,8 +18,9 @@
  * jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer. A W3C trace context, parsed
  * with parse_traceparent, is bound to a child logger with trace_fields.
  *
- * This header needs nothing but spdlog. Two optional headers build on it: jspdlog/factories.h makes loggers with a
- * ready-made sink, and jspdlog/nlohmann.h makes nlohmann::json a field value.
+ * This header needs nothing but spdlog. Optional headers build on it: jspdlog/factories.h makes loggers with a
+ * ready-made sink, jspdlog/testing.h keeps lines in memory for tests, and jspdlog/nlohmann.h makes nlohmann::json a
+ * field value.
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
  * static fields of its options, the fields of the call and the message. A json_logger hands it the fields and the

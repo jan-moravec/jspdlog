@@ -49,6 +49,7 @@ add_executable(
     test_spdlog_interop.cpp
     test_factories.cpp
     test_trace.cpp
+    test_testing.cpp
 )
 target_link_libraries(jspdlog_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 # One unit with another active level in the same executable, which checks that only the macros read the setting.
