@@ -13,8 +13,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   header fields that change from run to run. Example `15_testing.cpp`.
 - `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
   lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
-- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
-  or a start-up check can find a clash.
+- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, as they
+  are written, so a test or a start-up check can find a clash with `fields::contains_written`, which takes keys in
+  that form.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
   MSVC can warn where its result is kept too long.
@@ -46,6 +47,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `fields` and braced lists compare keys as they are written, so two keys that differ only in invalid UTF-8, such as
+  `"a\xFF"` and `"a\xFE"`, are one key instead of two that the line writes alike. `fields::contains` is no longer
+  `noexcept`, since it escapes a key that needs it.
 - A key that is a `char` array without a null character is read to its end and not past it: in a braced list, in the
   constructor of `fields`, in `fields::insert` and `fields::contains`, and in `json_writer::key` and
   `json_writer::member`.

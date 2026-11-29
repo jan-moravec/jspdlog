@@ -441,6 +441,22 @@ constexpr bool needs_escape(std::string_view s) noexcept
     return false;
 }
 
+/**
+ * @brief Calls f with the key as it is written between its quotes. A key that needs no escaping, the common case, is
+ * passed as it is; any other is escaped into a buffer first.
+ */
+template <typename F>
+decltype(auto) with_written_key(std::string_view key, const F &f)
+{
+    if (!needs_escape(key))
+    {
+        return f(key);
+    }
+    spdlog::memory_buf_t quoted;
+    append_json_quoted(quoted, key);
+    return f(std::string_view{quoted.data() + 1, quoted.size() - 2});
+}
+
 /** @brief Whether a type is an array of char, such as a string literal or a buffer. */
 template <typename T>
 inline constexpr bool is_char_array_v =
@@ -1605,10 +1621,12 @@ private:
  * order in which their keys were first inserted. Inserting a key that exists replaces its value and keeps its position,
  * and when two sets are merged the right-hand side wins.
  *
+ * Keys are compared as they are written: two keys that differ only in invalid UTF-8, which is replaced, are one key.
+ *
  * Fields are meant to be small: a lookup scans the keys, which beats a map for the handful of keys a log line carries.
  * The serialized text of all fields lives in one string, so building a set costs two allocations however many fields
- * it has. A braced list passed to a logging call is not a fields object: it is serialized only when the line is
- * written.
+ * it has, and a few more for keys that need escaping. A braced list passed to a logging call is not a fields object: it
+ * is serialized only when the line is written.
  *
  * A reserved key of a sink, such as its message key, or its error key in a line with the exception of an exception
  * call, produces a duplicate key in the line. Avoiding that is up to the caller: reserved_keys lists the keys, and
@@ -1643,7 +1661,7 @@ public:
     template <typename T>
     void insert(std::string_view key, const T &value)
     {
-        put_value_(key, !detail::needs_escape(key), value);
+        detail::with_written_key(key, [&](std::string_view written) { put_value_(written, value); });
     }
 
     /**
@@ -1660,7 +1678,7 @@ public:
     template <typename T>
     void insert(const jspdlog::key &k, const T &value)
     {
-        put_value_(k.view(), true, value);
+        put_value_(k.view(), value);
     }
 
     /**
@@ -1678,7 +1696,7 @@ public:
         for (const entry &e : other.entries_)
         {
             const std::string_view text{other.text_.data() + e.begin, e.size};
-            put_text_(other.key_of_(e), e.key_in_text, text);
+            put_text_(other.key_of_(e), text);
         }
     }
 
@@ -1693,20 +1711,32 @@ public:
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     /** @brief The number of distinct keys. */
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
-    /** @brief Whether a key is present. */
-    [[nodiscard]] bool contains(std::string_view key) const noexcept { return index_of_(key) != entries_.size(); }
+    /** @brief Whether a key is present, compared as it is written. */
+    [[nodiscard]] bool contains(std::string_view key) const
+    {
+        return detail::with_written_key(key, [this](std::string_view written) {
+            return index_of_(written) != entries_.size();
+        });
+    }
     /** @brief Whether a char array key is present. It ends at its first null character or at its end. */
     template <std::size_t N>
-    [[nodiscard]] bool contains(const char (&key)[N]) const noexcept
+    [[nodiscard]] bool contains(const char (&key)[N]) const
     {
         return contains(detail::char_array_view(key));
+    }
+    /**
+     * @brief Whether a key is present, given as it is written between its quotes, as reserved_keys gives keys. The key
+     * is compared as it is, not escaped again, so this answers for every key of reserved_keys.
+     */
+    [[nodiscard]] bool contains_written(std::string_view written) const noexcept
+    {
+        return index_of_(written) != entries_.size();
     }
     /** @brief Removes every field. */
     void clear() noexcept
     {
         text_.clear();
         entries_.clear();
-        keys_.clear();
         marked_ = false;
     }
 
@@ -1740,12 +1770,8 @@ private:
         std::uint32_t begin;
         /** @brief Size of the whole field, from the comma to the end of the value. */
         std::uint32_t size;
-        /** @brief Offset of the raw key: in text_ when the key needed no escaping, else in keys_. */
-        std::uint32_t key_begin;
-        /** @brief Size of the raw key. */
+        /** @brief Size of the key as it is written, without its quotes. It follows the comma and the opening quote. */
         std::uint32_t key_size;
-        /** @brief Whether the raw key is the quoted key inside text_, as opposed to a copy in keys_. */
-        bool key_in_text;
     };
 
     /** @brief Cuts text_ back to the size it had, unless released, so a field that fails half-written leaves no trace.
@@ -1801,21 +1827,28 @@ private:
             std::is_convertible_v<std::decay_t<K>, std::string_view>,
             "fields: key must be convertible to std::string_view"
         );
-        // A jspdlog::key was checked when it was created, so it is not scanned again.
-        constexpr bool CHECKED = std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>;
         const std::string_view text = detail::key_view(key);
-        put_value_(text, CHECKED || !detail::needs_escape(text), std::forward<V>(value));
+        // A jspdlog::key was checked when it was created, so it is not scanned again.
+        if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>)
+        {
+            put_value_(text, std::forward<V>(value));
+        }
+        else
+        {
+            detail::with_written_key(text, [&](std::string_view written) {
+                put_value_(written, std::forward<V>(value));
+            });
+        }
         if constexpr (sizeof...(Rest) > 0)
         {
             insert_pairs_(std::forward<Rest>(rest)...);
         }
     }
 
-    /** @brief The raw key of an entry. */
+    /** @brief The key of an entry as it is written, without its quotes. */
     [[nodiscard]] std::string_view key_of_(const entry &e) const noexcept
     {
-        const char *base = e.key_in_text ? text_.data() : keys_.data();
-        return {base + e.key_begin, e.key_size};
+        return {text_.data() + e.begin + 2, e.key_size};
     }
 
     /** @brief The text of an entry: a comma, the quoted key, a colon and the value. */
@@ -1824,12 +1857,12 @@ private:
         return {text_.data() + entries_[i].begin, entries_[i].size};
     }
 
-    /** @brief The index of the entry with this raw key, or the number of entries when there is none. */
-    [[nodiscard]] std::size_t index_of_(std::string_view key) const noexcept
+    /** @brief The index of the entry with this written key, or the number of entries when there is none. */
+    [[nodiscard]] std::size_t index_of_(std::string_view written) const noexcept
     {
         for (std::size_t i = 0; i < entries_.size(); ++i)
         {
-            if (key_of_(entries_[i]) == key)
+            if (key_of_(entries_[i]) == written)
             {
                 return i;
             }
@@ -1857,22 +1890,15 @@ private:
 #endif
     /**
      * @brief Writes a comma, the quoted key, a colon and the value to a string, and returns whether the value holds a
-     * key marker. A plain key is copied unscanned.
+     * key marker. The key is given as it is written, so it is copied unscanned.
      */
     template <typename T>
-    static bool write_field_(std::string &out, std::string_view key, bool plain_key, const T &value)
+    static bool write_field_(std::string &out, std::string_view written, const T &value)
     {
         out.push_back(',');
-        if (plain_key)
-        {
-            out.push_back('"');
-            out.append(key.data(), key.size());
-            out.push_back('"');
-        }
-        else
-        {
-            detail::append_json_quoted(out, key);
-        }
+        out.push_back('"');
+        out.append(written.data(), written.size());
+        out.push_back('"');
         out.push_back(':');
         json_writer w(out);
         w.markers_ = true;
@@ -1884,31 +1910,31 @@ private:
 #pragma warning(pop)
 #endif
 
-    /** @brief Stores a field from a value. A key that exists keeps its position. */
+    /** @brief Stores a field from a value under a written key. A key that exists keeps its position. */
     template <typename T>
-    void put_value_(std::string_view key, bool plain_key, const T &value)
+    void put_value_(std::string_view written, const T &value)
     {
-        const std::size_t i = index_of_(key);
+        const std::size_t i = index_of_(written);
         if (i != entries_.size())
         {
             std::string text;
-            const bool marked = write_field_(text, key, plain_key, value);
+            const bool marked = write_field_(text, written, value);
             replace_(i, text);
             marked_ = marked_ || marked;
             return;
         }
         truncate_guard guard(text_);
         const std::size_t begin = text_.size();
-        const bool marked = write_field_(text_, key, plain_key, value);
-        add_entry_(begin, key, plain_key);
+        const bool marked = write_field_(text_, written, value);
+        add_entry_(begin, written.size());
         guard.release();
         marked_ = marked_ || marked;
     }
 
     /** @brief Stores a field whose text is ready. A key that exists keeps its position. */
-    void put_text_(std::string_view key, bool plain_key, std::string_view text)
+    void put_text_(std::string_view written, std::string_view text)
     {
-        const std::size_t i = index_of_(key);
+        const std::size_t i = index_of_(written);
         if (i != entries_.size())
         {
             replace_(i, text);
@@ -1917,33 +1943,18 @@ private:
         truncate_guard guard(text_);
         const std::size_t begin = text_.size();
         text_.append(text.data(), text.size());
-        add_entry_(begin, key, plain_key);
+        add_entry_(begin, written.size());
         guard.release();
     }
 
     /** @brief Records the field that starts at begin and ends at the end of text_. */
-    void add_entry_(std::size_t begin, std::string_view key, bool plain_key)
+    void add_entry_(std::size_t begin, std::size_t key_size)
     {
         detail::check_fields_size(text_.size());
         entry e{};
         e.begin = static_cast<std::uint32_t>(begin);
         e.size = static_cast<std::uint32_t>(text_.size() - begin);
-        e.key_size = static_cast<std::uint32_t>(key.size());
-        e.key_in_text = plain_key;
-        if (plain_key)
-        {
-            // The quoted key follows the comma and the opening quote, so the raw key is a view into text_.
-            e.key_begin = e.begin + 2;
-            entries_.push_back(e);
-            return;
-        }
-        // Make room for the entry first, so adding it cannot fail and leave its key behind in keys_.
-        if (entries_.size() == entries_.capacity())
-        {
-            entries_.reserve((entries_.capacity() * 2) + 1);
-        }
-        e.key_begin = static_cast<std::uint32_t>(keys_.size());
-        keys_.append(key.data(), key.size());
+        e.key_size = static_cast<std::uint32_t>(key_size);
         entries_.push_back(e);
     }
 
@@ -1959,11 +1970,6 @@ private:
         for (std::size_t j = i + 1; j < entries_.size(); ++j)
         {
             entries_[j].begin = static_cast<std::uint32_t>(static_cast<std::int64_t>(entries_[j].begin) + delta);
-            if (entries_[j].key_in_text)
-            {
-                entries_[j].key_begin =
-                    static_cast<std::uint32_t>(static_cast<std::int64_t>(entries_[j].key_begin) + delta);
-            }
         }
     }
 
@@ -1971,8 +1977,6 @@ private:
     std::string text_;
     /** @brief Where each field lies in text_, in the same order. */
     std::vector<entry> entries_;
-    /** @brief Raw keys that needed escaping, so lookups compare raw keys. Usually empty. */
-    std::string keys_;
     /** @brief Whether text_ may hold key markers. It stays set when the field that had one is replaced. */
     bool marked_ = false;
 };
@@ -2142,7 +2146,7 @@ struct writer_access
     static bool marked(const json_writer &w) noexcept { return w.marked_; }
     /** @brief Creates a writer that appends to spdlog's buffer, with key markers. */
     static json_writer to_buffer(spdlog::memory_buf_t &out) noexcept { return {out, 0}; }
-    /** @brief Appends the raw keys of fields, in their order. */
+    /** @brief Appends the keys of fields as they are written, in their order. */
     static void append_keys(const fields &f, std::vector<std::string> &keys)
     {
         for (const fields::entry &e : f.entries_)
@@ -2839,8 +2843,9 @@ inline void require_distinct(std::initializer_list<const std::string *> keys)
  * @brief Rejects options that would write a key twice: among the keys of the line, those of the static fields included,
  * inside the call site object and inside an exception object.
  *
- * Keys are compared as given, before escaping. Level names, severity numbers and the line terminator may be anything.
- * The static fields have distinct keys of their own, as every fields object does.
+ * The keys of the options are compared as given, before escaping, and with those of the static fields as written. Level
+ * names, severity numbers and the line terminator may be anything. The static fields have distinct keys of their own,
+ * as every fields object does.
  */
 inline void validate(const json_options &o)
 {
@@ -2879,9 +2884,14 @@ inline void validate(const json_options &o)
 } // namespace detail
 
 /**
- * @brief The keys a field must not have in a line of a sink with these options, as they are given, in the order of the
- * line: the enabled header keys, the source key or the three call site keys with source_flat, the keys of the static
- * fields and the message key.
+ * @brief The keys a field must not have in a line of a sink with these options, as they are written, in the order of
+ * the line: the enabled header keys, the source key or the three call site keys with source_flat, the keys of the
+ * static fields and the message key.
+ *
+ * Written means as in the line, between the quotes: a key with a quote, a backslash, a control character or invalid
+ * UTF-8 differs from the text that was given, and every other key is the given text. Check them with
+ * fields::contains_written, which takes keys in that form; fields::contains takes keys as they are given and escapes
+ * them.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
@@ -2891,37 +2901,40 @@ inline void validate(const json_options &o)
  * @code
  * for (const std::string &key : jspdlog::reserved_keys(options))
  * {
- *     assert(!request_fields.contains(key));
+ *     assert(!request_fields.contains_written(key));
  * }
  * @endcode
  */
 [[nodiscard]] inline std::vector<std::string> reserved_keys(const json_options &options)
 {
     std::vector<std::string> keys;
-    const auto add = [&keys](const std::optional<std::string> &key) {
+    const auto add = [&keys](const std::string &key) {
+        detail::with_written_key(key, [&keys](std::string_view written) { keys.emplace_back(written); });
+    };
+    const auto add_enabled = [&add](const std::optional<std::string> &key) {
         if (key)
         {
-            keys.push_back(*key);
+            add(*key);
         }
     };
-    add(options.timestamp_key);
-    add(options.logger_key);
-    add(options.level_key);
-    add(options.severity_key);
-    add(options.process_key);
-    add(options.thread_key);
+    add_enabled(options.timestamp_key);
+    add_enabled(options.logger_key);
+    add_enabled(options.level_key);
+    add_enabled(options.severity_key);
+    add_enabled(options.process_key);
+    add_enabled(options.thread_key);
     if (options.source_key && options.source_flat)
     {
-        keys.push_back(options.source_file_key);
-        keys.push_back(options.source_line_key);
-        keys.push_back(options.source_function_key);
+        add(options.source_file_key);
+        add(options.source_line_key);
+        add(options.source_function_key);
     }
     else
     {
-        add(options.source_key);
+        add_enabled(options.source_key);
     }
     detail::writer_access::append_keys(options.static_fields, keys);
-    keys.push_back(options.message_key);
+    add(options.message_key);
     return keys;
 }
 
@@ -3115,9 +3128,7 @@ private:
         }
         for (const std::string &key : reserved_keys(opts_))
         {
-            std::string quoted;
-            detail::append_json_quoted(quoted, key);
-            reserved_.push_back(std::move(quoted));
+            reserved_.push_back('"' + key + '"');
         }
         for (std::size_t i = 0; i < LEVEL_COUNT; ++i)
         {
@@ -3319,7 +3330,7 @@ private:
     /** @brief The static fields as written in a line, each entry starting with a comma. */
     std::string static_text_;
     /**
-     * @brief The keys of reserved_keys, quoted, which debug builds look for in the fields of a line. Stored in every
+     * @brief The keys of reserved_keys in quotes, which debug builds look for in the fields of a line. Stored in every
      * build, so the layout does not depend on NDEBUG.
      */
     std::vector<std::string> reserved_;
@@ -3856,6 +3867,51 @@ private:
     std::array<ref, CAPACITY> refs_; // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     /** @brief The number of entries of refs_ in use. */
     std::size_t size_ = 0;
+};
+
+/**
+ * @brief The keys of a braced list as they are written, so that keys are compared as the line has them. A key that
+ * needs escaping, which few do, is escaped once into a buffer of this object; every other one is a view of the key as
+ * given.
+ */
+class written_keys
+{
+public:
+    /** @brief Takes the keys of the references of props, none for a fields object. */
+    explicit written_keys(const call_fields &props)
+    {
+        // Where the quoted form of each key ends in the buffer, which is where it began for a key that needs none.
+        std::array<std::size_t, call_fields::CAPACITY> ends; // NOLINT(cppcoreguidelines-pro-type-member-init,*-init)
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (needs_escape(props.key(i)))
+            {
+                append_json_quoted(escaped_, props.key(i));
+            }
+            ends[i] = escaped_.size();
+        }
+        // The views are taken once the buffer has stopped growing.
+        std::size_t begin = 0;
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            keys_[i] =
+                ends[i] == begin ? props.key(i) : std::string_view{escaped_.data() + begin + 1, ends[i] - begin - 2};
+            begin = ends[i];
+        }
+    }
+
+    written_keys(const written_keys &) = delete;
+    written_keys &operator=(const written_keys &) = delete;
+    ~written_keys() = default;
+
+    /** @brief The key of the reference at index i as it is written, without quotes. */
+    [[nodiscard]] std::string_view operator[](std::size_t i) const noexcept { return keys_[i]; }
+
+private:
+    /** @brief The quoted form of each key that needs escaping. */
+    spdlog::memory_buf_t escaped_;
+    /** @brief The keys. Only those of the references are set. */
+    std::array<std::string_view, call_fields::CAPACITY> keys_;
 };
 
 /**
@@ -4512,12 +4568,12 @@ private:
      * @brief Appends the bound fields, the exception of an exception call and the per-call fields, serializing each
      * per-call value that is written.
      *
-     * The per-call items are the entries of a fields object or the references of a braced list. A per-call item with
-     * the key of a bound field replaces its value at the bound field's position, and a key that appears twice among the
-     * items takes the last value at the first position. Only the last value of a repeated key is serialized, so an
-     * earlier one is never run. The exception goes after the bound fields and before the first per-call item with a new
-     * key. Its key is a marker, which the formatter replaces with the error key of its sink. The cost is quadratic in
-     * the number of items, which a braced list limits to call_fields::CAPACITY.
+     * The per-call items are the entries of a fields object or the references of a braced list. Keys are compared as
+     * they are written. A per-call item with the key of a bound field replaces its value at the bound field's position,
+     * and a key that appears twice among the items takes the last value at the first position. Only the last value of a
+     * repeated key is serialized, so an earlier one is never run. The exception goes after the bound fields and before
+     * the first per-call item with a new key. Its key is a marker, which the formatter replaces with the error key of
+     * its sink. The cost is quadratic in the number of items, which a braced list limits to call_fields::CAPACITY.
      */
     void append_props_(
         spdlog::memory_buf_t &out,
@@ -4551,8 +4607,10 @@ private:
             detail::append(out, named->text_);
             return;
         }
+        const detail::written_keys braced(props);
+        // The key of an item as it is written.
         const auto key_of = [&](std::size_t i) -> std::string_view {
-            return named != nullptr ? named->key_of_(named->entries_[i]) : props.key(i);
+            return named != nullptr ? named->key_of_(named->entries_[i]) : braced[i];
         };
         const auto append_item = [&](std::size_t i) {
             if (named != nullptr)
@@ -4564,29 +4622,45 @@ private:
                 detail::call_fields::append_ref(out, props.at(i), state);
             }
         };
-        const auto last_with_key = [&](std::string_view k) {
-            for (std::size_t i = count; i > 0; --i)
+        // Whether two items have one key. The keys of a fields object are distinct.
+        const auto same_key = [&](std::size_t i, std::size_t j) {
+            return named != nullptr ? i == j : key_of(i) == key_of(j);
+        };
+        const auto last_with_key_of = [&](std::size_t i) {
+            std::size_t last = count - 1;
+            while (!same_key(i, last))
             {
-                if (key_of(i - 1) == k)
-                {
-                    return i - 1;
-                }
+                --last;
             }
-            return count;
+            return last;
         };
         const auto repeats_earlier = [&](std::size_t i) {
             for (std::size_t j = 0; j < i; ++j)
             {
-                if (key_of(j) == key_of(i))
+                if (same_key(i, j))
                 {
                     return true;
                 }
             }
             return false;
         };
+        // The last item with a bound key, or count when there is none.
+        const auto last_for_bound = [&](std::string_view bound) {
+            for (std::size_t i = count; i > 0; --i)
+            {
+                if (key_of(i - 1) == bound)
+                {
+                    return i - 1;
+                }
+            }
+            return count;
+        };
+        const auto is_bound = [&](std::size_t i) {
+            return ctx.values.index_of_(key_of(i)) != ctx.values.entries_.size();
+        };
         for (std::size_t b = 0; b < ctx.values.entries_.size(); ++b)
         {
-            const std::size_t over = last_with_key(ctx.values.key_of_(ctx.values.entries_[b]));
+            const std::size_t over = last_for_bound(ctx.values.key_of_(ctx.values.entries_[b]));
             if (over == count)
             {
                 detail::append(out, ctx.values.text_of_(b));
@@ -4599,9 +4673,9 @@ private:
         append_exception();
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (!ctx.values.contains(key_of(i)) && !repeats_earlier(i))
+            if (!is_bound(i) && !repeats_earlier(i))
             {
-                append_item(last_with_key(key_of(i)));
+                append_item(last_with_key_of(i));
             }
         }
     }
@@ -5025,12 +5099,11 @@ public:
     {
         std::string dropped;
         append_json_quoted(dropped, options_.dropped_key);
-        // Compared as written, so two keys that differ only before escaping count as one.
+        // Compared as written, as reserved_keys gives them.
+        const std::string_view written{dropped.data() + 1, dropped.size() - 2};
         for (const std::string &key : reserved_keys(options_.format))
         {
-            std::string reserved;
-            append_json_quoted(reserved, key);
-            if (reserved == dropped)
+            if (key == written)
             {
                 duplicate_option_key(options_.dropped_key);
             }

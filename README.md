@@ -282,7 +282,8 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 | `nlohmann::json`, with `jspdlog/nlohmann.h`      | the JSON value                                   |
 
 - Keys are written in the order they were first inserted. Inserting a key that exists replaces its value and keeps its
-  position. When sets are merged, the right-hand side wins.
+  position. When sets are merged, the right-hand side wins. Keys are compared as they are written, so two keys that
+  differ only in [invalid UTF-8](#text-encoding) are one.
 - Lines read: header, the sink's [static fields](#configuring-the-line), fields of outer loggers, fields of inner
   loggers, fields of the call, message. A key that appears again keeps its first position, so `with({"step", "a"})`
   followed by `info({"step", "b"})` writes `step` once, where the logger's field was.
@@ -307,14 +308,16 @@ written, against the keys of each sink that writes it, so `with()` itself report
 There are two ways to check your keys:
 
 - **In tests and at start-up.** `jspdlog::reserved_keys(options)` returns the keys a field must not have in a line of a
-  sink with these options, as they are given, in the order of the line. The error key is not in the list, because a
-  field may use it in a line without an exception; check `options.error_key` too for fields that go into exception
-  calls.
+  sink with these options, in the order of the line, each as it is written between its quotes. Only a key with a quote,
+  a backslash, a control character or invalid UTF-8 differs from the text you gave. Check them with
+  `fields::contains_written`, which takes keys in that form; `fields::contains` takes keys as you give them. The error
+  key is not in the list, because a field may use it in a line without an exception; check `options.error_key` too for
+  fields that go into exception calls.
 
   ```cpp
   for (const std::string &key : jspdlog::reserved_keys(options))
   {
-      assert(!request_fields.contains(key));
+      assert(!request_fields.contains_written(key));
   }
   ```
 
@@ -1241,8 +1244,8 @@ struct json_options {  // applied by the json_formatter of a sink
     fields static_fields;            // written in every line, after the header fields; their keys are reserved
 };
 
-// The keys a field must not have in a line of a sink with these options, in the order of the line. The error key,
-// reserved only in a line with the exception of an exception call, is not in the list.
+// The keys a field must not have in a line of a sink with these options, as written, in the order of the line. The
+// error key, reserved only in a line with the exception of an exception call, is not in the list.
 std::vector<std::string> reserved_keys(const json_options &options);
 
 // Filled json_options for common schemas: change any member afterwards.
@@ -1281,7 +1284,8 @@ public:
     friend fields operator+(fields a, const fields &b);
     bool empty() const;
     std::size_t size() const;
-    bool contains(std::string_view key) const;
+    bool contains(std::string_view key) const;  // keys are compared as they are written
+    bool contains_written(std::string_view written) const;  // a key already in written form, as reserved_keys gives it
     void clear();
     std::string to_json() const;  // {"key":value,...} in insertion order; exceptions have the default keys
 };
@@ -1386,8 +1390,8 @@ Every line written by a `json_formatter` is one valid JSON object and valid UTF-
   duplicate keys. Release builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is
   written;
 - bytes that are not valid UTF-8 in `raw_json`, which is never checked (see [Text encoding](#text-encoding));
-- two different invalid keys of one object that are replaced by the same text, which then appear twice. That includes
-  two `json_options` keys, which are compared before they are replaced;
+- two different invalid keys that are replaced by the same text and written by a serializer or a map, or given as two
+  `json_options` keys, which are compared before they are replaced: they then appear twice;
 - a serializer that writes more or less than one value, or leaves an object or array open: release builds do not check;
 - a discarded nlohmann/json value nested inside another one, logged through `jspdlog/nlohmann.h`;
 - time points and header timestamps outside the years 0000 to 9999, which are `null`, and maps, which are written in

@@ -258,6 +258,26 @@ TEST_CASE("assert: the keys of the static fields are reserved", "[assert]")
     CHECK(failures().size() == 3);
 }
 
+TEST_CASE("assert: a field that clashes with a key that needs escaping is reported", "[assert]")
+{
+    failures().clear();
+    auto opts = test_support::deterministic_options();
+    opts.level_key = "le\"vel";
+    opts.message_key = "msg\xFF";
+    opts.static_fields = {"s\xFE", 1};
+    const fixture f("t", opts);
+
+    f.logger.info({"level", 1, "msg", 2, "s", 3}, "x");
+    CHECK(failures().empty());
+    f.logger.info({"le\"vel", 1});
+    CHECK(failures().size() == 1);
+    // Another invalid byte is written as the same key.
+    f.logger.info({"msg\xFE", 2}, "x");
+    CHECK(failures().size() == 2);
+    f.logger.info(jspdlog::fields{"s\xFF", 3});
+    CHECK(failures().size() == 3);
+}
+
 TEST_CASE("assert: flat call site keys are reserved instead of the source key", "[assert]")
 {
     failures().clear();

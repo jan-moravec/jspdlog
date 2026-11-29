@@ -550,10 +550,55 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
         opts.thread_key = std::nullopt;
         CHECK(reserved_keys(opts) == keys{"message"});
     }
-    SECTION("keys are given as they are, not quoted")
+    SECTION("keys are given as they are written, without quotes")
     {
-        opts.message_key = "a\"b";
-        CHECK(reserved_keys(opts).back() == "a\"b");
+        opts.logger_key = "a\"b";
+        opts.level_key = "back\\slash";
+        opts.severity_key = "new\nline";
+        opts.process_key = "bad\xFF";
+        opts.thread_key = "gr\xC3\xB6\xC3\x9F"
+                          "e";
+        opts.message_key = "tab\t";
+        const std::string thread = "gr\xC3\xB6\xC3\x9F"
+                                   "e";
+        // The severity comes after the level, before the process.
+        const keys expected{
+            "timestamp",
+            "a\\\"b",
+            "back\\\\slash",
+            "new\\nline",
+            "bad\xEF\xBF\xBD",
+            thread,
+            "tab\\t",
+        };
+        CHECK(reserved_keys(opts) == expected);
+
+        // The check that reserved_keys documents finds a field with each of them, however it is written.
+        const jspdlog::fields clashing{"a\"b", 1, "bad\xFE", 2, "tab\t", 3};
+        const jspdlog::fields clean{"ab", 1};
+        std::size_t found = 0;
+        for (const std::string &key : reserved_keys(opts))
+        {
+            if (clashing.contains_written(key))
+            {
+                ++found;
+            }
+            CHECK_FALSE(clean.contains_written(key));
+        }
+        CHECK(found == 3U);
+    }
+    SECTION("the keys of the flat call site and the source key too")
+    {
+        opts.source_key = "s\"rc";
+        CHECK(reserved_keys(opts)[5] == "s\\\"rc");
+        opts.source_flat = true;
+        opts.source_file_key = "f\"";
+        opts.source_line_key = "l\"";
+        opts.source_function_key = "n\"";
+        const std::vector<std::string> reserved = reserved_keys(opts);
+        CHECK(reserved[5] == "f\\\"");
+        CHECK(reserved[6] == "l\\\"");
+        CHECK(reserved[7] == "n\\\"");
     }
 }
 
@@ -670,7 +715,7 @@ TEST_CASE("formatter: reserved_keys lists the keys of the static fields", "[form
 {
     auto opts = deterministic_options();
     opts.static_fields = {"ecs.version", "8.11.0", "a\"b", 1};
-    const std::vector<std::string> expected{"logger", "level", "ecs.version", "a\"b", "message"};
+    const std::vector<std::string> expected{"logger", "level", "ecs.version", "a\\\"b", "message"};
     CHECK(jspdlog::reserved_keys(opts) == expected);
     CHECK(jspdlog::presets::ecs().static_fields.empty());
     CHECK(jspdlog::presets::gcp().static_fields.empty());

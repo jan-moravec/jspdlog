@@ -1,8 +1,9 @@
 // Target 2: fields. A byte-coded sequence of operations runs on jspdlog::fields and on a reference model, then the
 // result is compared as a set, as bound context and as a log line. The model is the specification of the semantics:
-// keys keep the position of their first insertion, a repeated key replaces the value, and a merge lets the right-hand
-// side win. Some values are exceptions, whose keys the formatter takes from its options, so the lines are written with
-// renamed exception keys and renamed back before they are compared. A last line is logged with an exception first.
+// keys are compared as they are written, keys keep the position of their first insertion, a repeated key replaces the
+// value, and a merge lets the right-hand side win. Some values are exceptions, whose keys the formatter takes from its
+// options, so the lines are written with renamed exception keys and renamed back before they are compared. A last line
+// is logged with an exception first.
 #include "fuzz_support.h"
 
 #include <cmath>
@@ -99,8 +100,10 @@ struct model
 {
     std::vector<std::pair<std::string, ojson>> items;
 
-    void put(const std::string &key, ojson value)
+    // Stores under the key as it is written, so keys that are written alike are one.
+    void put(const std::string &given, ojson value)
     {
+        const std::string key = fuzz::written_text(given);
         for (auto &item : items)
         {
             if (item.first == key)
@@ -125,7 +128,7 @@ struct model
         ojson object = ojson::object();
         for (const auto &item : items)
         {
-            object[fuzz::written_text(item.first)] = item.second;
+            object[item.first] = item.second;
         }
         return object;
     }
@@ -324,14 +327,31 @@ void check_set(const built &b)
     const ojson parsed = ojson::parse(b.f.to_json(), nullptr, false);
     FUZZ_CHECK(parsed.is_object());
     FUZZ_CHECK(parsed.dump() == b.m.to_json().dump());
+    // The keys of the model are written ones, which are valid UTF-8; fields finds them as it finds the given ones.
     for (const auto &item : b.m.items)
     {
-        FUZZ_CHECK(b.f.contains(item.first));
+        if (!jspdlog::detail::needs_escape(item.first))
+        {
+            FUZZ_CHECK(b.f.contains(item.first));
+        }
     }
 }
 
+// The number of keys a parser sees in the top-level object of a line, a key that appears twice counted twice.
+std::size_t count_top_level_keys(const std::string &line)
+{
+    std::size_t keys = 0;
+    const auto count = [&keys](int depth, ojson::parse_event_t event, const ojson & /*unused*/) {
+        keys += depth == 1 && event == ojson::parse_event_t::key ? 1U : 0U;
+        return true;
+    };
+    FUZZ_CHECK(!ojson::parse(line, count, false).is_discarded());
+    return keys;
+}
+
 // A braced list gives byte for byte the line that a fields object built from the same pairs gives, with the same
-// override rules: bound keys keep their position and a repeated key takes the last value at the first position.
+// override rules: bound keys keep their position and a repeated key takes the last value at the first position. Keys
+// that are written alike repeat, so the line parses with every key once.
 void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std::vector<std::string> &lines)
 {
     const auto next_key = [&r] {
@@ -402,6 +422,8 @@ void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std:
         }
     }
     FUZZ_CHECK(lines.size() == (letters ? 4U : 3U));
+    // A parser keeps one of two equal keys, so a duplicate shows as more keys in the text than in the object.
+    FUZZ_CHECK(count_top_level_keys(lines[0]) == fuzz::parse_line(lines[0], "\n").size());
     FUZZ_CHECK(lines[0] == lines[1]);
     FUZZ_CHECK(lines[0] == lines[2]);
     FUZZ_CHECK(!letters || lines[0] == lines[3]);
@@ -420,7 +442,7 @@ ojson exception_line(const model &bound, const model &call, const ojson &excepti
     object["level"] = "error";
     for (const auto &item : merged.items)
     {
-        object[fuzz::written_text(item.first)] = item.second;
+        object[item.first] = item.second;
     }
     return object;
 }
@@ -486,7 +508,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     expected["level"] = "info";
     for (const auto &item : line.items)
     {
-        expected[fuzz::written_text(item.first)] = item.second;
+        expected[item.first] = item.second;
     }
     if (with_message)
     {
@@ -503,7 +525,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     bound_only["level"] = "info";
     for (const auto &item : bound.items)
     {
-        bound_only[fuzz::written_text(item.first)] = item.second;
+        bound_only[item.first] = item.second;
     }
     bound_only["message"] = "bound only";
     FUZZ_CHECK(restore_keys(fuzz::parse_line(h.sink->last(), "\n")).dump() == bound_only.dump());
