@@ -1,9 +1,15 @@
-// Smallest possible consumer of the installed jspdlog package. The test is "this file builds and runs", plus two
-// checks: the compile definitions of the package reach the consumer (the default package replaces invalid UTF-8), and
-// the consumer can set JSPDLOG_ACTIVE_LEVEL for its own target.
+// Smallest possible consumer of the installed jspdlog package. The test is "this file builds and runs", plus checks:
+// the compile definition of the package reaches the consumer, invalid UTF-8 is replaced, and the consumer can set
+// JSPDLOG_ACTIVE_LEVEL for its own target.
+
+// Checked before the header, which gives the setting its default where nothing else does.
+#if !defined(JSPDLOG_ESCAPE_LINE_SEPARATORS) || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0
+#error "the installed package must carry the default text setting to its consumers"
+#endif
 
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/testing.h>
 
 #include <spdlog/sinks/ostream_sink.h>
 
@@ -12,10 +18,6 @@
 #include <memory>
 #include <sstream>
 #include <string>
-
-#if JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_REPLACE || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0
-#error "the installed package must carry the default text policy to its consumers"
-#endif
 
 static_assert(JSPDLOG_ACTIVE_LEVEL == SPDLOG_LEVEL_INFO, "the consumer's JSPDLOG_ACTIVE_LEVEL must reach the header");
 
@@ -41,7 +43,14 @@ int main()
             (void)std::fputs("invalid UTF-8 was not replaced\n", stderr);
             return 1;
         }
-        // The optional factory header is installed next to the core and links against the installed spdlog.
+        // The optional headers are installed next to the core and link against the installed spdlog.
+        const auto capture = jspdlog::testing::make_capture_logger();
+        capture.logger.info("captured");
+        if (capture.sink->last() != R"({"logger":"test","level":"info","message":"captured"})")
+        {
+            (void)std::fputs("the capture sink did not keep the line\n", stderr);
+            return 1;
+        }
         jspdlog::make_stdout_logger("install_smoke").info("installed");
         return 0;
     }

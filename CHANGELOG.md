@@ -8,15 +8,31 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `json_logger::clone(name)`, a logger with another name and a level of its own that shares the sinks and bound fields,
+  through `spdlog::logger::clone`. It is how another module, such as a DLL, gets a logger of its own.
+- A debug build reports through `JSPDLOG_ASSERT` a payload that matches the protocol in everything but its token, which
+  a `json_logger` of another module wrote. The README section "Libraries and modules" gives the rule for modules.
+  Example `16_libraries.cpp`.
+- `jspdlog::make_daily_file_logger` and `daily_options`, a factory for a file per day through spdlog's daily file sink.
+- `std::filesystem::path` values, written as the UTF-8 string of `u8string()`; they did not compile before.
+- `jspdlog::as_hex(bytes)` and `jspdlog::as_base64(bytes)`, which write a contiguous range of bytes as a string instead
+  of an array of numbers.
+- `jspdlog::redacted(v)`, which writes `"[redacted]"` in place of a value, and `jspdlog::masked(text, keep_last)`,
+  which writes every code point of a text but the last `keep_last` as `*`.
+- `jspdlog/testing.h`, an optional header for tests of what your code logs: `testing::capture_sink` keeps every line in
+  memory, `testing::make_capture_logger` makes a logger that writes to one, and `testing::stable_options` leaves out the
+  header fields that change from run to run. Example `15_testing.cpp`.
 - `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
   lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
-- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a test
-  or a start-up check can find a clash.
+- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, as they
+  are written, so a test or a start-up check can find a clash with `fields::contains_written`, which takes keys in
+  that form.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
-  site and evaluates nothing when the level is off. `at` is marked as bound to the lifetime of its logger, so Clang and
-  MSVC can warn where its result is kept too long.
-- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_UTF8_POLICY` or
-  `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer link: the linker reports `LNK2038`.
+  site and evaluates nothing when the level is off.
+- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer
+  link: the linker reports `LNK2038`.
+- `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
+  `std::invalid_argument` when it is a reserved key of `format`, such as the message key or the key of a static field.
 - `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
 - `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
 
@@ -29,12 +45,31 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
   is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
   goes after the bound fields and before the new fields of the call.
-- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, no longer has a flag for
-  the exception of an exception call.
+- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, keeps the exception of
+  an exception call in a section of its own, with three sizes in place of the flags, one size and key markers. Its kind
+  letters are new, so a formatter of an older jspdlog escapes such a payload into the message instead of misreading it.
+- **Behavior:** an exception that is a field value, also a static field, has the keys `type`, `message` and `cause`.
+  `error_type_key`, `error_message_key` and `error_cause_key` name the members of the exception passed first to a
+  logging call only. Lines of that exception do not change.
+- **Behavior:** a serializer or a lazy value of a braced list that throws no longer drops the line: its value is written
+  as `"<jspdlog: serializer threw: what()>"`, with at most 256 bytes of `what()`, and the error handler is not called.
+  An exception call whose exception cannot be written keeps its line too, with the type
+  `<jspdlog: exception writer threw>`. `std::bad_alloc` still drops the line, and `fields::insert` and `with` still throw.
+- What `json_logger::at` returns holds a copy of the logger instead of referring to it, so it may be kept past the
+  logger it came from.
 - `json_logger::flush` is `const`.
+
+### Removed
+
+- **Breaking:** the choice of what happens to invalid UTF-8. `JSPDLOG_UTF8_POLICY`, its three values and the CMake
+  cache variable are gone, and invalid bytes are always replaced by U+FFFD. A build that still defines the macro fails
+  with an `#error`.
 
 ### Fixed
 
+- `fields` and braced lists compare keys as they are written, so two keys that differ only in invalid UTF-8, such as
+  `"a\xFF"` and `"a\xFE"`, are one key instead of two that the line writes alike. `fields::contains` is no longer
+  `noexcept`, since it escapes a key that needs it.
 - A key that is a `char` array without a null character is read to its end and not past it: in a braced list, in the
   constructor of `fields`, in `fields::insert` and `fields::contains`, and in `json_writer::key` and
   `json_writer::member`.
@@ -42,11 +77,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Performance
 
 - A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
-  `std::string`. In a benchmark, a line with four floating-point fields costs about 10 percent less with MSVC and 13 to
-  17 percent less with GCC.
-- A line with the exception of an exception call is written without a search for the error key among the fields. In a
-  benchmark it costs 3 percent less with MSVC and 8 percent less with GCC, and about 30 percent less when a nested value
-  also has the error key.
+  `std::string`.
+- A logged line costs more than with 0.7.0: in a benchmark with MSVC about 5 to 15 percent, some 40 to 90 ns. Much of
+  it is the payload, which holds three sizes and the exception apart from the fields. `with` costs the same.
 
 ## [0.7.0] - 2026-11-28
 

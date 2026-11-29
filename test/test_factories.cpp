@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -318,6 +320,117 @@ TEST_CASE("factories: the rotating file logger needs a size", "[factories]")
     const temp_directory dir;
     const std::string base = (dir.path() / "app.log").string();
     CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {}), spdlog::spdlog_ex);
+}
+
+namespace
+{
+
+// The files of a directory, sorted by name.
+std::vector<std::filesystem::path> files_in(const std::filesystem::path &directory)
+{
+    std::vector<std::filesystem::path> files;
+    for (const auto &entry : std::filesystem::directory_iterator(directory))
+    {
+        files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+// The file that the daily sink of a logger writes to.
+std::filesystem::path daily_file_of(const jspdlog::json_logger &logger)
+{
+    const auto sink =
+        std::dynamic_pointer_cast<spdlog::sinks::daily_file_sink_mt>(logger.spdlog_logger()->sinks().front());
+    REQUIRE(sink != nullptr);
+    return std::filesystem::path{sink->filename()};
+}
+
+} // namespace
+
+TEST_CASE("factories: the daily file logger writes JSON lines to the file of the day", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    std::filesystem::path file;
+    {
+        const auto logger = jspdlog::make_daily_file_logger("app", base, {}, deterministic_options());
+        CHECK(logger.name() == "app");
+        logger.info({"n", 0}, "line");
+        file = daily_file_of(logger);
+    }
+    // app_2026-11-23.log
+    const std::string name = file.filename().string();
+    CHECK(name.size() == std::string("app_0000-00-00.log").size());
+    CHECK(name.rfind("app_", 0) == 0);
+    CHECK(file.extension() == ".log");
+    CHECK(files_in(dir.path()).size() == 1);
+    CHECK(read_lines(file) == std::vector<std::string>{numbered_line(0)});
+}
+
+TEST_CASE("factories: truncate empties the file of the day", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    const auto write = [&](int n, bool truncate) {
+        jspdlog::daily_options daily;
+        daily.truncate = truncate;
+        const auto logger = jspdlog::make_daily_file_logger("app", base, daily, deterministic_options());
+        logger.info({"n", n}, "line");
+        return daily_file_of(logger);
+    };
+
+    write(0, false);
+    const std::filesystem::path file = write(1, false); // appends
+    CHECK(read_lines(file) == std::vector<std::string>{numbered_line(0), numbered_line(1)});
+    CHECK(write(2, true) == file);
+    CHECK(read_lines(file) == std::vector<std::string>{numbered_line(2)});
+}
+
+TEST_CASE("factories: max_files keeps that many daily files", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    jspdlog::daily_options daily;
+    daily.max_files = 2;
+    {
+        const auto logger = jspdlog::make_daily_file_logger("app", base, daily, deterministic_options());
+        logger.info({"n", 0}, "line");
+        // Lines of the next days, given to the sink with their time.
+        const auto sink = logger.spdlog_logger()->sinks().front();
+        for (int day = 1; day <= 3; ++day)
+        {
+            spdlog::details::log_msg msg("app", jspdlog::level::info, "later");
+            msg.time += std::chrono::hours(24 * day);
+            sink->log(msg);
+        }
+    }
+    const std::vector<std::filesystem::path> files = files_in(dir.path());
+    REQUIRE(files.size() == 2);
+    const std::vector<std::string> later = {R"({"logger":"app","level":"info","message":"later"})"};
+    CHECK(read_lines(files[0]) == later);
+    CHECK(read_lines(files[1]) == later);
+}
+
+TEST_CASE("factories: the daily file logger rejects a time that is not of a day", "[factories]")
+{
+    const temp_directory dir;
+    const std::string base = (dir.path() / "app.log").string();
+    for (const auto &[hour, minute] : {std::pair{24, 0}, std::pair{-1, 0}, std::pair{0, 60}, std::pair{0, -1}})
+    {
+        jspdlog::daily_options daily;
+        daily.rotation_hour = hour;
+        daily.rotation_minute = minute;
+        INFO(hour << ':' << minute);
+        CHECK_THROWS_AS(jspdlog::make_daily_file_logger("app", base, daily), spdlog::spdlog_ex);
+    }
+    jspdlog::daily_options last;
+    last.rotation_hour = 23;
+    last.rotation_minute = 59;
+    CHECK_NOTHROW(jspdlog::make_daily_file_logger("app", base, last));
+    auto options = deterministic_options();
+    options.level_key = "logger";
+    CHECK_THROWS_AS(jspdlog::make_daily_file_logger("app", base, {}, options), std::invalid_argument);
 }
 
 TEST_CASE("factories: every sync factory reports a failing sink as JSON on standard error", "[factories]")

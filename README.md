@@ -7,7 +7,8 @@
 [![License: MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
 JSON-lines logging on top of [spdlog](https://github.com/gabime/spdlog), in a single C++17 header, with small optional
-headers for [factories](#factories) and [nlohmann/json](#arrays-and-objects-from-a-json-library).
+headers for [factories](#factories), [tests](#testing-your-logging) and
+[nlohmann/json](#arrays-and-objects-from-a-json-library).
 
 jspdlog wraps an `spdlog::logger` so that every call made through it writes one JSON object per line, with typed
 fields that you add per call or bind to a child logger. You keep spdlog's sinks, levels and async support. It works
@@ -26,14 +27,15 @@ with spdlog **v1.x (1.12 or newer)** and **v2.x**.
   call gives the field names of Elastic ECS, OpenTelemetry, Google Cloud Logging or Datadog.
 - **Trace context.** Parse a W3C `traceparent` header and bind the trace and span id to a child logger, under the names
   those backends read. No tracing library needed.
-- **Always valid JSON, and valid UTF-8 by default** for lines written through jspdlog: messages, keys, values and
-  logger names are escaped, and invalid UTF-8 is replaced.
+- **Always valid JSON and valid UTF-8** for lines written through jspdlog: messages, keys, values and logger names are
+  escaped, and invalid UTF-8 is replaced.
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Install](#install)
 - [Usage](#usage)
+- [Libraries and modules](#libraries-and-modules)
 - [Working with spdlog](#working-with-spdlog)
 - [API reference](#api-reference)
 - [Guarantees and limits](#guarantees-and-limits)
@@ -65,13 +67,14 @@ int main()
 
 ## Install
 
-The library is one header, [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h), and depends only on spdlog. Two
+The library is one header, [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h), and depends only on spdlog. The
 optional headers next to it include it and add to it:
 
-| Header                                               | Adds                                       | Needs besides the core header                  |
-| ---------------------------------------------------- | ------------------------------------------ | ---------------------------------------------- |
-| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers | spdlog's stdout, rotating file and async parts |
-| [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values    | nlohmann/json 3.10 or newer, which you provide |
+| Header                                               | Adds                                                       | Needs besides the core header                  |
+| ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers                 | spdlog's stdout, file and async parts          |
+| [`jspdlog/testing.h`](include/jspdlog/testing.h)     | A sink that [keeps lines for tests](#testing-your-logging) | spdlog's `base_sink`                           |
+| [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values                    | nlohmann/json 3.10 or newer, which you provide |
 
 Pick one:
 
@@ -95,17 +98,16 @@ Pick one:
 With CMake, an installed spdlog of either major version is used if `find_package(spdlog CONFIG)` finds one. Otherwise
 spdlog is fetched at `JSPDLOG_SPDLOG_GIT_TAG` (default: a pinned v2.x commit; set for example `v1.17.0` for v1).
 
-| CMake option                     | Default            | Description                                                                                          |
-| -------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| `JSPDLOG_SPDLOG_GIT_TAG`         | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.                                                |
-| `JSPDLOG_BUILD_TESTS`            | top-level only     | Build the Catch2 tests.                                                                              |
-| `JSPDLOG_BUILD_EXAMPLES`         | top-level only     | Build the programs in [example/](example).                                                           |
-| `JSPDLOG_INSTALL`                | top-level only     | Generate install rules for the headers and the CMake package.                                        |
-| `JSPDLOG_TEST_WITH_NLOHMANN`     | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay.                                    |
-| `JSPDLOG_BUILD_FUZZERS`          | `OFF`              | Build the libFuzzer targets (Clang only).                                                            |
-| `JSPDLOG_BUILD_BENCH`            | `OFF`              | Build the benchmark program.                                                                         |
-| `JSPDLOG_UTF8_POLICY`            | `replace`          | Invalid UTF-8 in logged strings: `replace`, `escape` or `pass`. See [Text encoding](#text-encoding). |
-| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | `OFF`              | Write U+2028 and U+2029 as escapes. See [Text encoding](#text-encoding).                             |
+| CMake option                     | Default            | Description                                                              |
+| -------------------------------- | ------------------ | ------------------------------------------------------------------------ |
+| `JSPDLOG_SPDLOG_GIT_TAG`         | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.                    |
+| `JSPDLOG_BUILD_TESTS`            | top-level only     | Build the Catch2 tests.                                                  |
+| `JSPDLOG_BUILD_EXAMPLES`         | top-level only     | Build the programs in [example/](example).                               |
+| `JSPDLOG_INSTALL`                | top-level only     | Generate install rules for the headers and the CMake package.            |
+| `JSPDLOG_TEST_WITH_NLOHMANN`     | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay.        |
+| `JSPDLOG_BUILD_FUZZERS`          | `OFF`              | Build the libFuzzer targets (Clang only).                                |
+| `JSPDLOG_BUILD_BENCH`            | `OFF`              | Build the benchmark program.                                             |
+| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | `OFF`              | Write U+2028 and U+2029 as escapes. See [Text encoding](#text-encoding). |
 
 ### vcpkg and Conan
 
@@ -195,9 +197,9 @@ void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call
 ```
 
 `at(where)` takes every call form, including `log(level, ...)` and the exception forms, and the
-[level macros](#level-macros-optional) take it in place of a logger: `JSPDLOG_INFO(log.at(where), "audit")`. Use it in
-the same expression: it refers to the logger, and Clang and MSVC can warn where you keep it longer than the logger. A
-call site from elsewhere, such as another logging framework, comes from
+[level macros](#level-macros-optional) take it in place of a logger: `JSPDLOG_INFO(log.at(where), "audit")`. What it
+returns holds a copy of the logger, which costs what copying a `json_logger` costs, so you may keep it as long as you
+like. A call site from elsewhere, such as another logging framework, comes from
 `call_site::of(file, line, function)`, `call_site::of(spdlog::source_loc)` or, in C++20,
 `call_site::of(std::source_location)`. The file and function are pointers, which must stay valid until the line is
 written: string literals and the compiler's names do, also with an asynchronous logger.
@@ -214,11 +216,12 @@ Example: [08_source_location.cpp](example/08_source_location.cpp).
 const auto console = jspdlog::make_stdout_logger("app");
 const auto errors = jspdlog::make_stderr_logger("app");
 const auto file = jspdlog::make_rotating_file_logger("app", "app.log", {10 * 1024 * 1024, 5});  // size, old files kept
+const auto daily = jspdlog::make_daily_file_logger("app", "app.log", {2, 30});  // app_<date>.log, a new one at 02:30
 ```
 
 Each takes `json_options` and then `factory_options`, and returns an ordinary `json_logger`. The sinks are spdlog's
-thread-safe `stdout_sink_mt`, `stderr_sink_mt` and `rotating_file_sink_mt`, without colors, which a JSON line has no
-use for. Nothing is registered with spdlog. Like the constructors, every factory throws `std::invalid_argument` for
+thread-safe `stdout_sink_mt`, `stderr_sink_mt`, `rotating_file_sink_mt` and `daily_file_sink_mt`, without colors, which
+a JSON line has no use for. Nothing is registered with spdlog. Like the constructors, every factory throws `std::invalid_argument` for
 options that would [write a key twice](#configuring-the-line).
 
 | `factory_options` | Default | Meaning                                                                                                                                                     |
@@ -230,6 +233,13 @@ options that would [write a key twice](#configuring-the-line).
 | `max_size`         | 0       | Bytes past which the file is rotated. spdlog throws for 0, so set it.      |
 | `max_files`        | 0       | Old files kept besides the current one.                                    |
 | `rotate_on_open`   | `false` | Rotate a file that exists when the logger is made, so each run starts one. |
+
+| `daily_options`   | Default | Meaning                                                                                                     |
+| ----------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `rotation_hour`   | 0       | Hour of the local time, 0 to 23, at which a new file begins. spdlog throws for another.                     |
+| `rotation_minute` | 0       | Minute of that hour, 0 to 59.                                                                               |
+| `truncate`        | `false` | Empty a file that exists when it is opened, instead of appending to it.                                     |
+| `max_files`       | 0       | Files kept, the current one included; 0 keeps all. Earlier runs' files count where their days run to today. |
 
 `make_async_logger` takes the sinks and gives the logger a worker thread of its own: an spdlog thread pool of one
 thread with v1, an `async_sink` with v2. There is no global thread pool, and `spdlog::shutdown()` does not affect it.
@@ -248,9 +258,10 @@ const auto logger = jspdlog::make_async_logger("app", {sink}, async);  // json_o
 | `overflow`      | `block` | What a call does when the queue is full: `block`, `overrun_oldest` or `discard_new`.                                                                        |
 | `json_errors`   | `true`  | Report the logger's errors as JSON lines on stderr, with [`make_error_handler`](#errors-and-the-error-handler) and the keys of the logger's `json_options`. |
 
-- The worker and its queue live as long as the last copy of the logger, counting children and the pointers returned by
-  `spdlog_logger()`. When the last one goes away, the queued lines are written to the sinks and the thread is joined,
-  so let that happen before `main` returns. With spdlog v1, `spdlog::logger::clone()` does not keep the worker alive.
+- The worker and its queue live as long as the last copy of the logger, counting children, `clone()`s and the pointers
+  returned by `spdlog_logger()`. When the last one goes away, the queued lines are written to the sinks and the thread
+  is joined, so let that happen before `main` returns. With spdlog v1, `spdlog::logger::clone()` does not keep the
+  worker alive.
 - spdlog 1.12 has no `discard_new` policy, and `make_async_logger` throws `std::invalid_argument` for it there. It
   throws the same for a null sink, for a queue size of 0 and, with spdlog v2, for one above 250000.
 - `flush()` only queues a flush behind the waiting lines and returns at once. Every line is on the sinks when the last
@@ -268,20 +279,22 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 // ...,"user_id":42,"admin":false,"ratio":0.25,"name":"ada","message":"login"}
 ```
 
-| Value type                                       | JSON                                             |
-| ------------------------------------------------ | ------------------------------------------------ |
-| `std::string`, `std::string_view`, `const char*` | string (a null `const char*` is `null`)          |
-| `char`                                           | one-character string                             |
-| `bool`                                           | `true` / `false`                                 |
-| integers, including `int8_t` / `uint8_t`         | number                                           |
-| `float`, `double`, `long double`                 | number; `2.0` keeps `.0`; NaN and Inf are `null` |
-| `std::nullptr_t`                                 | `null`                                           |
-| `jspdlog::fields`                                | nested object                                    |
-| `jspdlog::raw_json{"..."}`                       | inserted as is (an empty string is `null`)       |
-| `nlohmann::json`, with `jspdlog/nlohmann.h`      | the JSON value                                   |
+| Value type                                       | JSON                                              |
+| ------------------------------------------------ | ------------------------------------------------- |
+| `std::string`, `std::string_view`, `const char*` | string (a null `const char*` is `null`)           |
+| `char`                                           | one-character string                              |
+| `bool`                                           | `true` / `false`                                  |
+| integers, including `int8_t` / `uint8_t`         | number                                            |
+| `float`, `double`, `long double`                 | number; `2.0` keeps `.0`; NaN and Inf are `null`  |
+| `std::nullptr_t`                                 | `null`                                            |
+| `jspdlog::fields`                                | nested object                                     |
+| `jspdlog::raw_json{"..."}`                       | inserted as is (an empty string is `null`)        |
+| `jspdlog::redacted(v)`, `jspdlog::masked(s, n)`  | string, see [Sensitive values](#sensitive-values) |
+| `nlohmann::json`, with `jspdlog/nlohmann.h`      | the JSON value                                    |
 
 - Keys are written in the order they were first inserted. Inserting a key that exists replaces its value and keeps its
-  position. When sets are merged, the right-hand side wins.
+  position. When sets are merged, the right-hand side wins. Keys are compared as they are written, so two keys that
+  differ only in [invalid UTF-8](#text-encoding) are one.
 - Lines read: header, the sink's [static fields](#configuring-the-line), fields of outer loggers, fields of inner
   loggers, fields of the call, message. A key that appears again keeps its first position, so `with({"step", "a"})`
   followed by `info({"step", "b"})` writes `step` once, where the logger's field was.
@@ -293,6 +306,24 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 - A braced list passed to a logging call is serialized only when the line is written. A `fields` object is
   serialized when it is built. A braced list holds at most 16 pairs; build a `fields` object for more.
 - A key that appears twice in one braced list takes the last value at the first position, as in a `fields` object.
+
+#### Sensitive values
+
+Wrap a value that must not appear in a log where you log it. Lines that don't use a wrapper pay nothing for it:
+
+```cpp
+logger.info({"email", jspdlog::redacted(email)}, "signed up");  // "email":"[redacted]"
+logger.info({"card", jspdlog::masked(card, 4)}, "charged");      // "card":"************4242"
+```
+
+- `redacted(v)` neither keeps nor looks at the value, which can be of any type. The key stays in the line, so searches
+  for it still work.
+- `masked(text, keep_last)` writes every character but the last `keep_last` as `*`. It counts code points, so a
+  character of several bytes is never cut, and each byte of invalid UTF-8 counts as one. A text of `keep_last`
+  characters or fewer is written whole, and the length of the text shows. It refers to an lvalue, and moves a temporary
+  into itself.
+- Both work in braced lists, `fields` objects, `with()`, containers and your serializers. They hide what you wrap, not
+  what a message or another field repeats; there is no redaction by key.
 
 #### Reserved keys
 
@@ -306,14 +337,16 @@ written, against the keys of each sink that writes it, so `with()` itself report
 There are two ways to check your keys:
 
 - **In tests and at start-up.** `jspdlog::reserved_keys(options)` returns the keys a field must not have in a line of a
-  sink with these options, as they are given, in the order of the line. The error key is not in the list, because a
-  field may use it in a line without an exception; check `options.error_key` too for fields that go into exception
-  calls.
+  sink with these options, in the order of the line, each as it is written between its quotes. Only a key with a quote,
+  a backslash, a control character or invalid UTF-8 differs from the text you gave. Check them with
+  `fields::contains_written`, which takes keys in that form; `fields::contains` takes keys as you give them. The error
+  key is not in the list, because a field may use it in a line without an exception; check `options.error_key` too for
+  fields that go into exception calls.
 
   ```cpp
   for (const std::string &key : jspdlog::reserved_keys(options))
   {
-      assert(!request_fields.contains(key));
+      assert(!request_fields.contains_written(key));
   }
   ```
 
@@ -361,11 +394,21 @@ The callable runs in the calling thread before the call returns, also with async
 is safe. It runs whenever the logger's level lets the call through, even if every sink then drops the line because of
 its own, higher level: spdlog formats a line before its sinks check their levels. Callables are allowed only in the
 braced list of a call, not in a fields object or `with()`: bound fields are serialized once, when the child logger is
-created. An exception thrown by the callable, or by a serializer of a value in a braced list, goes to the error handler
-and the line is dropped, like an exception from a formatter. A type that has a JSON form is always a value, even when
-it is callable. With spdlog v1's `enable_backtrace()`, a call below the level is stored for `dump_backtrace()`, so its
+created. A type that has a JSON form is always a value, even when it is callable. With spdlog v1's `enable_backtrace()`, a call below the level is stored for `dump_backtrace()`, so its
 callables and format arguments run. Format arguments are evaluated before the call too; use the
 [macros](#level-macros-optional) when they are expensive. Example: [10_lazy_values.cpp](example/10_lazy_values.cpp).
+
+**A value that throws does not lose the line.** When a callable, or the serializer of a value in a braced list, throws,
+the line is written with that value replaced by a string that says so, with at most 256 bytes of `what()`:
+
+```cpp
+logger.error({"plan", [&] { return explain(q); }, "id", q.id}, "query failed");
+// ...,"plan":"<jspdlog: serializer threw: no plan>","id":42,"message":"query failed"}
+```
+
+For something that is not a `std::exception` the string is `<jspdlog: serializer threw>`. Only `std::bad_alloc` drops
+the line and goes to the [error handler](#errors-and-the-error-handler), as an exception from formatting the message
+does. A `fields` object and `with()` serialize at once, in your code, so they throw what the serializer throws.
 
 ### Level macros (optional)
 
@@ -403,6 +446,8 @@ Values keep their JSON type, however deeply they are nested. Everything below al
 | `std::optional<T>`                                               | the value, or `null` when empty                                                                     |
 | enums                                                            | the name if {fmt} has a formatter for the enum, otherwise the number                                |
 | `std::byte`                                                      | a number                                                                                            |
+| `std::filesystem::path`                                          | UTF-8 string                                                                                        |
+| `jspdlog::as_hex(bytes)`, `jspdlog::as_base64(bytes)`            | string                                                                                              |
 | `std::chrono::duration`                                          | milliseconds as a number                                                                            |
 | `std::chrono::system_clock::time_point` (any duration)           | RFC 3339 UTC string with milliseconds, `"2026-11-23T08:00:00.123Z"`                                 |
 | ranges (`vector`, `array`, `span`, `list`, `set`, C arrays)      | array                                                                                               |
@@ -417,18 +462,36 @@ Values keep their JSON type, however deeply they are nested. Everything below al
   as an integer, and jspdlog still writes a number for it, so the output does not depend on the {fmt} version.
   `std::byte` is the one standard enum that {fmt} formats, from version 10 on. It is a byte and not a named value, so
   it is a number everywhere, and a `std::vector<std::byte>` is an array of numbers.
+
 - **Durations** are milliseconds. A duration with an integer representation and a period that is a whole number of
   milliseconds (`milliseconds`, `seconds`, `minutes`, `hours`) is an integer. Any other (`microseconds`, `nanoseconds`,
   floating-point) is a float, which keeps `.0`: `1500us` is `1.5` and `1000000ns` is `1.0`. The JSON type depends on the
   C++ type only, so an index that first sees `1500` does not later reject `1.5`. Put the unit in the key
   (`elapsed_ms`), or convert to `std::chrono::duration<double>` first for seconds. An integer duration that does not fit
   `long long` stops at its limit instead of wrapping.
+
 - **Time points** are written in UTC with milliseconds whatever the logger's `time_type`, rounded toward the past. A
   year outside 0000 to 9999 cannot be written as RFC 3339 and becomes `null`. Other clocks are rejected at compile
   time: convert to `system_clock` first.
+
 - **Maps** are written in the iteration order of the map, which is the key order for `std::map` and unspecified for
   `std::unordered_map`. A `std::multimap` can write a key twice.
-- `std::filesystem::path` is rejected, because it is a range of paths. Write `path.string()` or `path.u8string()`.
+
+- A **`std::filesystem::path`** is the UTF-8 string of its `u8string()`. On Windows a path that has no UTF-8 form, such
+  as one with an unpaired surrogate, makes `u8string()` throw: the value is then a
+  [placeholder](#expensive-values) in a braced list, and the exception reaches you from a `fields` object.
+
+- **Bytes** in a range are an array of numbers. `jspdlog::as_hex(bytes)` writes them as lowercase hex and
+  `jspdlog::as_base64(bytes)` as standard Base64 with padding, both for any contiguous range of `std::byte`,
+  `unsigned char` or `char`, a char array whole with its null characters. They refer to an lvalue and move a temporary
+  into themselves.
+
+  ```cpp
+  logger.info({"config", std::filesystem::path{"/etc/app.toml"}}, "loaded");  // "config":"/etc/app.toml"
+  logger.debug({"frame", jspdlog::as_hex(bytes)});                           // "frame":"0a1bff"
+  logger.debug({"frame", jspdlog::as_base64(bytes)});                        // "frame":"Chv/"
+  ```
+
 - A class that only converts implicitly to `bool`, `char` or `const char *` is not accepted as a value; cast it or give
   it a serializer. A class that converts to `std::string_view` is written as a string.
 
@@ -490,14 +553,14 @@ catch (const std::exception &ex)
 A `catch (...)` handler has `std::current_exception()`, which is written the same way: `{"error", std::current_exception()}`.
 A null pointer is `null`, and an exception that is not a `std::exception` is `{"type":"unknown"}`.
 
-Every exception object in a line has the keys of the [sink](#options-belong-to-sinks) that writes it: `error_type_key`
-(default `type`), `error_message_key` (`message`) and `error_cause_key` (`cause`). That holds for the exception of a
-call, for one that is a field value, also deep inside containers, `fields` objects and bound context, and for one that
-your serializer writes into the writer it is given. Text with no sink has the default keys: `fields::to_json()` and a
-`json_writer` that you create yourself.
+An exception that is a field value always has the keys `type`, `message` and `cause`, wherever it is: in a braced
+list, a `fields` object, bound context, a container, a static field or a serializer of yours. A schema defines the keys
+of the exception of the event only, which is the one passed first to a logging call, below.
 
 Every level and `log(level, ...)` also take the exception as the first argument, followed by nothing or fields, a
-message, or fields and a message. The exception then goes under `json_options::error_key` (default `error`):
+message, or fields and a message. The exception then goes under `json_options::error_key` (default `error`), in an
+object whose keys are those of the [sink](#options-belong-to-sinks) that writes the line: `error_type_key` (default
+`type`), `error_message_key` (`message`) and `error_cause_key` (`cause`):
 
 ```cpp
 logger.error(ex);                                  // no message
@@ -529,7 +592,9 @@ logger.with({"error", "none"}).error(ex, "x");   // "error":"none","error":{...}
 ```
 
 The type name is the dynamic type, demangled, and the same on GCC, Clang and MSVC for standard exceptions and your own
-types in a named namespace: `std::runtime_error`, `std::system_error`, `shop::payment_error`. For the type that
+types in a named namespace: `std::runtime_error`, `std::system_error`, `shop::payment_error`. If writing the exception
+of a call throws, which a `what()` of your own can do with MSVC, the line is still written, with the type
+`<jspdlog: exception writer threw>` and no message. For the type that
 `std::throw_with_nested` throws it is the type you passed. Without RTTI the type is `std::exception`, and without
 RTTI or exceptions the causes are not inspected. A type with its own `jspdlog_serialize` or `serializer` is written by
 that, in the value form. Example: [11_presets.cpp](example/11_presets.cpp).
@@ -554,6 +619,18 @@ threads safe. `context()` returns them. The logging calls are `const`, so pass l
 
 Example: [03_fields.cpp](example/03_fields.cpp).
 
+`clone(name)` gives a logger with a name and a level of its own that writes through the same sinks and keeps the bound
+fields. It has a new `spdlog::logger`, made by `spdlog::logger::clone`, which starts with the same level, flush level
+and error handler:
+
+```cpp
+auto storage = logger.clone("storage");
+storage.set_level(jspdlog::level::warn);  // the logger it came from keeps its level
+```
+
+A clone keeps the logger it came from alive, so a clone of a logger from [`make_async_logger`](#factories) keeps its
+worker. It is also how [another module](#libraries-and-modules) gets a logger of its own.
+
 #### Null logger
 
 A default-constructed `json_logger` writes nothing, so a class can declare one as a member and set it later. Every call
@@ -571,7 +648,7 @@ if (db.log) { /* it writes somewhere */ }
 ```
 
 `should_log` is false, `log_level` is `off`, `set_level`, `flush` and `flush_on` do nothing, `name()` and `context()`
-are empty, `with()` returns another null logger and `spdlog_logger()` is null.
+are empty, `with()` and `clone()` return another null logger and `spdlog_logger()` is null.
 
 ### Arrays and objects from a JSON library
 
@@ -597,8 +674,8 @@ logger.info({"items", items}, "loaded {} items", items.size());
 ```
 
 - The value is dumped to compact text and not escaped again. An `ordered_json` keeps its order.
-- Invalid UTF-8 in its strings is replaced by U+FFFD **whatever `JSPDLOG_UTF8_POLICY` is**, because nlohmann/json
-  cannot escape such bytes or pass them through. `JSPDLOG_ESCAPE_LINE_SEPARATORS` does not apply either.
+- Invalid UTF-8 in its strings is replaced by U+FFFD, as [everywhere](#text-encoding).
+  `JSPDLOG_ESCAPE_LINE_SEPARATORS` does not apply to the value.
 - A discarded value (a failed `parse` without exceptions) is `null`. A discarded value nested inside another one is not
   looked for and makes the line invalid.
 - Include the header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
@@ -659,8 +736,7 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 ```
 
 Their keys are [reserved keys](#reserved-keys), and they must differ from the header, source, message and error keys,
-which creating the formatter checks. An exception among the values has the exception keys of the sink. The text is
-prepared once, when the formatter is created, so a line only copies it.
+which creating the formatter checks. The text is serialized once, when the fields are built, so a line only copies it.
 
 **Keys.** These options name things in a line. They all belong to the [sink](#options-belong-to-sinks) that writes it.
 
@@ -673,7 +749,7 @@ prepared once, when the formatter is created, so a line only copies it.
 | `source_file_key`, `source_line_key`, `source_function_key` | `file`, `line`, `function`     | its members, or fields of the line with `source_flat` |
 | `message_key`                                               | `message`                      | the message                                           |
 | `error_key`                                                 | `error`                        | the exception of an [exception call](#exceptions)     |
-| `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of every exception object                 |
+| `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of that exception's object                |
 
 No two keys of one JSON object may be equal. Creating a formatter checks that, so the `json_logger` constructors,
 `adopt`, `install_json_formatter`, the factories and `make_error_handler` all throw `std::invalid_argument`, such as
@@ -762,8 +838,8 @@ Things to know about each:
   `critical` critical. `timestamp` as epoch milliseconds is a format its date remapper recognizes. `logger.thread_name` is a
   string attribute, and jspdlog has the numeric thread id only, so it writes the number; remove the key with
   `thread_key = std::nullopt` if your pipeline is strict about the type. The documentation names `error.kind`; the
-  message stays `message` inside the object, so the line has `error.message` too. Every exception object has `kind`,
-  also one that is a field value.
+  message stays `message` inside the object, so the line has `error.message` too. An exception that is a field value
+  keeps `type`, because the schema describes the exception of the event.
 - **OpenTelemetry.** The keys are the names of the log data model (`SeverityText`, `SeverityNumber`, `Body`) in
   snake case. They are not a convention that the collector's `filelog` receiver applies by itself: configure its
   `json_parser` to move `timestamp` and `severity_text` into place. `code.file.path` is meant to be a path, and jspdlog
@@ -836,33 +912,20 @@ Example: [13_trace_context.cpp](example/13_trace_context.cpp).
 
 ### Text encoding
 
-Every string jspdlog writes goes through one rule for invalid UTF-8: keys, string values, messages, logger names, level
-names, file and function names, and the payload of a message logged directly on the `spdlog::logger`. The rule is a
-compile-time setting, `JSPDLOG_UTF8_POLICY`. A `fields` object and bound context are serialized before any logger sees
-them, so a per-logger option could not cover them, and the same data must give the same line as a braced list.
-
-| Policy                          | Invalid bytes                                                                                                                            |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `JSPDLOG_UTF8_REPLACE`, default | One U+FFFD for each maximal invalid subsequence, as the Unicode standard recommends. WHATWG and Python's `errors="replace"` do the same. |
-| `JSPDLOG_UTF8_ESCAPE`           | Each invalid byte as a `\u00XX` escape. A consumer reads U+00XX, not the original byte.                                                  |
-| `JSPDLOG_UTF8_PASS`             | Copied unchanged. The line is then not valid JSON for strict parsers. Costs what it cost before 0.4.                                     |
-
-Invalid are the bytes C0, C1 and F5 to FF, overlong forms, surrogates, code points above U+10FFFF, truncated sequences
-and lone continuation bytes. With CMake, set the cache variable, for example `-DJSPDLOG_UTF8_POLICY=escape`: the
-`jspdlog::jspdlog` target, installed or not, passes the value on to everything that links it. Without CMake, define
-`JSPDLOG_UTF8_POLICY` to one of the three macros before including the header. Use the same value in every translation
-unit: inline functions of the header read it, so a mismatch breaks the one-definition rule. This differs from
-`JSPDLOG_ACTIVE_LEVEL`, which only the level macros read.
+Every string jspdlog writes is valid UTF-8: keys, string values, messages, logger names, level names, file and
+function names, and the payload of a message logged directly on the `spdlog::logger`. Invalid bytes are replaced by one
+U+FFFD for each maximal invalid subsequence, as the Unicode standard recommends; WHATWG and Python's `errors="replace"`
+do the same. Invalid are the bytes C0, C1 and F5 to FF, overlong forms, surrogates, code points above U+10FFFF,
+truncated sequences and lone continuation bytes. To keep bytes that are not text, encode them before logging.
 
 U+2028 and U+2029 are valid in JSON but end a line in JavaScript source before ES2019. Set
 `JSPDLOG_ESCAPE_LINE_SEPARATORS` (`ON` in CMake, or define it to 1) to write them as the JSON escapes `\u2028` and
-`\u2029`. It must be the same in every translation unit too.
+`\u2029`. Use the same value in every translation unit: inline functions of the header read it, so a mismatch breaks
+the one-definition rule. This differs from `JSPDLOG_ACTIVE_LEVEL`, which only the level macros read. MSVC and clang-cl
+enforce it: the linker rejects object files with different values (`LNK2038`), at no cost at run time. GCC and Clang
+have no such check.
 
-MSVC and clang-cl enforce both rules: the linker rejects object files with different values (`LNK2038`), at no cost at
-run time. GCC and Clang have no such check.
-
-`raw_json` is not checked: it is your JSON by contract, UTF-8 included. Values written through `jspdlog/nlohmann.h`
-always get replacement (see [nlohmann/json](#nlohmannjson)). The payload protocol is ASCII.
+`raw_json` is not checked: it is your JSON by contract, UTF-8 included. The payload protocol is ASCII.
 
 ### Sinks
 
@@ -900,6 +963,93 @@ Example: [05_async.cpp](example/05_async.cpp).
 
 Several threads can log through the same `json_logger`. As in spdlog, use the `_mt` sinks when they do.
 
+### Testing your logging
+
+[`jspdlog/testing.h`](include/jspdlog/testing.h) lets a test check what your code logs.
+`jspdlog::testing::make_capture_logger` gives a logger at level trace and its `capture_sink`, which keeps every line in
+memory without the terminator:
+
+```cpp
+#include <jspdlog/testing.h>
+
+TEST_CASE("checkout logs the order id")
+{
+    auto [log, sink] = jspdlog::testing::make_capture_logger();
+    checkout(log, order{42});
+    CHECK(sink->last() == R"({"logger":"test","level":"info","order_id":42,"message":"checked out"})");
+}
+```
+
+- The default options, `jspdlog::testing::stable_options()`, are the default `json_options` without the timestamp, the
+  process id and the thread id, which change from run to run, so a whole line can be compared. Pass other options, and a
+  logger name, to `make_capture_logger`.
+- `lines()` returns a copy of the lines, `last()` the newest one or an empty string, and `clear()` removes them. All
+  three may be called while other threads log.
+- A `capture_sink` keeps what its formatter writes. One that you create yourself, for example to add to a logger of your
+  own, needs `install_json_formatter` first.
+
+The header does not parse lines. To check single members instead of a whole line, parse it with a JSON library, such as
+nlohmann/json:
+
+```cpp
+const auto line = nlohmann::json::parse(sink->last());
+CHECK(line.at("order_id") == 42);
+```
+
+Example: [15_testing.cpp](example/15_testing.cpp).
+
+### Libraries and modules
+
+A `json_formatter` takes fields only from payloads that carry its own random token, so a message logged by other code can
+never add fields to a line. Each copy of the header has one token, and whether the modules of a process (the executable
+and its shared libraries) share a copy depends on the platform:
+
+| Platform and build                                                           | One token for all modules             |
+| ---------------------------------------------------------------------------- | ------------------------------------- |
+| One executable with static libraries                                         | yes                                   |
+| Linux and macOS shared libraries, default visibility                         | usually: the loader merges the static |
+| Linux and macOS with `-fvisibility=hidden`, `-Bsymbolic` or a version script | no                                    |
+| Windows DLLs                                                                 | no                                    |
+
+The token travels inside a `json_logger`, so one rule makes every platform work:
+
+> **The module that owns a sink creates the json_loggers and the error handlers for it. Other modules receive a
+> `json_logger`, or `clone()` one. They never construct, `adopt()`, `attach()`, `install_json_formatter` or
+> `make_error_handler` with a sink they do not own.**
+
+A library that wants a logger name and a level of its own clones the one it receives:
+
+```cpp
+// works everywhere: the token travels inside the logger
+void storage::init(const jspdlog::json_logger &app)
+{
+    log_ = app.clone("storage");          // its own name, same sinks, same token
+    log_.set_level(jspdlog::level::warn);  // the app's logger keeps its level
+}
+```
+
+These break the rule, on Windows and in builds with hidden visibility:
+
+```cpp
+// loses fields: attach makes a logger with the library's token
+auto log = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("storage", app_sink));
+log.info({"rows", 3}, "done");
+// {...,"logger":"storage","level":"info","message":"jspdlog:Xq3f...,\"rows\":3..."}
+
+// worse: the library's formatter replaces the app's, so the app's own lines lose their fields
+jspdlog::json_logger mine("storage", app_sink, options);
+```
+
+| What a module does with a sink it does not own                      | What happens                                              |
+| ------------------------------------------------------------------- | --------------------------------------------------------- |
+| `attach()` and log                                                  | Its lines have the fields inside the message              |
+| construct, `adopt()` or `install_json_formatter`                    | The owner's lines have the fields inside the message      |
+| `make_error_handler` with that sink as `error_report_options::sink` | The sink's formatter escapes each report into the message |
+
+Every such line is still valid JSON. A debug build reports each through `JSPDLOG_ASSERT`, in the module whose formatter
+writes the line; a release build writes it as described. All modules in a process use the same jspdlog version: the
+payload protocol is internal and may change between versions. Example: [16_libraries.cpp](example/16_libraries.cpp).
+
 ## Working with spdlog
 
 jspdlog is a thin layer, and almost all of spdlog stays available. This section explains how the two fit together and
@@ -909,7 +1059,7 @@ which spdlog features change the output.
 
 ```text
 logger.info({"k", 1}, "hi")
-  │  jspdlog writes a payload: a token, the fields ,"k":1 and the escaped message "hi"
+  │  jspdlog writes a payload: a token, sizes, the fields ,"k":1 and the escaped message "hi"
   ▼
 spdlog::logger                   level check, error handling, async queue
   ▼
@@ -919,15 +1069,16 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 When you create a `json_logger` (or `adopt()` one), jspdlog installs a `json_formatter` on every sink of the
 `spdlog::logger`. The formatter renders the whole line from spdlog's message: the header fields, the call site when
-`source_key` is set, the fields and the message. Where the fields need a key from the options, as inside an exception
-object, the payload holds a marker that the formatter replaces. Two facts follow:
+`source_key` is set, the fields, the exception of an exception call and the message. The payload holds that exception
+apart from the fields, and the formatter writes it under the keys of its options. Two facts follow:
 
 1. **The formatter lives on the sink, not on the logger.** Everything that shares a sink shares its formatter, and so
    its options (see [Options belong to sinks](#options-belong-to-sinks)).
 1. **Every payload becomes valid JSON.** The payload of a `json_logger` call starts with a random token that is
-   created once per process. The formatter splits such a payload into fields and message. Any other payload, whether
-   from `spdlog_logger()->info(...)`, from `SPDLOG_INFO`, from third-party code or from spdlog itself, is escaped into
-   the message field. A damaged payload also ends up there, never as broken JSON.
+   created once per copy of the header (see [Libraries and modules](#libraries-and-modules)). The formatter splits such
+   a payload into fields and message. Any other payload, whether from `spdlog_logger()->info(...)`, from `SPDLOG_INFO`,
+   from third-party code or from spdlog itself, is escaped into the message field. A damaged payload also ends up
+   there, never as broken JSON.
 
 To get the same guarantee for loggers and sinks that jspdlog does not wrap, install the formatter yourself:
 
@@ -1062,6 +1213,12 @@ counted, and the next one carries the number as `dropped`. Its state lives in th
 copies, and a mutex of its own serializes the worker threads of an async logger. With a report sink, give it a
 `json_formatter` (`install_json_formatter(*sink)`); the report sink must not be one of the failing logger's sinks.
 
+`error_report_options::format` holds the keys and time format of the line written to the stream; a report sink uses the
+options of its own formatter. `dropped_key` renames the `dropped` field in both. Making the handler throws
+`std::invalid_argument` when that key is a [reserved key](#reserved-keys) of `format`, such as a static field named
+`dropped`. The handler cannot see the options of a report sink: there a debug build reports a clash when the line is
+written.
+
 - The handler belongs to the `spdlog::logger`, so it applies to every copy and child of the json_logger.
 - **spdlog v2 async:** errors on the worker thread go to the `async_sink`'s own handler, set through
   `async_sink::config::custom_err_handler`, not to the logger's.
@@ -1156,9 +1313,10 @@ public:
     // Fields: a braced list {"key", value, ...} of at most 16 pairs, serialized when the line is written and with
     // callables allowed as values, or a jspdlog::fields object.
 
-    located_logger at(const call_site &where) const noexcept;  // the same forms with another call site, for one call
+    located_logger at(const call_site &where) const noexcept;  // the same forms with another call site
 
     json_logger with(const fields &f) const;  // new values win on collisions; keys keep their position
+    json_logger clone(std::string name) const;  // another name and level; the same sinks and bound fields
     const fields &context() const noexcept;
 
     explicit operator bool() const noexcept;  // false for a null logger
@@ -1205,15 +1363,15 @@ struct json_options {  // applied by the json_formatter of a sink
     std::string error_key = "error";        // where the exception of an exception call goes
     std::string error_type_key = "type";
     std::string error_message_key = "message";
-    std::string error_cause_key = "cause";  // these three name the members of every exception object
+    std::string error_cause_key = "cause";  // these three name the members of the object under error_key
     timestamp_format timestamp_style = timestamp_format::rfc3339_millis;  // or _micros, _nanos, epoch_millis
     spdlog::pattern_time_type time_type = spdlog::pattern_time_type::local;
     std::optional<std::string> eol;  // nullopt: spdlog's default
     fields static_fields;            // written in every line, after the header fields; their keys are reserved
 };
 
-// The keys a field must not have in a line of a sink with these options, in the order of the line. The error key,
-// reserved only in a line with the exception of an exception call, is not in the list.
+// The keys a field must not have in a line of a sink with these options, as written, in the order of the line. The
+// error key, reserved only in a line with the exception of an exception call, is not in the list.
 std::vector<std::string> reserved_keys(const json_options &options);
 
 // Filled json_options for common schemas: change any member afterwards.
@@ -1252,12 +1410,18 @@ public:
     friend fields operator+(fields a, const fields &b);
     bool empty() const;
     std::size_t size() const;
-    bool contains(std::string_view key) const;
+    bool contains(std::string_view key) const;  // keys are compared as they are written
+    bool contains_written(std::string_view written) const;  // a key already in written form, as reserved_keys gives it
     void clear();
-    std::string to_json() const;  // {"key":value,...} in insertion order; exceptions have the default keys
+    std::string to_json() const;  // {"key":value,...} in insertion order
 };
 
 struct raw_json { std::string value; };
+
+redacted_value redacted(const T &value);                       // "[redacted]"
+hex_value_of<...> as_hex(Bytes &&bytes);                       // lowercase hex of a contiguous range of bytes
+base64_value_of<...> as_base64(Bytes &&bytes);                 // standard Base64 with padding
+masked_value<...> masked(Text &&text, std::size_t keep_last);  // "*****" but the last keep_last code points
 
 // A field key checked at compile time (C++20; when created in C++17): no escape scan when it is written.
 class key {
@@ -1270,10 +1434,11 @@ namespace literals { consteval key operator""_key(const char *s, std::size_t n);
 // Reports a logging failure as one JSON line, without calling back into spdlog. Install it with set_error_handler
 // (or in the config of a v2 async_sink). Rate limited; the next report carries the number dropped.
 struct error_report_options {
-    json_options format{};                        // keys and time format of the report line
+    json_options format{};                        // keys and time format of the line written to stream
     spdlog::sink_ptr sink;                        // where to write it (give it a json_formatter), or null for stream
     std::FILE *stream = stderr;                   // used when sink is null; null too discards the reports
     std::chrono::milliseconds min_interval{1000};
+    std::string dropped_key = "dropped";          // key of the number of reports dropped before this one
 };
 spdlog::err_handler make_error_handler(std::string logger_name, error_report_options options = {});
 
@@ -1324,6 +1489,14 @@ json_logger make_stderr_logger(std::string name, const json_options &options = {
 json_logger make_rotating_file_logger(std::string name, const spdlog::filename_t &path,
                                       const rotating_options &rotation, const json_options &options = {},
                                       const factory_options &factory = {});
+struct daily_options {
+    int rotation_hour = 0;        // local time; spdlog throws outside a day
+    int rotation_minute = 0;
+    bool truncate = false;
+    std::uint16_t max_files = 0;  // 0 keeps all
+};
+json_logger make_daily_file_logger(std::string name, const spdlog::filename_t &path, const daily_options &daily = {},
+                                   const json_options &options = {}, const factory_options &factory = {});
 enum class overflow_policy { block, overrun_oldest, discard_new };
 struct async_options {
     std::size_t queue_size = 8192;
@@ -1336,32 +1509,35 @@ json_logger make_async_logger(std::string name, std::vector<spdlog::sink_ptr> si
 
 }  // namespace jspdlog
 
+// <jspdlog/testing.h>, in namespace jspdlog::testing
+class capture_sink;           // a sink that keeps lines: lines(), last(), clear()
+json_options stable_options();  // the defaults without timestamp, process and thread; eol "\n"
+struct capture { json_logger logger; std::shared_ptr<capture_sink> sink; };
+capture make_capture_logger(std::string name = "test", const json_options &options = stable_options());
+
 // <jspdlog/nlohmann.h> specializes jspdlog::serializer for every nlohmann::basic_json.
 ```
 
 ## Guarantees and limits
 
 Every line written by a `json_formatter` is one valid JSON object and valid UTF-8, whoever logged it, as long as
-`raw_json` contents are valid JSON and UTF-8 and the UTF-8 policy is not `pass`. These can still produce invalid or
-surprising output:
+`raw_json` contents are valid JSON and UTF-8. These can still produce invalid or surprising output:
 
 - sinks that write the raw message instead of the formatted line, and `set_pattern()` or `set_formatter()` on a sink
   that replaces the formatter (see [Working with spdlog](#working-with-spdlog));
 - fields with a [reserved key](#reserved-keys) of a sink, the error key of an exception call included, which are
   duplicate keys. Release builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is
   written;
-- bytes that are not valid UTF-8 under `JSPDLOG_UTF8_PASS`, which are copied unchanged, and in `raw_json`, which is
-  never checked (see [Text encoding](#text-encoding));
-- two different invalid keys of one object that are replaced by the same text, which then appear twice. That includes
-  two `json_options` keys, which are compared before they are replaced;
+- bytes that are not valid UTF-8 in `raw_json`, which is never checked (see [Text encoding](#text-encoding));
+- two different invalid keys that are replaced by the same text and written by a serializer or a map, or given as two
+  `json_options` keys, which are compared before they are replaced: they then appear twice;
 - a serializer that writes more or less than one value, or leaves an object or array open: release builds do not check;
 - a discarded nlohmann/json value nested inside another one, logged through `jspdlog/nlohmann.h`;
 - time points and header timestamps outside the years 0000 to 9999, which are `null`, and maps, which are written in
   iteration order;
 - a `long double` beyond the range of `double`: it is a valid JSON number, but many parsers cannot read it;
-- a `json_logger` and a formatter installed from another module on one sink, which includes a logger attached in
-  another module, where each module has its own copy of the header, such as Windows DLLs: the line stays valid JSON,
-  but the fields appear inside the message.
+- a `json_logger` and a formatter of another module on one sink, where each module has its own copy of the header: the
+  line stays valid JSON, but the fields appear inside the message (see [Libraries and modules](#libraries-and-modules)).
 
 The message is a single formatted string, and the call site is written only when `source_key` is set and the message
 has one: `json_logger` calls always record it, and for other loggers spdlog's macros and `logger->log(source_loc, ...)`

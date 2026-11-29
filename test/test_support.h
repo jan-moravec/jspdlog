@@ -3,6 +3,7 @@
 #pragma once
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/testing.h>
 
 #include <spdlog/logger.h>
 #include <spdlog/sinks/base_sink.h>
@@ -47,12 +48,7 @@ protected:
 // tests can compare whole lines exactly.
 inline jspdlog::json_options deterministic_options()
 {
-    jspdlog::json_options opts;
-    opts.timestamp_key = std::nullopt;
-    opts.process_key = std::nullopt;
-    opts.thread_key = std::nullopt;
-    opts.eol = "\n";
-    return opts;
+    return jspdlog::testing::stable_options();
 }
 
 // A type whose formatter throws, standing in for a user formatter with a bug.

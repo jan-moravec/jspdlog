@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -144,6 +145,26 @@ TEST_CASE("source location: at keeps the level check and lazy values", "[source]
         f.last() == R"({"logger":"t","level":"error","src":{"file":"w.cpp","line":1,"function":"w"},)"
                     R"("a":1,"n":1,"message":"kept"})"
     );
+}
+
+TEST_CASE("source location: what at returns may outlive the logger it came from", "[source]")
+{
+    const auto sink = std::make_shared<test_support::capture_sink>();
+    std::optional<jspdlog::located_logger> kept;
+    {
+        const jspdlog::json_logger logger("t", sink, source_options());
+        kept.emplace(logger.with({"a", 1}).at(jspdlog::call_site::of("k.cpp", 2, "k")));
+    }
+    kept->info("later");
+    const std::string expected =
+        R"({"logger":"t","level":"info","src":{"file":"k.cpp","line":2,"function":"k"},"a":1,"message":"later"})";
+    CHECK(sink->last() == expected);
+
+    // So do a copy of it and a macro that takes it.
+    const jspdlog::located_logger copy = *kept;
+    kept.reset();
+    JSPDLOG_INFO(copy, "later");
+    CHECK(sink->last() == expected);
 }
 
 TEST_CASE("source location: every call form records its own line", "[source]")

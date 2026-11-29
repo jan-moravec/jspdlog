@@ -1,11 +1,8 @@
-// Built with JSPDLOG_COMPILE_FAIL_CONTROL, the valid line must compile. Without it:
-// the policy is set to the CMake spelling instead of a macro, which the preprocessor reads as 0. It must be rejected,
-// not taken for the default policy.
-#undef JSPDLOG_UTF8_POLICY
-#ifdef JSPDLOG_COMPILE_FAIL_CONTROL
-#define JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_ESCAPE
-#else
-#define JSPDLOG_UTF8_POLICY escape
+// Built with JSPDLOG_COMPILE_FAIL_CONTROL, the file must compile. Without it:
+// JSPDLOG_UTF8_POLICY is defined, which is not a setting. The header must reject it with an #error instead of ignoring
+// it, whatever its value.
+#ifndef JSPDLOG_COMPILE_FAIL_CONTROL
+#define JSPDLOG_UTF8_POLICY 1
 #endif
 
 #include <jspdlog/jspdlog.h>

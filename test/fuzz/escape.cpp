@@ -1,5 +1,5 @@
-// Target 1: append_json_quoted. The escaped text must decode to what the UTF-8 policy of the build makes of the input,
-// whatever the bytes are: with the default policy that is the input with each maximal ill-formed subpart replaced.
+// Target 1: append_json_quoted. The escaped text must decode to the input with each maximal ill-formed subpart
+// replaced, whatever the bytes are.
 #include "fuzz_support.h"
 
 // NOLINTNEXTLINE(readability-identifier-naming): libFuzzer requires this name
@@ -21,10 +21,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::string expected = fuzz::written_text(in);
     FUZZ_CHECK(fuzz::decode_json_string_or_abort(quoted) == expected);
 
-    // Independent oracle: a real JSON parser. It rejects invalid UTF-8, which only the pass policy still writes.
-    if (fuzz::parseable(in))
-    {
-        FUZZ_CHECK(nlohmann::json::parse(quoted).get<std::string>() == expected);
-    }
+    // Independent oracle: a real JSON parser, which rejects invalid UTF-8.
+    FUZZ_CHECK(nlohmann::json::parse(quoted).get<std::string>() == expected);
     return 0;
 }

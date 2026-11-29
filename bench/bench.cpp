@@ -336,8 +336,8 @@ int main(int argc, char **argv)
     }
 
     // Text: 64-byte messages that are ASCII, valid UTF-8 with 2-byte characters, and Latin-1 text that is not UTF-8,
-    // and a 512-byte one, which is longer than the inline part of spdlog's buffer. The UTF-8 policy of the build
-    // decides what the Latin-1 one costs.
+    // and a 512-byte one, which is longer than the inline part of spdlog's buffer. The Latin-1 one costs the
+    // replacement of its invalid bytes.
     {
         const jspdlog::json_logger logger("bench", make_sink(), options_with(true, false));
         const std::string ascii(64, 'a');

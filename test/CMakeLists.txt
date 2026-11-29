@@ -49,6 +49,7 @@ add_executable(
     test_spdlog_interop.cpp
     test_factories.cpp
     test_trace.cpp
+    test_testing.cpp
 )
 target_link_libraries(jspdlog_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 # One unit with another active level in the same executable, which checks that only the macros read the setting.
@@ -96,30 +97,19 @@ endif()
 jspdlog_set_warnings(jspdlog_nortti_tests)
 add_test(NAME exceptions_nortti COMMAND jspdlog_nortti_tests)
 
-# test_utf8.cpp again, once per other UTF-8 policy and once with line separator escaping. These targets do not link
-# jspdlog::jspdlog, whose interface definitions would clash with the policy defined here.
-function(jspdlog_add_utf8_variant name)
-    cmake_parse_arguments(ARG "" "POLICY;SEPARATORS" "" ${ARGN})
-    add_executable(${name} test_utf8.cpp)
-    target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/include)
-    target_compile_features(${name} PRIVATE cxx_std_17)
-    target_link_libraries(${name} PRIVATE spdlog::spdlog Catch2::Catch2WithMain)
-    target_compile_definitions(${name} PRIVATE JSPDLOG_UTF8_POLICY=JSPDLOG_UTF8_${ARG_POLICY})
-    if(ARG_SEPARATORS)
-        target_compile_definitions(${name} PRIVATE JSPDLOG_ESCAPE_LINE_SEPARATORS=1)
-    endif()
-    if(JSPDLOG_TEST_WITH_NLOHMANN)
-        target_link_libraries(${name} PRIVATE nlohmann_json::nlohmann_json)
-        target_compile_definitions(${name} PRIVATE JSPDLOG_TEST_NLOHMANN=1)
-    endif()
-    jspdlog_set_warnings(${name})
-    catch_discover_tests(${name} TEST_PREFIX "${name}: ")
-endfunction()
-
-jspdlog_add_utf8_variant(jspdlog_utf8_escape_tests POLICY ESCAPE)
-jspdlog_add_utf8_variant(jspdlog_utf8_pass_tests POLICY PASS)
-jspdlog_add_utf8_variant(jspdlog_utf8_separator_tests POLICY REPLACE SEPARATORS ON)
-jspdlog_add_utf8_variant(jspdlog_utf8_pass_separator_tests POLICY PASS SEPARATORS ON)
+# test_utf8.cpp again, with line separator escaping. The target does not link jspdlog::jspdlog, whose interface
+# definition would clash with the setting defined here when the build turns it on.
+add_executable(jspdlog_utf8_separator_tests test_utf8.cpp)
+target_include_directories(jspdlog_utf8_separator_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(jspdlog_utf8_separator_tests PRIVATE cxx_std_17)
+target_link_libraries(jspdlog_utf8_separator_tests PRIVATE spdlog::spdlog Catch2::Catch2WithMain)
+target_compile_definitions(jspdlog_utf8_separator_tests PRIVATE JSPDLOG_ESCAPE_LINE_SEPARATORS=1)
+if(JSPDLOG_TEST_WITH_NLOHMANN)
+    target_link_libraries(jspdlog_utf8_separator_tests PRIVATE nlohmann_json::nlohmann_json)
+    target_compile_definitions(jspdlog_utf8_separator_tests PRIVATE JSPDLOG_TEST_NLOHMANN=1)
+endif()
+jspdlog_set_warnings(jspdlog_utf8_separator_tests)
+catch_discover_tests(jspdlog_utf8_separator_tests TEST_PREFIX "jspdlog_utf8_separator_tests: ")
 
 # fork after a module that logged was unloaded with dlclose, which the cached process id must survive.
 if(UNIX)
@@ -151,6 +141,9 @@ if(UNIX)
     # 77: the C library kept the module loaded, so there was nothing to test.
     set_tests_properties(dlclose_fork PROPERTIES TIMEOUT 10 SKIP_RETURN_CODE 77)
 endif()
+
+# A json_logger handed to a shared library with a payload token of its own.
+add_subdirectory(modules)
 
 # Code that must not compile: each file is a target excluded from the build, and the test builds it and expects failure.
 # A control target builds the same file with the offending line replaced by a valid one and must succeed, so a failure
@@ -185,7 +178,6 @@ foreach(
     value_pointer
     value_wchar
     value_unknown
-    value_path_like
     value_steady_clock
     value_implicit_bool
     too_many_fields
@@ -210,6 +202,11 @@ foreach(
     jspdlog_set_warnings(compile_control_${case})
     set_tests_properties(compile_fail.${case} PROPERTIES WILL_FAIL TRUE)
 endforeach()
+# This failure must be the #error of the header, which the output shows, and not just any.
+set_tests_properties(
+    compile_fail.utf8_policy_name
+    PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "JSPDLOG_UTF8_POLICY was removed"
+)
 
 # Translation units with different text settings must not link, which the linker of MSVC checks, also under clang-cl.
 # As above, a control target with the same settings in both units must link. These targets do not link jspdlog::jspdlog,
@@ -236,7 +233,6 @@ function(jspdlog_add_link_check case setting fail_value control_value)
 endfunction()
 
 if(MSVC)
-    jspdlog_add_link_check(utf8_policy JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_ESCAPE JSPDLOG_UTF8_REPLACE)
     jspdlog_add_link_check(line_separators JSPDLOG_ESCAPE_LINE_SEPARATORS 1 0)
 endif()
 

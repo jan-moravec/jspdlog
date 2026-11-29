@@ -31,29 +31,26 @@ struct static_field
     bool exception = false;
 };
 
-// The object or string that the line holds for the value of a static field.
-ojson static_value(const static_field &field, const jspdlog::json_options &options)
+// The object or string that the line holds for the value of a static field. An exception has the fixed member names.
+ojson static_value(const static_field &field)
 {
     if (!field.exception)
     {
         return fuzz::written_text(field.value);
     }
     ojson object = ojson::object();
-    object[fuzz::written_text(options.error_type_key)] = "std::runtime_error";
+    object["type"] = "std::runtime_error";
     // what() ends the message at its first null character.
-    object[fuzz::written_text(options.error_message_key)] =
-        fuzz::written_text(field.value.substr(0, field.value.find('\0')));
+    object["message"] = fuzz::written_text(field.value.substr(0, field.value.find('\0')));
     return object;
 }
 
 // Every static field is in the line, with its value.
-void check_static_fields(
-    const ojson &line, const std::vector<static_field> &sink_fields, const jspdlog::json_options &options
-)
+void check_static_fields(const ojson &line, const std::vector<static_field> &sink_fields)
 {
     for (const static_field &field : sink_fields)
     {
-        FUZZ_CHECK(line.at(fuzz::written_text(field.key)) == static_value(field, options));
+        FUZZ_CHECK(line.at(fuzz::written_text(field.key)) == static_value(field));
     }
 }
 
@@ -101,15 +98,6 @@ void check_time(
     spdlog::memory_buf_t buf;
     formatter.format(msg, buf);
     const std::string_view line{buf.data(), buf.size()};
-    // The header keys are the only strings that can be invalid UTF-8 here.
-    if (!fuzz::parseable(timestamp_key) || !fuzz::parseable(options.message_key) ||
-        !fuzz::parseable(options.logger_key.value_or("")) || !fuzz::parseable(options.level_key.value_or("")) ||
-        !fuzz::parseable(options.process_key.value_or("")) || !fuzz::parseable(options.thread_key.value_or("")) ||
-        !fuzz::parseable(options.static_fields.to_json()))
-    {
-        fuzz::check_shape(line, eol);
-        return;
-    }
     const ojson parsed = fuzz::parse_line(line, eol);
     const ojson &ts = parsed.at(fuzz::written_text(timestamp_key));
 
@@ -165,8 +153,7 @@ void check_exception(
     const fuzz::harness &h,
     const jspdlog::json_options &options,
     const std::vector<static_field> &sink_fields,
-    std::string_view eol,
-    bool utf8
+    std::string_view eol
 )
 {
     h.sink->lines.clear();
@@ -186,14 +173,8 @@ void check_exception(
         h.logger.error(ex);
     }
     FUZZ_CHECK(h.sink->lines.size() == 1);
-    const std::string &line = h.sink->lines.front();
-    if (!utf8)
-    {
-        fuzz::check_shape(line, eol);
-        return;
-    }
-    const ojson parsed = fuzz::parse_line(line, eol);
-    check_static_fields(parsed, sink_fields, options);
+    const ojson parsed = fuzz::parse_line(h.sink->lines.front(), eol);
+    check_static_fields(parsed, sink_fields);
     const ojson &error = parsed.at(fuzz::written_text(options.error_key));
     const std::string type = fuzz::written_text(options.error_type_key);
     const std::string message = fuzz::written_text(options.error_message_key);
@@ -307,23 +288,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     FUZZ_CHECK(h.sink->lines.size() == 1);
     const std::string &line = h.sink->lines.front();
 
-    // Every line parses, unless the build copies invalid UTF-8, which nlohmann rejects: then only the shape is checked.
-    bool utf8 = fuzz::parseable(name) && fuzz::parseable(message);
-    for (const header_key *k : {&timestamp, &logger, &level, &process, &thread, &source, &message_key})
-    {
-        utf8 = utf8 && fuzz::parseable(k->key);
-    }
-    for (const static_field &field : sink_fields)
-    {
-        utf8 = utf8 && fuzz::parseable(field.key) && fuzz::parseable(field.value);
-    }
-    if (!utf8)
-    {
-        fuzz::check_shape(line, eol);
-        check_exception(h, options, sink_fields, eol, false);
-        return 0;
-    }
-
     const ojson parsed = fuzz::parse_line(line, eol);
 
     // Every enabled key is present, in the documented order, and nothing else is.
@@ -349,7 +313,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     }
     expected_keys.push_back(fuzz::written_text(message_key.key));
     FUZZ_CHECK(fuzz::keys_of(parsed) == expected_keys);
-    check_static_fields(parsed, sink_fields, options);
+    check_static_fields(parsed, sink_fields);
 
     if (timestamp.enabled)
     {
@@ -405,7 +369,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     h.sink->lines.clear();
     h.logger.spdlog_logger()->info("plain");
     FUZZ_CHECK(h.sink->lines.size() == 1);
-    check_static_fields(fuzz::parse_line(h.sink->lines.front(), eol), sink_fields, options);
-    check_exception(h, options, sink_fields, eol, fuzz::parseable(options.error_cause_key));
+    check_static_fields(fuzz::parse_line(h.sink->lines.front(), eol), sink_fields);
+    check_exception(h, options, sink_fields, eol);
     return 0;
 }

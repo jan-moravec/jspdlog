@@ -23,6 +23,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -309,16 +310,24 @@ TEST_CASE("lazy: sixteen pairs are the most a braced list holds", "[lazy]")
     static_assert(jspdlog::detail::call_fields::CAPACITY == 16);
 }
 
-TEST_CASE("lazy: a serializer that throws drops the line and reaches the error handler once", "[lazy]")
+TEST_CASE("lazy: a serializer that throws leaves a placeholder and keeps the line", "[lazy]")
 {
     const fixture f;
     int errors = 0;
     f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*message*/) { ++errors; });
-    CHECK_NOTHROW(f.logger.info({"a", 1, "t", throws_on_write{}}, "m"));
-    CHECK(errors == 1);
-    CHECK(f.sink->lines.empty());
-    f.logger.info({"a", 1}, "still works");
-    CHECK(f.sink->lines.size() == 1);
+    CHECK_NOTHROW(f.logger.info({"a", 1, "t", throws_on_write{}, "b", 2}, "m"));
+    CHECK(
+        f.last() == R"({"logger":"t","level":"info","a":1,"t":"<jspdlog: serializer threw: serializer failed>","b":2,)"
+                    R"("message":"m"})"
+    );
+    // The same at a bound position, and after the exception of a call.
+    f.logger.with({"t", 0}).error(std::runtime_error("boom"), {"u", throws_on_write{}, "t", throws_on_write{}});
+    CHECK(
+        f.last() == R"({"logger":"t","level":"error","t":"<jspdlog: serializer threw: serializer failed>",)"
+                    R"("error":{"type":"std::runtime_error","message":"boom"},)"
+                    R"("u":"<jspdlog: serializer threw: serializer failed>"})"
+    );
+    CHECK(errors == 0);
 }
 
 TEST_CASE("lazy: which types are lazy values", "[lazy]")
@@ -492,30 +501,39 @@ TEST_CASE("lazy: a sink level above the logger level does not stop a lazy value"
     CHECK(runs == 1);
 }
 
-TEST_CASE("lazy: a lazy value that throws drops the line and reaches the error handler once", "[lazy]")
+TEST_CASE("lazy: a lazy value that throws leaves a placeholder among the other fields", "[lazy]")
 {
     const fixture f;
     int errors = 0;
-    std::string what;
-    f.logger.spdlog_logger()->set_error_handler([&](const std::string &message) {
-        ++errors;
-        what = message;
-    });
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*message*/) { ++errors; });
 
-    CHECK_NOTHROW(f.logger.info({"a", 1, "v", []() -> int { throw std::runtime_error("lazy failed"); }}, "m"));
-    CHECK(errors == 1);
-    CHECK(what.find("lazy failed") != std::string::npos);
-    CHECK(f.sink->lines.empty());
+    CHECK_NOTHROW(
+        f.logger.info({"a", 1, "v", []() -> int { throw std::runtime_error("lazy \"failed\"\n\xFF"); }, "b", true}, "m")
+    );
+    // The text of what() is escaped like any string. MSVC 19.44 mis-stringifies raw strings with backslashes inside
+    // Catch2 macros.
+    const std::string escaped =
+        R"({"logger":"t","level":"info","a":1,"v":"<jspdlog: serializer threw: lazy \"failed\"\n)"
+        "\xEF\xBF\xBD"
+        R"(>","b":true,"message":"m"})";
+    CHECK(f.last() == escaped);
 
-    // An empty std::function throws std::bad_function_call when it is run.
+    // An empty std::function throws std::bad_function_call when it is run, with a text of the library's own.
     const std::function<int()> empty;
     CHECK_NOTHROW(f.logger.info({"v", empty}));
-    CHECK(errors == 2);
-    CHECK(f.sink->lines.empty());
+    CHECK(f.last().rfind(R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw: )", 0) == 0);
 
-    f.logger.info({"a", [] { return 1; }}, "fine");
-    CHECK(errors == 2);
-    CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"message":"fine"})");
+    // What is not a std::exception has no text.
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass): something else than a std::exception
+    CHECK_NOTHROW(f.logger.info({"v", []() -> int { throw 42; }, "a", [] { return 1; }}, "m"));
+    CHECK(f.last() == R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw>","a":1,"message":"m"})");
+    CHECK(errors == 0);
+    CHECK(f.sink->lines.size() == 3);
+
+    // Memory that runs out is not caught: the line is dropped and the error handler is told.
+    CHECK_NOTHROW(f.logger.info({"v", []() -> int { throw std::bad_alloc(); }}, "m"));
+    CHECK(errors == 1);
+    CHECK(f.sink->lines.size() == 3);
 }
 
 namespace

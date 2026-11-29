@@ -1,6 +1,7 @@
 /**
  * @file
- * @brief Factory functions that make a json_logger with a stdout, stderr, rotating file or asynchronous sink.
+ * @brief Factory functions that make a json_logger with a stdout, stderr, rotating file, daily file or asynchronous
+ * sink.
  *
  * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog and
  * no default logger or global thread pool is used, so everything lives exactly as long as the logger and its copies.
@@ -22,6 +23,7 @@
 
 #include <jspdlog/jspdlog.h>
 
+#include <spdlog/sinks/daily_file_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
 
@@ -33,6 +35,7 @@
 #endif
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -62,6 +65,22 @@ struct rotating_options
     std::size_t max_files = 0;
     /** @brief Whether a file that exists is rotated when the logger is made, so each run starts an empty one. */
     bool rotate_on_open = false;
+};
+
+/** @brief When make_daily_file_logger starts a new file, and how many it keeps. */
+struct daily_options
+{
+    /** @brief The hour of the local time, 0 to 23, at which the file of the next day begins. */
+    int rotation_hour = 0;
+    /** @brief The minute of that hour, 0 to 59. */
+    int rotation_minute = 0;
+    /** @brief Whether a file that exists is emptied when it is opened, instead of appended to. */
+    bool truncate = false;
+    /**
+     * @brief The number of files kept, the current one included; older ones are deleted. 0 keeps every file. Files of
+     * earlier runs count where their days follow one another up to today.
+     */
+    std::uint16_t max_files = 0;
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -148,6 +167,32 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
 {
     auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
         path, rotation.max_size, rotation.max_files, rotation.rotate_on_open
+    );
+    return detail::make_sync_logger(std::move(name), std::move(sink), options, factory);
+}
+
+/**
+ * @brief A logger writing JSON lines to a file per day, whose name holds the date: app.log gives app_2026-11-23.log.
+ *
+ * The sink is spdlog's thread-safe daily_file_sink_mt. A new file begins at the rotation time of daily, in local time,
+ * and its name has the date of the line that opens it, so a line logged before that time can go into a file of the day
+ * before. It creates missing directories. Like spdlog's sink it throws spdlog::spdlog_ex when the file cannot be opened
+ * or the rotation time is not a time of day.
+ *
+ * @code
+ * const auto logger = jspdlog::make_daily_file_logger("app", "logs/app.log", {2, 30}); // a new file at 02:30
+ * @endcode
+ */
+[[nodiscard]] inline json_logger make_daily_file_logger(
+    std::string name,
+    const spdlog::filename_t &path,
+    const daily_options &daily = {},
+    const json_options &options = {},
+    const factory_options &factory = {}
+)
+{
+    auto sink = std::make_shared<spdlog::sinks::daily_file_sink_mt>(
+        path, daily.rotation_hour, daily.rotation_minute, daily.truncate, daily.max_files
     );
     return detail::make_sync_logger(std::move(name), std::move(sink), options, factory);
 }
@@ -242,9 +287,9 @@ struct owned_async_logger
  *
  * The worker and its queue live as long as the last copy of the logger, counting its children and the pointers returned
  * by spdlog_logger. When the last one goes away, the queued lines are written to the sinks and the thread is joined, so
- * that destructor can take as long as the sinks need. Let it happen before main returns. A clone of the spdlog::logger
- * does not keep the worker of spdlog v1 alive. No global thread pool or registry is used, so spdlog::shutdown does not
- * affect the logger.
+ * that destructor can take as long as the sinks need. Let it happen before main returns. json_logger::clone keeps the
+ * worker alive too, but spdlog::logger::clone does not keep the worker of spdlog v1 alive. No global thread pool or
+ * registry is used, so spdlog::shutdown does not affect the logger.
  *
  * Values and format arguments are serialized on the calling thread, so nothing captured by reference reaches the
  * worker. flush only queues a request behind the waiting lines and returns at once. Throws std::invalid_argument if a
@@ -291,7 +336,7 @@ struct owned_async_logger
     // Errors of the sinks are raised on the worker thread, which has a handler of its own.
     config.custom_err_handler = on_error;
     json_logger logger(std::move(name), std::make_shared<spdlog::sinks::async_sink>(std::move(config)), options);
-    // Errors on the calling thread, such as a serializer that throws, go to the logger's handler.
+    // Errors on the calling thread, such as a message that fails to format, go to the logger's handler.
     detail::install_error_handler(*logger.spdlog_logger(), on_error);
     return logger;
 #else

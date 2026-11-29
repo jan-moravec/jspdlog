@@ -152,6 +152,34 @@ TEST_CASE("assert: a serializer must write exactly one complete value", "[assert
     }
 }
 
+namespace
+{
+
+struct throws_inside_object
+{
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const throws_inside_object & /*unused*/)
+{
+    w.begin_object();
+    w.key("k");
+    throw std::runtime_error("inside");
+}
+
+} // namespace
+
+TEST_CASE("assert: a serializer that throws inside an object sets off no structure check", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    f.logger.info({"a", throws_inside_object{}, "b", throws_inside_object{}, "c", 3});
+    CHECK(failures().empty());
+    CHECK(
+        f.last() == R"({"logger":"t","level":"info","a":"<jspdlog: serializer threw: inside>",)"
+                    R"("b":"<jspdlog: serializer threw: inside>","c":3})"
+    );
+}
+
 TEST_CASE("assert: the keys of the sink that writes the line are checked, once per sink", "[assert]")
 {
     failures().clear();
@@ -256,6 +284,69 @@ TEST_CASE("assert: the keys of the static fields are reserved", "[assert]")
     CHECK(failures().size() == 2);
     f.logger.info(jspdlog::fields{"service.name", "other"});
     CHECK(failures().size() == 3);
+}
+
+TEST_CASE("assert: a field that clashes with a key that needs escaping is reported", "[assert]")
+{
+    failures().clear();
+    auto opts = test_support::deterministic_options();
+    opts.level_key = "le\"vel";
+    opts.message_key = "msg\xFF";
+    opts.static_fields = {"s\xFE", 1};
+    const fixture f("t", opts);
+
+    f.logger.info({"level", 1, "msg", 2, "s", 3}, "x");
+    CHECK(failures().empty());
+    f.logger.info({"le\"vel", 1});
+    CHECK(failures().size() == 1);
+    // Another invalid byte is written as the same key.
+    f.logger.info({"msg\xFE", 2}, "x");
+    CHECK(failures().size() == 2);
+    f.logger.info(jspdlog::fields{"s\xFF", 3});
+    CHECK(failures().size() == 3);
+}
+
+TEST_CASE("assert: a payload with another token is reported and escaped", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    // A payload as a json_logger of another module writes it: only the token differs.
+    const std::string sizes = "000000060000000000000000";
+    const std::string payload = "jspdlog:" + std::string(24, 'A') + "N" + sizes + R"(,"a":1"x")";
+
+    f.logger.spdlog_logger()->info(payload);
+    REQUIRE(failures().size() == 1);
+    const std::string expected =
+        "jspdlog: a payload with another module's token; pass the json_logger to that module or "
+        "clone() it instead of attach, adopt or a constructor on a shared sink";
+    CHECK(failures().front() == expected);
+    std::string line = R"({"logger":"t","level":"info","message":)";
+    jspdlog::detail::append_json_quoted(line, payload);
+    CHECK(f.last() == line + "}");
+}
+
+TEST_CASE("assert: other messages that start like a token are not reported", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    const std::string token = "jspdlog:" + std::string(24, 'A');
+    for (const std::string &message : {
+             std::string("jspdlog: the disk is full"),
+             std::string("jspdlog:"),
+             token,
+             token + "N",
+             // A character that no token has.
+             "jspdlog:" + std::string(24, ' ') + "G" + std::string(24, '0'),
+             // An unknown kind.
+             token + "X" + std::string(24, '0'),
+             // Sizes that do not add up.
+             token + "G000000010000000000000000",
+         })
+    {
+        f.logger.spdlog_logger()->info(message);
+        INFO(message);
+        CHECK(failures().empty());
+    }
 }
 
 TEST_CASE("assert: flat call site keys are reserved instead of the source key", "[assert]")

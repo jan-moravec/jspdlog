@@ -508,7 +508,7 @@ TEST_CASE("exceptions: a serializer of a user type wins over the exception form"
     CHECK(f.last().find(R"("type":"jspdlog_test::my_error")") != std::string::npos);
 }
 
-TEST_CASE("exceptions: the keys come from the options", "[exceptions]")
+TEST_CASE("exceptions: the options name the keys of the exception of a call", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
     opts.error_key = "exception";
@@ -527,8 +527,8 @@ TEST_CASE("exceptions: the keys come from the options", "[exceptions]")
     CHECK(
         f.last() == R"({"logger":"t","level":"error","a":1,"exception":{"kind":"std::runtime_error","text":"boom"}})"
     );
-    // So does an exception that is a field value, however it gets into the line.
-    const std::string object = R"({"kind":"std::runtime_error","text":"boom"})";
+    // An exception that is a field value has the fixed keys, however it gets into the line.
+    const std::string object = R"({"type":"std::runtime_error","message":"boom"})";
     const std::string value = R"({"logger":"t","level":"info","e":)" + object + "}";
     f.logger.info({"e", ex});
     CHECK(f.last() == value);
@@ -550,10 +550,10 @@ TEST_CASE("exceptions: the keys come from the options", "[exceptions]")
     {
         f.logger.info({"e", std::current_exception()});
     }
-    CHECK(f.last() == R"({"logger":"t","level":"info","e":{"kind":"unknown"}})");
+    CHECK(f.last() == R"({"logger":"t","level":"info","e":{"type":"unknown"}})");
 }
 
-TEST_CASE("exceptions: the cause key is renamed at every depth", "[exceptions]")
+TEST_CASE("exceptions: the cause key of the call is renamed at every depth", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
     opts.error_cause_key = "caused_by";
@@ -585,14 +585,13 @@ TEST_CASE("exceptions: the cause key is renamed at every depth", "[exceptions]")
             R"("message":"middle","caused_by":{"type":"unknown"}}})";
         f.logger.error(ex);
         CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + object + "}");
+        const std::string value =
+            R"({"type":"std::logic_error","message":"outer","cause":{"type":"std::runtime_error",)"
+            R"("message":"middle","cause":{"type":"unknown"}}})";
         f.logger.error({"e", ex});
-        CHECK(f.last() == R"({"logger":"t","level":"error","e":)" + object + "}");
+        CHECK(f.last() == R"({"logger":"t","level":"error","e":)" + value + "}");
         const fields holder{"e", ex};
-        CHECK(
-            holder.to_json() ==
-            R"({"e":{"type":"std::logic_error","message":"outer","cause":{"type":"std::runtime_error",)"
-            R"("message":"middle","cause":{"type":"unknown"}}}})"
-        );
+        CHECK(holder.to_json() == R"({"e":)" + value + "}");
     }
 #else
     catch (const std::exception &)
@@ -633,13 +632,13 @@ void jspdlog_serialize(jspdlog::json_writer &w, const prebuilt_report &r)
 
 } // namespace
 
-TEST_CASE("exceptions: nested fields and serializers use the keys of the sink", "[exceptions]")
+TEST_CASE("exceptions: nested fields and serializers write the fixed keys", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
     opts.error_type_key = "kind";
     const fixture f("t", opts);
     const std::runtime_error ex("boom");
-    const std::string object = R"({"kind":"std::runtime_error","message":"boom"})";
+    const std::string object = R"({"type":"std::runtime_error","message":"boom"})";
 
     const fields inner{"e", ex};
     const fields middle{"inner", inner};
@@ -649,7 +648,7 @@ TEST_CASE("exceptions: nested fields and serializers use the keys of the sink", 
     CHECK(f.last() == R"({"logger":"t","level":"info","outer":)" + nested + "}");
     f.logger.info(fields{"outer", outer});
     CHECK(f.last() == R"({"logger":"t","level":"info","outer":)" + nested + "}");
-    // Merged and bound fields keep the markers.
+    // So do merged and bound fields.
     fields merged{"a", 1};
     merged.merge(inner);
     f.logger.with(merged).info("x");
@@ -658,9 +657,9 @@ TEST_CASE("exceptions: nested fields and serializers use the keys of the sink", 
     f.logger.info({"r", failure_report{ex}});
     CHECK(f.last() == R"({"logger":"t","level":"info","r":{"failure":)" + object + "}}");
 
-    // Text that a serializer makes with its own writer goes who knows where, so it has the default keys.
+    // So does text that a serializer makes with a writer of its own.
     f.logger.info({"r", prebuilt_report{ex}});
-    CHECK(f.last() == R"({"logger":"t","level":"info","r":{"type":"std::runtime_error","message":"boom"}})");
+    CHECK(f.last() == R"({"logger":"t","level":"info","r":)" + object + "}");
 }
 
 TEST_CASE("exceptions: a writer of your own and to_json write the default keys", "[exceptions]")
@@ -682,11 +681,114 @@ TEST_CASE("exceptions: a writer of your own and to_json write the default keys",
     jspdlog::json_writer n(nested);
     n.value(outer);
     CHECK(nested == outer.to_json());
-    CHECK(nested.find('\x01') == std::string::npos);
 
     fields cleared = inner;
     cleared.clear();
     CHECK(cleared.to_json() == "{}");
+}
+
+// Only the standard library of MSVC declares what() without noexcept, so only there can writing an exception throw
+// something else than std::bad_alloc.
+#ifdef _MSVC_STL_VERSION
+namespace
+{
+
+struct throwing_what : std::exception
+{
+    // NOLINTNEXTLINE(bugprone-exception-escape): the point of the test
+    const char *what() const override { throw std::runtime_error("what failed"); }
+};
+
+} // namespace
+
+TEST_CASE("exceptions: an exception whose writing throws keeps the line", "[exceptions]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.error_type_key = "kind";
+    const fixture f("t", opts);
+    int errors = 0;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*message*/) { ++errors; });
+    const std::string expected = R"({"logger":"t","level":"error","a":1,)"
+                                 R"("error":{"kind":"<jspdlog: exception writer threw>"},"b":2,"message":"m"})";
+
+    f.logger.with({"a", 1}).error(throwing_what{}, {"b", 2}, "m");
+    CHECK(f.last() == expected);
+    f.logger.with({"a", 1}).error(std::make_exception_ptr(throwing_what{}), {"b", 2}, "m");
+    CHECK(f.last() == expected);
+    // As a field value it is a value that threw.
+    f.logger.error({"e", throwing_what{}});
+    CHECK(f.last() == R"({"logger":"t","level":"error","e":"<jspdlog: serializer threw: what failed>"})");
+    CHECK(errors == 0);
+}
+#endif
+
+TEST_CASE("exceptions: the call exception and a value of it, under every preset", "[exceptions]")
+{
+    std::exception_ptr nested;
+    try
+    {
+        try
+        {
+            throw 42; // NOLINT(bugprone-std-exception-baseclass): a cause that is not a std::exception
+        }
+        catch (...)
+        {
+            std::throw_with_nested(std::runtime_error("outer"));
+        }
+    }
+    catch (...)
+    {
+        nested = std::current_exception();
+    }
+    const std::string value = R"({"type":"std::runtime_error","message":"outer","cause":{"type":"unknown"}})";
+
+    for (auto options : {
+             jspdlog::json_options{},
+             jspdlog::presets::ecs(),
+             jspdlog::presets::gcp(),
+             jspdlog::presets::datadog(),
+             jspdlog::presets::otel(),
+         })
+    {
+        options.timestamp_key = std::nullopt;
+        options.logger_key = std::nullopt;
+        options.process_key = std::nullopt;
+        options.thread_key = std::nullopt;
+        options.level_key = std::nullopt;
+        options.severity_key = std::nullopt;
+        options.eol = "\n";
+        const fixture f("t", options);
+        // The members of the call's exception have the names of the options.
+        std::string type = R"(")";
+        type.append(options.error_type_key).append(R"(":)");
+        std::string key = R"(")";
+        key.append(options.error_key).append(R"(":)");
+        std::string call = key;
+        call.append("{").append(type).append(R"("std::runtime_error",")").append(options.error_message_key);
+        call.append(R"(":"outer",")").append(options.error_cause_key).append(R"(":{)").append(type);
+        call.append(R"("unknown"}})");
+        INFO(call);
+
+        std::string first = "{";
+        first.append(call).append(R"(,"e":)").append(value).append("}");
+        f.logger.error(nested, {"e", nested});
+        CHECK(f.last() == first);
+
+        std::string last = R"({"e":)";
+        last.append(value).append(",").append(call).append("}");
+        f.logger.with({"e", nested}).error(nested);
+        CHECK(f.last() == last);
+
+        std::string none = "{";
+        none.append(key).append("null}");
+        f.logger.error(std::exception_ptr{});
+        CHECK(f.last() == none);
+
+        std::string unknown = "{";
+        unknown.append(key).append("{").append(type).append(R"("unknown"}})");
+        f.logger.error(std::make_exception_ptr(42));
+        CHECK(f.last() == unknown);
+    }
 }
 
 TEST_CASE("exceptions: a formatter that throws in an exception form goes to the error handler", "[exceptions]")

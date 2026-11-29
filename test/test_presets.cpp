@@ -245,7 +245,7 @@ TEST_CASE("presets: an exception call is written under the key of the schema", "
     );
 }
 
-TEST_CASE("presets: an exception that is a field value has the member names of the schema", "[presets]")
+TEST_CASE("presets: an exception that is a field value has the fixed member names", "[presets]")
 {
     auto options = jspdlog::presets::datadog();
     options.timestamp_key = std::nullopt;
@@ -254,7 +254,7 @@ TEST_CASE("presets: an exception that is a field value has the member names of t
     const auto sink = std::make_shared<test_support::capture_sink>();
     const jspdlog::json_logger logger("t", sink, options);
     const std::runtime_error ex("boom");
-    const std::string expected = R"({"status":"info","e":{"kind":"std::runtime_error","message":"boom"}})";
+    const std::string expected = R"({"status":"info","e":{"type":"std::runtime_error","message":"boom"}})";
 
     logger.info({"e", ex});
     CHECK(sink->last() == expected);

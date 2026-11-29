@@ -240,7 +240,7 @@ TEST_CASE("fields: keys that need escaping next to plain keys", "[fields]")
             R"({"a":")" + std::string(40, 'z') + R"(","k\"ey":"two","b":30,"new\nline":40,"c":5})";
         CHECK(p.to_json() == expected);
     }
-    SECTION("non-ASCII keys are stored raw and replaced in place")
+    SECTION("non-ASCII keys are replaced in place")
     {
         p.insert("d\xC3\xA9j\xC3\xA0", 1);
         p.insert("d\xC3\xA9j\xC3\xA0", 2);
@@ -275,6 +275,118 @@ TEST_CASE("fields: merge with overlaps and escaped keys", "[fields]")
         again.merge(fields{});
         CHECK(again.to_json() == rhs.to_json());
     }
+}
+
+TEST_CASE("fields: non-ASCII keys and keys with quotes", "[fields]")
+{
+    // Written keys differ from the given ones only where escaping changes them.
+    fields p{
+        "gr\xC3\xB6\xC3\x9F"
+        "e",
+        1,
+        "say \"hi\"",
+        2,
+        "\xE5\x90\x8D\xE5\x89\x8D",
+        3,
+        "plain",
+        4
+    };
+    CHECK(p.size() == 4);
+    CHECK(p.contains(
+        "gr\xC3\xB6\xC3\x9F"
+        "e"
+    ));
+    CHECK(p.contains("say \"hi\""));
+    CHECK(p.contains("\xE5\x90\x8D\xE5\x89\x8D"));
+    // The written text of a key is not the key.
+    CHECK_FALSE(p.contains("say \\\"hi\\\""));
+    // contains_written takes that text, and does not escape it again.
+    CHECK(p.contains_written("say \\\"hi\\\""));
+    CHECK_FALSE(p.contains_written("say \"hi\""));
+    CHECK(p.contains_written("plain"));
+
+    p.insert("\xE5\x90\x8D\xE5\x89\x8D", 30);
+    p.insert("say \"hi\"", "twice as long as before");
+    p.insert("plain", 40);
+    const std::string expected = "{\"gr\xC3\xB6\xC3\x9F"
+                                 "e\":1,\"say \\\"hi\\\"\":\"twice as long as before\","
+                                 "\"\xE5\x90\x8D\xE5\x89\x8D\":30,\"plain\":40}";
+    CHECK(p.to_json() == expected);
+
+    // A long key, past the inline part of spdlog's buffer.
+    const std::string longer(1000, '"');
+    p.insert(longer, 5);
+    p.insert(longer, 6);
+    CHECK(p.size() == 5);
+    CHECK(p.contains(longer));
+}
+
+TEST_CASE("fields: keys that are written alike are one key", "[fields]")
+{
+    // Each invalid byte is replaced by U+FFFD, so these keys have one written form, that of the key with U+FFFD.
+    const std::string first = "a\xFF";
+    const std::string second = "a\xFE";
+    const std::string replacement = "a\xEF\xBF\xBD";
+    const std::string one = "{\"" + replacement + "\":2}";
+
+    SECTION("insert")
+    {
+        fields p;
+        p.insert(first, 1);
+        p.insert(second, 2);
+        CHECK(p.size() == 1);
+        CHECK(p.to_json() == one);
+        CHECK(p.contains(first));
+        CHECK(p.contains(second));
+        CHECK(p.contains(replacement));
+        CHECK_FALSE(p.contains("a"));
+    }
+    SECTION("the constructor")
+    {
+        CHECK(fields{first, 1, second, 2}.to_json() == one);
+        CHECK(fields{replacement, 1, second, 2}.to_json() == one);
+    }
+    SECTION("merge")
+    {
+        const fields lhs{first, 1};
+        const fields rhs{second, 2};
+        CHECK((lhs + rhs).to_json() == one);
+    }
+    SECTION("a line")
+    {
+        const test_support::fixture f;
+        const std::string line = R"({"logger":"t","level":"info",)" + one.substr(1);
+
+        f.logger.info({first, 1, second, 2});
+        CHECK(f.last() == line);
+        f.logger.info({first, 1, replacement, 2});
+        CHECK(f.last() == line);
+
+        // Bound fields, and a braced list or a fields object of the call.
+        const auto bound = f.logger.with({first, 1});
+        bound.info({second, 2});
+        CHECK(f.last() == line);
+        bound.info(fields{second, 2});
+        CHECK(f.last() == line);
+        bound.with({replacement, 2}).info(fields{});
+        CHECK(f.last() == line);
+
+        // Another bound field, so that the call's own fields are told apart too.
+        f.logger.with({"b", 0}).info({first, 1, second, 2});
+        CHECK(f.last() == R"({"logger":"t","level":"info","b":0,)" + one.substr(1));
+    }
+}
+
+TEST_CASE("fields: different keys that need escaping stay apart", "[fields]")
+{
+    const test_support::fixture f;
+    // Valid keys of 0x80 and more, a backslash form and the character it names.
+    const std::string expected = "{\"logger\":\"t\",\"level\":\"info\",\"\xC3\xA9\":1,\"\xC3\xA8\":2,"
+                                 "\"\\n\":3,\"\\\\n\":4}";
+    f.logger.info({"\xC3\xA9", 1, "\xC3\xA8", 2, "\n", 3, "\\n", 4});
+    CHECK(f.last() == expected);
+    f.logger.info(fields{"\xC3\xA9", 1, "\xC3\xA8", 2, "\n", 3, "\\n", 4});
+    CHECK(f.last() == expected);
 }
 
 namespace

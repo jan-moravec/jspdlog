@@ -1,3 +1,4 @@
+#include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
 
 #include "test_support.h"
@@ -510,7 +511,8 @@ TEST_CASE("json_logger: attach on a sink without a json_formatter shows the payl
     const auto logger = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("t", sink));
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
-    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(M000000006,"k":1"x")");
+    // The sizes of the fields, of their bound part and of the exception section.
+    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(N000000060000000000000000,"k":1"x")");
 }
 
 TEST_CASE("json_logger: one set of options writes the whole line of a shared sink", "[json_logger]")
@@ -526,10 +528,11 @@ TEST_CASE("json_logger: one set of options writes the whole line of a shared sin
     const jspdlog::json_logger first("a", sink, ecs);
     const jspdlog::json_logger last("b", sink, datadog);
 
-    // The options of the logger created last apply to both, to the header and to the exception.
+    // The options of the logger created last apply to both, to the header and to the exception of the call. An
+    // exception that is a field value has the fixed keys.
     const std::runtime_error ex("boom");
     const std::string tail = R"("status":"error","error":{"kind":"std::runtime_error","message":"boom"},)"
-                             R"("e":{"kind":"std::runtime_error","message":"boom"},"message":"x"})";
+                             R"("e":{"type":"std::runtime_error","message":"boom"},"message":"x"})";
     first.error(ex, {"e", ex}, "x");
     CHECK(sink->last() == R"({"logger.name":"a",)" + tail);
     last.error(ex, {"e", ex}, "x");
@@ -548,4 +551,80 @@ TEST_CASE("json_logger: copies are small and share their context", "[json_logger
     // A child with nothing new shares the context too.
     const auto same = child.with(jspdlog::fields{});
     CHECK(&same.context() == &child.context());
+}
+
+TEST_CASE("json_logger: clone has another name, the same sinks and the same bound fields", "[json_logger]")
+{
+    const fixture f("app");
+    const auto bound = f.logger.with({"service", "checkout"});
+    const jspdlog::json_logger storage = bound.clone("storage");
+    CHECK(storage.name() == "storage");
+    CHECK(bound.name() == "app");
+    CHECK(&storage.context() == &bound.context());
+    CHECK(storage.spdlog_logger() != bound.spdlog_logger());
+    CHECK(storage.spdlog_logger()->sinks() == bound.spdlog_logger()->sinks());
+
+    storage.info({"rows", 3}, "done");
+    CHECK(f.last() == R"({"logger":"storage","level":"info","service":"checkout","rows":3,"message":"done"})");
+    // A child of the clone writes through it too.
+    storage.with({"table", "t"}).info("child");
+    CHECK(f.last() == R"({"logger":"storage","level":"info","service":"checkout","table":"t","message":"child"})");
+}
+
+TEST_CASE("json_logger: a clone starts with the same level and has its own from then on", "[json_logger]")
+{
+    fixture f("app");
+    f.logger.set_level(jspdlog::level::err);
+    f.logger.flush_on(jspdlog::level::critical);
+    std::vector<std::string> errors;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string &what) { errors.push_back(what); });
+
+    jspdlog::json_logger storage = f.logger.clone("storage");
+    CHECK(storage.log_level() == jspdlog::level::err);
+    CHECK(storage.spdlog_logger()->flush_level() == jspdlog::level::critical);
+    storage.error("x {}", test_support::throws_when_formatted{});
+    CHECK(errors.size() == 1);
+
+    storage.set_level(jspdlog::level::warn);
+    CHECK(f.logger.log_level() == jspdlog::level::err);
+    storage.warn("from the clone");
+    f.logger.warn("dropped");
+    REQUIRE(f.sink->lines.size() == 1);
+    CHECK(f.last() == R"({"logger":"storage","level":"warning","message":"from the clone"})");
+    f.logger.set_level(jspdlog::level::trace);
+    CHECK(storage.log_level() == jspdlog::level::warn);
+}
+
+TEST_CASE("json_logger: the clone of a null logger is a null logger", "[json_logger]")
+{
+    const jspdlog::json_logger none;
+    const jspdlog::json_logger copy = none.clone("x");
+    CHECK_FALSE(copy);
+    CHECK(copy.name().empty());
+    CHECK(copy.spdlog_logger() == nullptr);
+}
+
+TEST_CASE("json_logger: a clone of an asynchronous logger writes, also once its source is gone", "[json_logger]")
+{
+    const auto sink = std::make_shared<test_support::capture_sink>();
+    {
+        jspdlog::json_logger clone;
+        {
+            const auto source = jspdlog::make_async_logger("app", {sink}, {}, test_support::deterministic_options());
+            clone = source.with({"a", 1}).clone("worker");
+            source.info("from the source");
+        }
+        clone.info({"n", 2}, "from the clone");
+        // A clone of a clone keeps the worker too.
+        const jspdlog::json_logger second = clone.clone("second");
+        clone = {};
+        second.info("from the second");
+        // The last copy writes what is queued.
+    }
+    const std::vector<std::string> expected = {
+        R"({"logger":"app","level":"info","message":"from the source"})",
+        R"({"logger":"worker","level":"info","a":1,"n":2,"message":"from the clone"})",
+        R"({"logger":"second","level":"info","a":1,"message":"from the second"})",
+    };
+    CHECK(sink->lines == expected);
 }

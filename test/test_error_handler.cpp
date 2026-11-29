@@ -8,6 +8,7 @@
 #include <spdlog/sinks/base_sink.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #if JSPDLOG_SPDLOG_V2
 #include <spdlog/sinks/async_sink.h>
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -199,6 +201,74 @@ TEST_CASE("error handler: a report that fails is counted as dropped in the next 
     REQUIRE(report->lines.size() == 2);
     CHECK(report->lines[0] == R"({"logger":"app","level":"error","dropped":2,"message":"c"})");
     CHECK(report->lines[1] == R"({"logger":"app","level":"error","message":"d"})");
+}
+
+TEST_CASE("error handler: the number of dropped reports goes under dropped_key", "[error_handler]")
+{
+    const auto report = std::make_shared<flaky_sink>();
+    jspdlog::install_json_formatter(*report, deterministic_options());
+    jspdlog::error_report_options options;
+    options.format = deterministic_options();
+    options.sink = report;
+    options.min_interval = std::chrono::milliseconds{0};
+    std::string expected;
+
+    SECTION("a renamed key")
+    {
+        options.dropped_key = "skipped_reports";
+        expected = R"({"logger":"app","level":"error","skipped_reports":1,"message":"b"})";
+    }
+    SECTION("a key that needs escaping")
+    {
+        options.dropped_key = "dropped \"reports\"\n\xFF";
+        expected = "{\"logger\":\"app\",\"level\":\"error\",\"dropped \\\"reports\\\"\\n\xEF\xBF\xBD\":1,"
+                   "\"message\":\"b\"}";
+    }
+
+    const auto handler = jspdlog::make_error_handler("app", options);
+    report->fail = true;
+    CHECK_NOTHROW(handler("a"));
+    report->fail = false;
+    handler("b");
+    REQUIRE(report->lines.size() == 1);
+    CHECK(report->last() == expected);
+    CHECK(test_support::is_single_json_object(report->last()));
+}
+
+TEST_CASE("error handler: a dropped key that the report already has is rejected", "[error_handler]")
+{
+    jspdlog::error_report_options options;
+    options.format = deterministic_options();
+
+    SECTION("the message key")
+    {
+        options.dropped_key = "message";
+    }
+    SECTION("a header key")
+    {
+        options.dropped_key = "level";
+    }
+    SECTION("the key of a static field")
+    {
+        options.format.static_fields = {"dropped", 0};
+    }
+    SECTION("a key that is equal once it is written")
+    {
+        // Two different invalid bytes are replaced by the same text.
+        options.format.static_fields = {"dropped\xFF", 0};
+        options.dropped_key = "dropped\xFE";
+    }
+
+    CHECK_THROWS_AS(jspdlog::make_error_handler("app", options), std::invalid_argument);
+}
+
+TEST_CASE("error handler: a dropped key may be a key that is off or the error key", "[error_handler]")
+{
+    jspdlog::error_report_options options;
+    options.format = deterministic_options();
+    // The report has no timestamp with these options, and no exception.
+    options.dropped_key = GENERATE("timestamp", "error");
+    CHECK_NOTHROW(jspdlog::make_error_handler("app", options));
 }
 
 TEST_CASE("error handler: the handler itself never throws", "[error_handler]")

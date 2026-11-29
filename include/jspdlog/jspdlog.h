@@ -18,20 +18,22 @@
  * jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer. A W3C trace context, parsed
  * with parse_traceparent, is bound to a child logger with trace_fields.
  *
- * This header needs nothing but spdlog. Two optional headers build on it: jspdlog/factories.h makes loggers with a
- * ready-made sink, and jspdlog/nlohmann.h makes nlohmann::json a field value.
+ * This header needs nothing but spdlog. Optional headers build on it: jspdlog/factories.h makes loggers with a
+ * ready-made sink, jspdlog/testing.h keeps lines in memory for tests, and jspdlog/nlohmann.h makes nlohmann::json a
+ * field value.
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
- * static fields of its options, the fields of the call and the message. A json_logger hands it the fields and the
- * message in a payload that starts with a random, process-wide token, and the formatter recognizes that token. Any
- * other payload, such as a message logged directly on the underlying spdlog::logger, by a macro or by third-party code,
- * is escaped into the message field. The json_options belong to a sink: only its json_formatter applies them, and where
- * the fields need a key from them, as in an exception object, the payload holds a marker that the formatter replaces.
- * So every line that a json_formatter writes is one valid JSON object, whoever logged it, and valid UTF-8: invalid
- * bytes in any string follow JSPDLOG_UTF8_POLICY, which replaces them by default. install_json_formatter gives the same
- * guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes the raw payload instead of the
- * formatted line shows the payload protocol, which is not JSON. Logging calls do not throw: a formatting error goes to
- * the spdlog error handler, as in spdlog.
+ * static fields of its options, the fields of the call and the message. A json_logger hands it the fields, the
+ * exception of the call and the message in a payload that starts with a random token, and the formatter recognizes
+ * that token. Each copy of this header in a process, an executable or a shared library that does not share its
+ * symbols, has a token of its own. Any other payload, such as a message logged directly on the underlying
+ * spdlog::logger, by a macro or by third-party code, is escaped into the message field. The json_options belong to a
+ * sink: only its json_formatter applies them, so the payload holds the exception of a call apart from the fields, and
+ * the formatter writes it under the exception keys of its options. So every line that a json_formatter writes is one
+ * valid JSON object, whoever logged it, and valid UTF-8: invalid bytes in any string are replaced by U+FFFD.
+ * install_json_formatter gives the same guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes
+ * the raw payload instead of the formatted line shows the payload protocol, which is not JSON. Logging calls do not
+ * throw: a formatting error goes to the spdlog error handler, as in spdlog.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -99,6 +101,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <random>
 #include <ratio>
@@ -153,16 +156,6 @@
 #define JSPDLOG_HAS_RTTI 0
 #endif
 
-// Marks that the result of a member function refers to its object, so the compiler can warn where it outlives the
-// object. MSVC knows the attribute from Visual Studio 2022 17.7 on.
-#ifdef __clang__
-#define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
-#elif defined(_MSC_VER) && _MSC_VER >= 1937
-#define JSPDLOG_DETAIL_LIFETIMEBOUND [[msvc::lifetimebound]]
-#else
-#define JSPDLOG_DETAIL_LIFETIMEBOUND
-#endif
-
 #ifdef __cpp_consteval
 /** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
  */
@@ -178,47 +171,26 @@
 #define JSPDLOG_FORMAT_CONSTEVAL FMT_CONSTEVAL
 #endif
 
-// The policy values are not 0: the preprocessor reads an unknown name such as escape as 0, and the check below must
-// reject it instead of taking it for one of the policies.
-/** @brief JSPDLOG_UTF8_POLICY value: invalid UTF-8 is replaced by U+FFFD, one per maximal invalid subsequence. */
-#define JSPDLOG_UTF8_REPLACE 1
-/** @brief JSPDLOG_UTF8_POLICY value: each invalid byte is written as a JSON u00XX escape of its value. */
-#define JSPDLOG_UTF8_ESCAPE 2
-/** @brief JSPDLOG_UTF8_POLICY value: invalid bytes are copied unchanged. The line is then not valid JSON for strict
- * parsers. */
-#define JSPDLOG_UTF8_PASS 3
-
-#ifndef JSPDLOG_UTF8_POLICY
-/**
- * @brief What jspdlog does with invalid UTF-8 in any string it writes: keys, values, messages, logger names and call
- * sites. Define it to JSPDLOG_UTF8_ESCAPE or JSPDLOG_UTF8_PASS before including jspdlog, the same in every translation
- * unit, or set the CMake cache variable JSPDLOG_UTF8_POLICY. The default is JSPDLOG_UTF8_REPLACE. Unlike
- * JSPDLOG_ACTIVE_LEVEL, which only the statement macros read, inline functions of the header read this setting, so
- * translation units that disagree break the one-definition rule. With MSVC and clang-cl the linker rejects them.
- */
-#define JSPDLOG_UTF8_POLICY JSPDLOG_UTF8_REPLACE
-#endif
-
-#if JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_REPLACE && JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_ESCAPE &&                       \
-    JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS
-#error "JSPDLOG_UTF8_POLICY must be JSPDLOG_UTF8_REPLACE, JSPDLOG_UTF8_ESCAPE or JSPDLOG_UTF8_PASS"
+// Invalid UTF-8 is always replaced. A definition of this macro is rejected, so it is not ignored without a word.
+#ifdef JSPDLOG_UTF8_POLICY
+#error "jspdlog: JSPDLOG_UTF8_POLICY was removed and invalid UTF-8 is always replaced; remove the definition"
 #endif
 
 #ifndef JSPDLOG_ESCAPE_LINE_SEPARATORS
 /**
  * @brief When nonzero, U+2028 and U+2029 are written as JSON u2028 and u2029 escapes. They are valid in JSON but end a
  * line in JavaScript source before ES2019, which matters for consumers that embed lines in scripts. Off by default.
- * Like JSPDLOG_UTF8_POLICY it must be the same in every translation unit, which the linker of MSVC checks.
+ * Inline functions of the header read it, so unlike JSPDLOG_ACTIVE_LEVEL it must be the same in every translation unit,
+ * which the linker of MSVC and clang-cl checks.
  */
 #define JSPDLOG_ESCAPE_LINE_SEPARATORS 0
 #endif
 
 #ifdef _MSC_VER
-// Records the settings that inline functions of the header read in every object file, so the linker rejects object
-// files that disagree (LNK2038). The two levels of macros turn the value of a setting into a string, not its name.
+// Records the setting that inline functions of the header read in every object file, so the linker rejects object
+// files that disagree (LNK2038). The two levels of macros turn the value of the setting into a string, not its name.
 #define JSPDLOG_DETAIL_STRINGIZE_VALUE(x) #x
 #define JSPDLOG_DETAIL_STRINGIZE(x) JSPDLOG_DETAIL_STRINGIZE_VALUE(x)
-#pragma detect_mismatch("jspdlog_utf8_policy", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_UTF8_POLICY))
 #pragma detect_mismatch("jspdlog_escape_line_separators", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_ESCAPE_LINE_SEPARATORS))
 #endif
 
@@ -263,8 +235,7 @@ enum class timestamp_format
  * @brief A JSON value that is already serialized, written to the line unchanged.
  *
  * Use it to log arrays or objects produced by a JSON library. jspdlog does not check the text, neither as JSON nor as
- * UTF-8, so the caller must make sure it is valid JSON. The UTF-8 policy does not apply to it. An empty value is
- * written as null.
+ * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value is written as null.
  *
  * @code
  * logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded");
@@ -275,6 +246,147 @@ struct raw_json
     /** @brief The serialized JSON text. */
     std::string value;
 };
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
+/**
+ * @brief How a wrapper such as masked holds its argument: a reference to an lvalue, and a temporary by value, moved in,
+ * so a wrapper that a lazy value returns does not refer to something that is gone.
+ */
+template <typename T>
+using held_t = std::conditional_t<
+    std::is_lvalue_reference_v<T>,
+    const std::remove_reference_t<T> &,
+    std::remove_cv_t<std::remove_reference_t<T>>>;
+} // namespace detail
+
+/** @brief A value that is not logged, made by redacted. It is written as the string "[redacted]". */
+struct redacted_value
+{
+};
+
+/**
+ * @brief Stands for a value that must not be logged: the field stays in the line with its key, so searches for the key
+ * still work, and holds "[redacted]". The value is neither kept nor looked at.
+ *
+ * @code
+ * logger.info({"email", jspdlog::redacted(email)}, "signed up"); // "email":"[redacted]"
+ * @endcode
+ */
+template <typename T>
+[[nodiscard]] constexpr redacted_value redacted(const T & /*value*/) noexcept
+{
+    return {};
+}
+
+/** @brief A text of which only the end is logged, made by masked. */
+template <typename Text>
+struct masked_value
+{
+    /** @brief The text, or a reference to it. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Text text;
+    /** @brief How many characters at the end are written as they are. */
+    std::size_t keep_last;
+};
+
+/**
+ * @brief Stands for a text of which only the last keep_last characters may be logged: every other one is written as *.
+ *
+ * It counts code points, so a character of several bytes is never cut, and each byte of invalid UTF-8 counts as one
+ * character. A text of keep_last characters or fewer is written whole, so keep_last must be smaller than the shortest
+ * secret. The length of the text shows in the line. An lvalue is referred to and must outlive the result, which a
+ * logging call needs no care for; a temporary is moved into the result. A null C string is written as null.
+ *
+ * @code
+ * logger.info({"card", jspdlog::masked(card, 4)}, "charged"); // "card":"************4242"
+ * @endcode
+ */
+template <
+    typename Text,
+    std::enable_if_t<std::is_convertible_v<const std::remove_reference_t<Text> &, std::string_view>, int> = 0>
+[[nodiscard]] masked_value<detail::held_t<Text>> masked(Text &&text, std::size_t keep_last)
+{
+    return {std::forward<Text>(text), keep_last};
+}
+
+/** @brief Bytes written as lowercase hex, made by as_hex. */
+template <typename Bytes>
+struct hex_value_of
+{
+    /** @brief The bytes, or a reference to them. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Bytes bytes;
+};
+
+/** @brief Bytes written as Base64, made by as_base64. */
+template <typename Bytes>
+struct base64_value_of
+{
+    /** @brief The bytes, or a reference to them. */
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
+    Bytes bytes;
+};
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
+/** @brief Whether a type is a byte: std::byte, unsigned char or char. */
+template <typename T>
+inline constexpr bool is_byte_v =
+    std::is_same_v<T, std::byte> || std::is_same_v<T, unsigned char> || std::is_same_v<T, char>;
+
+/** @brief Whether a type is a contiguous range of bytes, with std::data and std::size. */
+template <typename T, typename = void>
+inline constexpr bool is_byte_range_v = false;
+template <typename T>
+inline constexpr bool is_byte_range_v<
+    T,
+    std::void_t<decltype(std::data(std::declval<const T &>())), decltype(std::size(std::declval<const T &>()))>> =
+    is_byte_v<std::remove_cv_t<std::remove_pointer_t<decltype(std::data(std::declval<const T &>()))>>>;
+} // namespace detail
+
+/**
+ * @brief Stands for bytes that are written as a string of lowercase hex, two digits per byte, instead of an array of
+ * numbers.
+ *
+ * Takes any contiguous range of std::byte, unsigned char or char, such as a std::vector, a std::array, a std::span or a
+ * std::string. Every element is a byte, so a char array is written whole, with its null characters. An lvalue is
+ * referred to and must outlive the result, which a logging call needs no care for; a temporary is moved into the
+ * result.
+ *
+ * @code
+ * logger.debug({"frame", jspdlog::as_hex(bytes)}); // "frame":"0a1bff"
+ * @endcode
+ */
+template <typename Bytes>
+[[nodiscard]] hex_value_of<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
+{
+    static_assert(
+        detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
+        "jspdlog: as_hex takes a contiguous range of std::byte, unsigned char or char"
+    );
+    return {std::forward<Bytes>(bytes)};
+}
+
+/**
+ * @brief Stands for bytes that are written as a string of Base64, the standard alphabet with padding of RFC 4648. It
+ * takes what as_hex takes, in the same way.
+ *
+ * @code
+ * logger.debug({"frame", jspdlog::as_base64(bytes)}); // "frame":"Chv/"
+ * @endcode
+ */
+template <typename Bytes>
+[[nodiscard]] base64_value_of<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
+{
+    static_assert(
+        detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
+        "jspdlog: as_base64 takes a contiguous range of std::byte, unsigned char or char"
+    );
+    return {std::forward<Bytes>(bytes)};
+}
 
 /** @brief Implementation details. Not part of the public API. */
 namespace detail
@@ -350,22 +462,22 @@ inline utf8_step next_utf8(const unsigned char *p, const unsigned char *end) noe
     return {true, lead->len};
 }
 
+/** @brief The lowercase hexadecimal digits, indexed by their value. */
+inline constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
+
 /**
  * @brief Appends text to a buffer as a quoted JSON string.
  *
- * Quotes, backslashes and control characters are escaped. Bytes of 0x80 or more are checked as UTF-8, and invalid ones
- * follow JSPDLOG_UTF8_POLICY: replaced, escaped or copied. The buffer can be a std::string or an spdlog memory buffer.
+ * Quotes, backslashes and control characters are escaped. Bytes of 0x80 or more are checked as UTF-8, and each maximal
+ * invalid subsequence is replaced by U+FFFD. The buffer can be a std::string or an spdlog memory buffer.
  */
 template <typename Buffer>
 void append_json_quoted(Buffer &out, std::string_view s)
 {
-    static constexpr char HEX_DIGITS[] = "0123456789abcdef";
     static constexpr unsigned FIRST_PRINTABLE = 0x20U; // Bytes below this are control characters.
     static constexpr unsigned FIRST_NON_ASCII = 0x80U;
     static constexpr unsigned NIBBLE_BITS = 4U;
     static constexpr unsigned NIBBLE_MASK = 0xFU;
-    // Whether bytes of 0x80 or more need a look: the pass policy copies them unless line separators are escaped.
-    static constexpr bool CHECK_UTF8 = JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS || JSPDLOG_ESCAPE_LINE_SEPARATORS != 0;
     static constexpr std::size_t SEPARATOR_SIZE = 3; // U+2028 and U+2029 are E2 80 A8 and E2 80 A9.
     static constexpr unsigned SEPARATOR_LEAD = 0xE2U;
     static constexpr unsigned SEPARATOR_SECOND = 0x80U;
@@ -374,54 +486,30 @@ void append_json_quoted(Buffer &out, std::string_view s)
     out.push_back('"');
     const char *run = s.data(); // Start of the bytes not yet copied.
     const char *const end = s.data() + s.size();
-    [[maybe_unused]] const auto put = [&out](std::string_view text) {
-        out.append(text.data(), text.data() + text.size());
-    };
-    [[maybe_unused]] const auto put_u00 = [&out](unsigned c) {
-        out.push_back('\\');
-        out.push_back('u');
-        out.push_back('0');
-        out.push_back('0');
-        out.push_back(HEX_DIGITS[c >> NIBBLE_BITS]);
-        out.push_back(HEX_DIGITS[c & NIBBLE_MASK]);
-    };
+    const auto put = [&out](std::string_view text) { out.append(text.data(), text.data() + text.size()); };
     for (const char *p = run; p != end; ++p)
     {
         const unsigned c = static_cast<unsigned char>(*p);
         if (c >= FIRST_NON_ASCII)
         {
-            if constexpr (CHECK_UTF8)
+            const auto *const up = reinterpret_cast<const unsigned char *>(p);
+            const utf8_step step = next_utf8(up, reinterpret_cast<const unsigned char *>(end));
+            const bool separator = JSPDLOG_ESCAPE_LINE_SEPARATORS != 0 && step.valid && step.size == SEPARATOR_SIZE &&
+                                   up[0] == SEPARATOR_LEAD && up[1] == SEPARATOR_SECOND &&
+                                   (up[2] == LINE_SEPARATOR_LAST || up[2] == PARAGRAPH_SEPARATOR_LAST);
+            if (separator)
             {
-                const auto *const up = reinterpret_cast<const unsigned char *>(p);
-                const utf8_step step = next_utf8(up, reinterpret_cast<const unsigned char *>(end));
-                const bool separator = JSPDLOG_ESCAPE_LINE_SEPARATORS != 0 && step.valid &&
-                                       step.size == SEPARATOR_SIZE && up[0] == SEPARATOR_LEAD &&
-                                       up[1] == SEPARATOR_SECOND &&
-                                       (up[2] == LINE_SEPARATOR_LAST || up[2] == PARAGRAPH_SEPARATOR_LAST);
-                if (separator)
-                {
-                    out.append(run, p);
-                    put(up[2] == LINE_SEPARATOR_LAST ? std::string_view{"\\u2028"} : std::string_view{"\\u2029"});
-                    run = p + step.size;
-                }
-                else if (!step.valid && JSPDLOG_UTF8_POLICY != JSPDLOG_UTF8_PASS)
-                {
-                    out.append(run, p);
-                    if constexpr (JSPDLOG_UTF8_POLICY == JSPDLOG_UTF8_REPLACE)
-                    {
-                        put(std::string_view{"\xEF\xBF\xBD"});
-                    }
-                    else
-                    {
-                        for (std::size_t i = 0; i < step.size; ++i)
-                        {
-                            put_u00(up[i]);
-                        }
-                    }
-                    run = p + step.size;
-                }
-                p += step.size - 1; // Valid sequences, and bytes that pass, stay in the copied run.
+                out.append(run, p);
+                put(up[2] == LINE_SEPARATOR_LAST ? std::string_view{"\\u2028"} : std::string_view{"\\u2029"});
+                run = p + step.size;
             }
+            else if (!step.valid)
+            {
+                out.append(run, p);
+                put(std::string_view{"\xEF\xBF\xBD"});
+                run = p + step.size;
+            }
+            p += step.size - 1; // Valid sequences stay in the copied run.
             continue;
         }
         if (c >= FIRST_PRINTABLE && c != '"' && c != '\\')
@@ -485,6 +573,22 @@ constexpr bool needs_escape(std::string_view s) noexcept
         }
     }
     return false;
+}
+
+/**
+ * @brief Calls f with the key as it is written between its quotes. A key that needs no escaping, the common case, is
+ * passed as it is; any other is escaped into a buffer first.
+ */
+template <typename F>
+decltype(auto) with_written_key(std::string_view key, const F &f)
+{
+    if (!needs_escape(key))
+    {
+        return f(key);
+    }
+    spdlog::memory_buf_t quoted;
+    append_json_quoted(quoted, key);
+    return f(std::string_view{quoted.data() + 1, quoted.size() - 2});
 }
 
 /** @brief Whether a type is an array of char, such as a string literal or a buffer. */
@@ -611,87 +715,55 @@ inline int hex_value(char c) noexcept
 
 /** @brief Size of the token that starts every payload written by a json_logger. */
 inline constexpr std::size_t TOKEN_SIZE = 32;
-/** @brief Number of hexadecimal digits that give the size of the fields in a payload. */
+/** @brief Number of hexadecimal digits that give each size in a payload. */
 inline constexpr std::size_t SIZE_DIGITS = 8;
+/** @brief The number of sizes in a payload. */
+inline constexpr std::size_t SIZE_COUNT = 3;
 /**
- * @brief Size of the payload up to the first byte of the fields: token, kind, flags and size. The fields follow, each
- * entry starting with a comma, and then the message as a quoted JSON string.
- */
-inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + 1 + SIZE_DIGITS;
-/** @brief Payload kind: fields only. */
-inline constexpr char KIND_FIELDS = 'F';
-/** @brief Payload kind: fields followed by a message. */
-inline constexpr char KIND_MESSAGE = 'M';
-/** @brief Payload flag, a bit of the flags digit: the fields contain key markers. */
-inline constexpr unsigned FLAG_MARKERS = 1U;
-/** @brief Largest fields size the payload can hold. */
-inline constexpr std::size_t MAX_FIELDS_SIZE = 0xffffffffU;
-
-/**
- * @brief The first byte of a key marker, which stands where the fields need a quoted key and its colon that only the
- * json_options of a sink give. The next byte says which key.
+ * @brief Size of the payload up to the first byte of the fields: the token, the kind and three sizes, each of
+ * SIZE_DIGITS lowercase hexadecimal digits.
  *
- * Serialized JSON never holds this byte: every string jspdlog writes escapes it, and valid raw JSON has no such byte.
- * So the formatter finds each marker by looking for it, and only in a payload that carries the token.
+ * The sizes are the size of the fields, the split and the size of the exception section. The fields follow, each entry
+ * starting with a comma, then the exception section and then the message as a quoted JSON string.
+ *
+ * The split is the number of bytes at the start of the fields that are the bound part, after which a json_formatter
+ * writes the exception of the call. The bound part is the bound fields as written for this call: a field of the call
+ * with the key of a bound field replaces its value there, so the split marks a position in the line, not where the
+ * values came from.
+ *
+ * The exception section is empty for a line without the exception of a call. It is null for a std::exception_ptr that
+ * holds nothing. Otherwise it is the exception and its causes, outermost first, as two JSON values for each: the type
+ * as a string, then the message as a string, or null where there is none, as for what is not a std::exception. It holds
+ * at most MAX_EXCEPTION_DEPTH causes after the exception, and as a whole it is not JSON.
  */
-inline constexpr char MARKER = '\x01';
-/** @brief Marker of json_options::error_key, the key of the exception of an exception call. */
-inline constexpr char MARK_ERROR = 'E';
-/** @brief Marker of json_options::error_type_key. */
-inline constexpr char MARK_TYPE = 'T';
-/** @brief Marker of json_options::error_message_key. */
-inline constexpr char MARK_MESSAGE = 'M';
-/** @brief Marker of json_options::error_cause_key. */
-inline constexpr char MARK_CAUSE = 'C';
-/** @brief The size of a key marker. */
-inline constexpr std::size_t MARKER_SIZE = 2;
-
-/**
- * @brief The key, quoted and followed by a colon, that a marker inside an exception object stands for where no sink
- * says otherwise. Empty for any other letter.
- */
-inline std::string_view default_exception_key(char letter) noexcept
-{
-    switch (letter)
-    {
-    case MARK_TYPE:
-        return "\"type\":";
-    case MARK_MESSAGE:
-        return "\"message\":";
-    case MARK_CAUSE:
-        return "\"cause\":";
-    default:
-        return {};
-    }
-}
-
-/**
- * @brief Appends text with every key marker replaced by what key_for returns for its two bytes. A marker cut short at
- * the end, which only a damaged payload has, is copied unchanged.
- */
-template <typename Buffer, typename KeyFor>
-void append_replacing_markers(Buffer &out, std::string_view text, const KeyFor &key_for)
-{
-    while (!text.empty())
-    {
-        const auto *at = static_cast<const char *>(std::memchr(text.data(), MARKER, text.size()));
-        const std::size_t before = at != nullptr ? static_cast<std::size_t>(at - text.data()) : text.size();
-        if (text.size() - before < MARKER_SIZE)
-        {
-            break;
-        }
-        append(out, text.substr(0, before));
-        append(out, std::string_view{key_for(text.substr(before, MARKER_SIZE))});
-        text.remove_prefix(before + MARKER_SIZE);
-    }
-    append(out, text);
-}
+inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + (SIZE_COUNT * SIZE_DIGITS);
+/** @brief Payload kind: a line without a message. */
+inline constexpr char KIND_FIELDS = 'G';
+/** @brief Payload kind: a line with a message. */
+inline constexpr char KIND_MESSAGE = 'N';
+/** @brief Largest size that a payload can hold for its fields or its exception section. */
+inline constexpr std::size_t MAX_FIELDS_SIZE = 0xffffffffU;
+/** @brief How many nested causes of an exception are written at most. Deeper ones are left out. */
+inline constexpr int MAX_EXCEPTION_DEPTH = 8;
 
 /** @brief The token that marks a payload as written by a json_logger. */
 using payload_token = std::array<char, TOKEN_SIZE>;
 
+/** @brief The start of every token. */
+inline constexpr std::string_view TOKEN_PREFIX = "jspdlog:";
+/** @brief The characters of the random part of a token, 64 of them, so six random bits choose one. */
+inline constexpr std::string_view TOKEN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/** @brief Whether the text has the form of a token, whichever copy of this header made it. */
+inline bool has_token_form(std::string_view text) noexcept
+{
+    return text.size() == TOKEN_SIZE && text.substr(0, TOKEN_PREFIX.size()) == TOKEN_PREFIX &&
+           text.find_first_not_of(TOKEN_ALPHABET, TOKEN_PREFIX.size()) == std::string_view::npos;
+}
+
 /**
- * @brief Returns the token shared by every json_logger and json_formatter of the program.
+ * @brief Returns the token shared by every json_logger and json_formatter of one copy of this header: of the program,
+ * or of an executable and of each shared library on its own where the platform does not merge them.
  *
  * It is random per run and never changes after the first call. A message from outside jspdlog can only be mistaken for
  * a payload if it starts with the token.
@@ -699,9 +771,8 @@ using payload_token = std::array<char, TOKEN_SIZE>;
 inline const payload_token &process_token()
 {
     static const payload_token TOKEN = [] {
-        static constexpr char ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        static constexpr std::size_t PREFIX_SIZE = 8;
         static constexpr unsigned ALPHABET_MASK = 63U;
+        static_assert(TOKEN_ALPHABET.size() == ALPHABET_MASK + 1);
         static constexpr std::size_t RANDOM_WORDS = 8;
         std::array<std::uint32_t, RANDOM_WORDS + 2> seed{};
         try
@@ -722,10 +793,10 @@ inline const payload_token &process_token()
         std::seed_seq seq(seed.begin(), seed.end());
         std::mt19937_64 gen(seq);
         payload_token t{};
-        std::memcpy(t.data(), "jspdlog:", PREFIX_SIZE);
-        for (std::size_t i = PREFIX_SIZE; i < TOKEN_SIZE; ++i)
+        std::memcpy(t.data(), TOKEN_PREFIX.data(), TOKEN_PREFIX.size());
+        for (std::size_t i = TOKEN_PREFIX.size(); i < TOKEN_SIZE; ++i)
         {
-            t[i] = ALPHABET[gen() & ALPHABET_MASK];
+            t[i] = TOKEN_ALPHABET[gen() & ALPHABET_MASK];
         }
         return t;
     }();
@@ -765,71 +836,12 @@ inline std::size_t process_id() noexcept
 #endif
 }
 
-/** @brief What the formatter found in a payload. */
-struct parsed_payload
-{
-    /** @brief Whether the payload was written by a json_logger with the expected token. */
-    bool ours = false;
-    /** @brief The fields, each entry starting with a comma. May be empty. */
-    std::string_view fields;
-    /** @brief The message as a quoted JSON string, or empty when the line has no message. */
-    std::string_view message;
-    /** @brief Zero, or FLAG_MARKERS. */
-    unsigned flags = 0;
-};
-
-/**
- * @brief Splits a payload into fields and message, or reports that it is not a payload of this process.
- *
- * Anything that does not match the protocol exactly is reported as foreign, so a damaged payload ends up escaped in the
- * message instead of breaking the line.
- */
-inline parsed_payload parse_payload(std::string_view p, const payload_token &token) noexcept
-{
-    if (p.size() < PAYLOAD_HEADER_SIZE || std::memcmp(p.data(), token.data(), TOKEN_SIZE) != 0)
-    {
-        return {};
-    }
-    static constexpr unsigned NIBBLE_BITS = 4U;
-    const char kind = p[TOKEN_SIZE];
-    const int flags = hex_value(p[TOKEN_SIZE + 1]);
-    if (flags < 0 || static_cast<unsigned>(flags) > FLAG_MARKERS)
-    {
-        return {};
-    }
-    std::size_t n = 0;
-    for (std::size_t i = 0; i < SIZE_DIGITS; ++i)
-    {
-        const int d = hex_value(p[PAYLOAD_HEADER_SIZE - SIZE_DIGITS + i]);
-        if (d < 0)
-        {
-            return {};
-        }
-        n = (n << NIBBLE_BITS) | static_cast<std::size_t>(d);
-    }
-    const std::string_view rest = p.substr(PAYLOAD_HEADER_SIZE);
-    const bool kind_ok = (kind == KIND_FIELDS && n == rest.size()) || (kind == KIND_MESSAGE && n < rest.size());
-    if (!kind_ok)
-    {
-        return {};
-    }
-    const std::string_view fields = rest.substr(0, n);
-    const std::string_view message = rest.substr(n);
-    const bool fields_ok = fields.empty() || fields.front() == ',';
-    const bool message_ok = message.empty() || (message.size() >= 2 && message.front() == '"' && message.back() == '"');
-    if (!fields_ok || !message_ok)
-    {
-        return {};
-    }
-    return {true, fields, message, static_cast<unsigned>(flags)};
-}
-
 /** @brief One top-level field of serialized fields. */
 struct field_entry
 {
     /** @brief The whole entry, from its comma to the end of its value. */
     std::string_view text;
-    /** @brief The quoted key, including the quotes, or the two bytes of a key marker. */
+    /** @brief The quoted key, including the quotes. */
     std::string_view key;
 };
 
@@ -861,8 +873,8 @@ inline std::size_t skip_string(std::string_view text, std::size_t at) noexcept
  * @brief The offset just past the JSON value that starts at at, including white space around it, which raw JSON may
  * have. npos when there is no value or it is not closed.
  *
- * It skips strings, nesting and markers by looking at quotes and brackets only. It is not a validator, and it never
- * reads past the end of the text.
+ * It skips strings and nesting by looking at quotes and brackets only. It is not a validator, and it never reads past
+ * the end of the text.
  */
 inline std::size_t skip_value(std::string_view text, std::size_t at) noexcept
 {
@@ -919,31 +931,16 @@ inline bool next_field(std::string_view &text, field_entry &out) noexcept
     {
         return false;
     }
-    std::size_t key_end = 0;
-    std::size_t value_at = 0;
-    if (text[1] == MARKER)
-    {
-        if (text.size() < 1 + MARKER_SIZE)
-        {
-            return false;
-        }
-        key_end = 1 + MARKER_SIZE;
-        value_at = key_end;
-    }
-    else if (text[1] == '"')
-    {
-        key_end = skip_string(text, 1);
-        if (key_end == std::string_view::npos || key_end >= text.size() || text[key_end] != ':')
-        {
-            return false;
-        }
-        value_at = key_end + 1;
-    }
-    else
+    if (text[1] != '"')
     {
         return false;
     }
-    const std::size_t end = skip_value(text, value_at);
+    const std::size_t key_end = skip_string(text, 1);
+    if (key_end == std::string_view::npos || key_end >= text.size() || text[key_end] != ':')
+    {
+        return false;
+    }
+    const std::size_t end = skip_value(text, key_end + 1);
     if (end == std::string_view::npos || (end < text.size() && text[end] != ','))
     {
         return false;
@@ -955,45 +952,164 @@ inline bool next_field(std::string_view &text, field_entry &out) noexcept
 }
 
 /**
- * @brief Whether the key of a top-level field is one of the reserved keys, or is the error key where the fields hold
- * the exception of an exception call, marked MARK_ERROR. The keys are quoted like those of the text.
+ * @brief Takes the next value of an exception section, a string or null, from the front of section. Empty when section
+ * holds neither there.
  */
-inline bool
-clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view error_key) noexcept
+inline std::string_view take_section_value(std::string_view &section) noexcept
 {
-    bool exception = false;
-    bool error_field = false;
-    field_entry entry;
-    while (next_field(fields, entry))
+    static constexpr std::string_view NULL_VALUE = "null";
+    std::size_t end = 0;
+    if (!section.empty() && section.front() == '"')
     {
-        if (std::find(reserved.begin(), reserved.end(), entry.key) != reserved.end())
+        end = skip_string(section, 0);
+    }
+    else if (section.substr(0, NULL_VALUE.size()) == NULL_VALUE)
+    {
+        end = NULL_VALUE.size();
+    }
+    if (end == 0 || end == std::string_view::npos)
+    {
+        return {};
+    }
+    const std::string_view value = section.substr(0, end);
+    section.remove_prefix(end);
+    return value;
+}
+
+/** @brief Whether the text is an exception section of a payload, as PAYLOAD_HEADER_SIZE describes it. */
+inline bool is_exception_section(std::string_view section) noexcept
+{
+    if (section.empty() || section == "null")
+    {
+        return true;
+    }
+    for (int pair = 0; pair <= MAX_EXCEPTION_DEPTH; ++pair)
+    {
+        const std::string_view type = take_section_value(section);
+        if (type.empty() || type.front() != '"' || take_section_value(section).empty())
+        {
+            return false;
+        }
+        if (section.empty())
         {
             return true;
         }
-        exception =
-            exception || (entry.key.size() == MARKER_SIZE && entry.key[0] == MARKER && entry.key[1] == MARK_ERROR);
-        error_field = error_field || entry.key == error_key;
     }
-    return exception && error_field;
+    return false;
 }
 
-/** @brief Throws std::length_error when serialized fields of this size do not fit the 4 GiB of the payload protocol. */
+/** @brief What the formatter found in a payload. */
+struct parsed_payload
+{
+    /** @brief Whether the payload was written by a json_logger with the expected token. */
+    bool ours = false;
+    /**
+     * @brief Whether the payload is not ours only because of its token: it has the form of a token and every other part
+     * of the protocol, which ordinary text practically never does. A json_logger of another copy of this header wrote
+     * it. The other members are empty then.
+     */
+    bool other_token = false;
+    /** @brief The fields, each entry starting with a comma. May be empty. */
+    std::string_view fields;
+    /** @brief The size of the bound part at the start of the fields, after which the exception goes. */
+    std::size_t split = 0;
+    /** @brief The exception section, empty when the line has no exception of a call. */
+    std::string_view exception;
+    /** @brief The message as a quoted JSON string, or empty when the line has no message. */
+    std::string_view message;
+};
+
+/**
+ * @brief Splits a payload into its parts, or reports that it is not a payload of this process.
+ *
+ * Anything that does not match the protocol exactly is reported as foreign, so a damaged payload ends up escaped in the
+ * message instead of breaking the line.
+ */
+inline parsed_payload parse_payload(std::string_view p, const payload_token &token) noexcept
+{
+    if (p.size() < PAYLOAD_HEADER_SIZE)
+    {
+        return {};
+    }
+    const bool own = std::memcmp(p.data(), token.data(), TOKEN_SIZE) == 0;
+    if (!own && !has_token_form(p.substr(0, TOKEN_SIZE)))
+    {
+        return {};
+    }
+    static constexpr unsigned NIBBLE_BITS = 4U;
+    const char kind = p[TOKEN_SIZE];
+    std::array<std::size_t, SIZE_COUNT> sizes{};
+    for (std::size_t i = 0; i < SIZE_COUNT * SIZE_DIGITS; ++i)
+    {
+        const int d = hex_value(p[TOKEN_SIZE + 1 + i]);
+        if (d < 0)
+        {
+            return {};
+        }
+        std::size_t &size = sizes[i / SIZE_DIGITS];
+        size = (size << NIBBLE_BITS) | static_cast<std::size_t>(d);
+    }
+    const auto [fields_size, split, exception_size] = sizes;
+    const std::string_view rest = p.substr(PAYLOAD_HEADER_SIZE);
+    // Compared one at a time, so that two large sizes cannot overflow.
+    if (fields_size > rest.size() || exception_size > rest.size() - fields_size || split > fields_size)
+    {
+        return {};
+    }
+    const std::string_view fields = rest.substr(0, fields_size);
+    const std::string_view exception = rest.substr(fields_size, exception_size);
+    const std::string_view message = rest.substr(fields_size + exception_size);
+    const bool kind_ok = (kind == KIND_FIELDS && message.empty()) || (kind == KIND_MESSAGE && !message.empty());
+    const bool fields_ok = fields.empty() || fields.front() == ',';
+    const bool message_ok = message.empty() || (message.size() >= 2 && message.front() == '"' && message.back() == '"');
+    if (!kind_ok || !fields_ok || !message_ok || !is_exception_section(exception))
+    {
+        return {};
+    }
+    if (!own)
+    {
+        parsed_payload other;
+        other.other_token = true;
+        return other;
+    }
+    return {true, false, fields, split, exception, message};
+}
+
+/**
+ * @brief Whether the key of a top-level field is one of the reserved keys, or is the exception key, which is the error
+ * key of a line with the exception of an exception call and empty otherwise. The keys are quoted like those of the
+ * text.
+ */
+inline bool
+clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view exception_key) noexcept
+{
+    field_entry entry;
+    while (next_field(fields, entry))
+    {
+        if (entry.key == exception_key || std::find(reserved.begin(), reserved.end(), entry.key) != reserved.end())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Throws std::length_error when a part of this size does not fit the 4 GiB of the payload protocol. */
 inline void check_fields_size(std::size_t size)
 {
     if (size > MAX_FIELDS_SIZE)
     {
-        throw std::length_error("jspdlog: fields larger than 4 GiB");
+        throw std::length_error("jspdlog: fields or an exception larger than 4 GiB");
     }
 }
 
 /**
- * @brief Writes the size of the fields into the placeholder that precedes them in a payload.
+ * @brief Writes a size into the placeholder that holds it in a payload.
  *
- * Throws std::length_error when the fields do not fit the fixed-width size.
+ * Throws std::length_error when the size does not fit its fixed width.
  */
 inline void patch_hex_size(spdlog::memory_buf_t &out, std::size_t at, std::size_t size)
 {
-    static constexpr char HEX_DIGITS[] = "0123456789abcdef";
     static constexpr unsigned NIBBLE_BITS = 4U;
     static constexpr unsigned NIBBLE_MASK = 0xFU;
     check_fields_size(size);
@@ -1005,23 +1121,35 @@ inline void patch_hex_size(spdlog::memory_buf_t &out, std::size_t at, std::size_
 }
 
 /**
- * @brief Appends the start of a payload: the token, the kind, the flags, the size of the fields and the fields that
- * write_fields appends, which returns the flags. The caller then appends the message. Used by json_logger and by the
+ * @brief Appends the start of a payload: the token, the kind, the sizes, the fields that write_fields appends and the
+ * exception section that write_exception appends. The caller then appends the message. Used by json_logger and by the
  * error handler, so both write the same protocol.
+ *
+ * write_fields returns where the bound part of the fields ends, as a size of the buffer.
  */
-template <typename WriteFields>
-void write_payload(spdlog::memory_buf_t &out, const payload_token &token, char kind, const WriteFields &write_fields)
+template <typename WriteFields, typename WriteException>
+void write_payload(
+    spdlog::memory_buf_t &out,
+    const payload_token &token,
+    char kind,
+    const WriteFields &write_fields,
+    const WriteException &write_exception
+)
 {
     append(out, std::string_view{token.data(), token.size()});
     out.push_back(kind);
-    const std::size_t flags_at = out.size();
-    out.push_back('0');
-    const std::size_t size_at = out.size();
-    append(out, std::string_view{"00000000", SIZE_DIGITS});
+    const std::size_t sizes_at = out.size();
+    for (std::size_t i = 0; i < SIZE_COUNT; ++i)
+    {
+        append(out, std::string_view{"00000000", SIZE_DIGITS});
+    }
     const std::size_t fields_at = out.size();
-    const unsigned flags = write_fields(out);
-    out.data()[flags_at] = static_cast<char>('0' + flags);
-    patch_hex_size(out, size_at, out.size() - fields_at);
+    const std::size_t bound_end = write_fields(out);
+    const std::size_t fields_end = out.size();
+    write_exception(out);
+    patch_hex_size(out, sizes_at, fields_end - fields_at);
+    patch_hex_size(out, sizes_at + SIZE_DIGITS, bound_end - fields_at);
+    patch_hex_size(out, sizes_at + (2 * SIZE_DIGITS), out.size() - fields_end);
 }
 
 /**
@@ -1176,6 +1304,37 @@ inline bool break_down(long long second, bool local, broken_down &out)
         out.utc = true;
     }
     return out.year >= 0 && out.year <= LAST_YEAR;
+}
+
+/** @brief Appends a number of 0 or more as exactly digits decimal digits, with leading zeros. */
+template <typename Buffer>
+void append_digits(Buffer &out, long long value, int digits)
+{
+    static constexpr long long BASE = 10;
+    std::array<char, std::numeric_limits<long long>::digits10 + 1> text{};
+    for (int i = digits; i > 0; --i)
+    {
+        text[static_cast<std::size_t>(i - 1)] = static_cast<char>('0' + (value % BASE));
+        value /= BASE;
+    }
+    out.append(text.data(), text.data() + digits);
+}
+
+/** @brief Appends the date and time of parts as RFC 3339 writes them, such as 2026-11-23T08:00:00. */
+template <typename Buffer>
+void append_date_time(Buffer &out, const broken_down &parts)
+{
+    append_digits(out, parts.year, 4);
+    out.push_back('-');
+    append_digits(out, parts.month, 2);
+    out.push_back('-');
+    append_digits(out, parts.day, 2);
+    out.push_back('T');
+    append_digits(out, parts.hour, 2);
+    out.push_back(':');
+    append_digits(out, parts.minute, 2);
+    out.push_back(':');
+    append_digits(out, parts.second, 2);
 }
 
 } // namespace detail
@@ -1367,6 +1526,9 @@ struct serializer
  *
  * - bool, integers, floating-point numbers (NaN and infinity are null), nullptr and a null C string (null), std::string
  *   and anything that converts to std::string_view, char (a one-character string), raw_json and fields.
+ * - What redacted and masked return: a string that hides all or most of a sensitive value.
+ * - What as_hex and as_base64 return: the bytes as a string, instead of an array of numbers.
+ * - std::filesystem::path: the UTF-8 string that u8string gives.
  * - std::optional (the value, or null when empty), std::variant (the active alternative, null when valueless) and
  *   std::monostate (null).
  * - Enums: the name when {fmt} has a formatter for the enum (a fmt::formatter specialization, or format_as in {fmt} 10
@@ -1380,14 +1542,13 @@ struct serializer
  * - Maps whose key converts to std::string_view: objects, in the iteration order of the map. A std::multimap can write
  *   a key twice.
  * - std::pair and std::tuple, and maps with other keys (as an array of [key, value] pairs): arrays.
- * - Exceptions (anything derived from std::exception) and std::exception_ptr: an object with the type name and the
- * message, and the nested causes as a chain. A null std::exception_ptr is null. In a line, the keys of the object are
- * those of the sink's json_options. A writer that you create, and fields::to_json, write type, message and cause.
+ * - Exceptions (anything derived from std::exception) and std::exception_ptr: an object with the type name under type,
+ * the message under message and the nested causes as a chain under cause. A null std::exception_ptr is null. The
+ * json_options of a sink name the members of the exception passed first to a logging call, not those of a value.
  * - Your own types, through jspdlog_serialize or serializer. They win over the exception form.
  *
  * Everything is recursive, so a std::map of std::optional of std::vector of your own type works. Wide characters,
- * pointers other than C strings and types without a JSON form are rejected at compile time. std::filesystem::path is
- * one of them: convert it with string() or u8string().
+ * pointers other than C strings and types without a JSON form are rejected at compile time.
  *
  * Commas are inserted automatically. Inside an object call key before each value, inside an array call value for each
  * element. A serializer must write exactly one value. The writer does not validate structure in release builds, like
@@ -1466,34 +1627,10 @@ private:
     friend struct detail::writer_access;
     friend class fields;
 
-    /**
-     * @brief Creates a writer that appends to spdlog's buffer, with key markers. Used by json_logger through
-     * writer_access.
-     */
+    /** @brief Creates a writer that appends to spdlog's buffer. Used by json_logger through writer_access. */
     json_writer(spdlog::memory_buf_t &out, int tag) noexcept
-        : out_(out, tag), markers_(true)
+        : out_(out, tag)
     {
-    }
-
-    /**
-     * @brief Writes the key of a member of an exception object, named by the letter of its marker. Where the text goes
-     * to a formatter, it writes the marker; elsewhere the default key.
-     */
-    void exception_key_(char letter)
-    {
-        JSPDLOG_ASSERT(depth_ > 0 && !after_key_, "jspdlog: key outside a container, or two keys in a row");
-        separate_();
-        if (markers_)
-        {
-            out_.push_back(detail::MARKER);
-            out_.push_back(letter);
-            marked_ = true;
-        }
-        else
-        {
-            detail::append(out_, detail::default_exception_key(letter));
-        }
-        after_key_ = true;
     }
 
     /** @brief Writes a comma when a value precedes this one in the same container. */
@@ -1561,6 +1698,19 @@ private:
         scalar_(std::string_view{text.data(), text.size()});
     }
 
+    /** @brief Writes a time in UTC as an RFC 3339 string with milliseconds. The year of parts is 0 to 9999. */
+    void utc_time_(const detail::broken_down &parts, long long milliseconds)
+    {
+        separate_();
+        out_.push_back('"');
+        detail::append_date_time(out_, parts);
+        out_.push_back('.');
+        detail::append_digits(out_, milliseconds, 3);
+        out_.push_back('Z');
+        out_.push_back('"');
+        done_();
+    }
+
     /** @brief Opens an object or an array. */
     void open_(char bracket)
     {
@@ -1591,13 +1741,6 @@ private:
     int depth_ = 0;
     /** @brief Whether a key was written and its value is still missing. */
     bool after_key_ = false;
-    /**
-     * @brief Whether the text goes into a fields object or to a formatter, which replace key markers. A writer that
-     * user code creates writes no markers.
-     */
-    bool markers_ = false;
-    /** @brief Whether a key marker was written. */
-    bool marked_ = false;
 };
 
 /**
@@ -1608,10 +1751,12 @@ private:
  * order in which their keys were first inserted. Inserting a key that exists replaces its value and keeps its position,
  * and when two sets are merged the right-hand side wins.
  *
+ * Keys are compared as they are written: two keys that differ only in invalid UTF-8, which is replaced, are one key.
+ *
  * Fields are meant to be small: a lookup scans the keys, which beats a map for the handful of keys a log line carries.
  * The serialized text of all fields lives in one string, so building a set costs two allocations however many fields
- * it has. A braced list passed to a logging call is not a fields object: it is serialized only when the line is
- * written.
+ * it has, and a few more for keys that need escaping. A braced list passed to a logging call is not a fields object: it
+ * is serialized only when the line is written.
  *
  * A reserved key of a sink, such as its message key, or its error key in a line with the exception of an exception
  * call, produces a duplicate key in the line. Avoiding that is up to the caller: reserved_keys lists the keys, and
@@ -1646,7 +1791,7 @@ public:
     template <typename T>
     void insert(std::string_view key, const T &value)
     {
-        put_value_(key, !detail::needs_escape(key), value);
+        detail::with_written_key(key, [&](std::string_view written) { put_value_(written, value); });
     }
 
     /**
@@ -1663,7 +1808,7 @@ public:
     template <typename T>
     void insert(const jspdlog::key &k, const T &value)
     {
-        put_value_(k.view(), true, value);
+        put_value_(k.view(), value);
     }
 
     /**
@@ -1676,12 +1821,10 @@ public:
         {
             return;
         }
-        // Set first: a merge that throws part way keeps the fields it has added, which may hold key markers.
-        marked_ = marked_ || other.marked_;
         for (const entry &e : other.entries_)
         {
             const std::string_view text{other.text_.data() + e.begin, e.size};
-            put_text_(other.key_of_(e), e.key_in_text, text);
+            put_text_(other.key_of_(e), text);
         }
     }
 
@@ -1696,39 +1839,44 @@ public:
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     /** @brief The number of distinct keys. */
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
-    /** @brief Whether a key is present. */
-    [[nodiscard]] bool contains(std::string_view key) const noexcept { return index_of_(key) != entries_.size(); }
+    /** @brief Whether a key is present, compared as it is written. */
+    [[nodiscard]] bool contains(std::string_view key) const
+    {
+        return detail::with_written_key(key, [this](std::string_view written) {
+            return index_of_(written) != entries_.size();
+        });
+    }
     /** @brief Whether a char array key is present. It ends at its first null character or at its end. */
     template <std::size_t N>
-    [[nodiscard]] bool contains(const char (&key)[N]) const noexcept
+    [[nodiscard]] bool contains(const char (&key)[N]) const
     {
         return contains(detail::char_array_view(key));
+    }
+    /**
+     * @brief Whether a key is present, given as it is written between its quotes, as reserved_keys gives keys. The key
+     * is compared as it is, not escaped again, so this answers for every key of reserved_keys.
+     */
+    [[nodiscard]] bool contains_written(std::string_view written) const noexcept
+    {
+        return index_of_(written) != entries_.size();
     }
     /** @brief Removes every field. */
     void clear() noexcept
     {
         text_.clear();
         entries_.clear();
-        keys_.clear();
-        marked_ = false;
     }
 
-    /**
-     * @brief Returns the fields as a JSON object in insertion order. An empty set gives {}. An exception object in it
-     * has the keys type, message and cause, whatever the options of a sink say.
-     */
+    /** @brief Returns the fields as a JSON object in insertion order. An empty set gives {}. */
     [[nodiscard]] std::string to_json() const
     {
-        std::string object = object_();
-        if (!marked_)
+        if (text_.empty())
         {
-            return object;
+            return "{}";
         }
-        std::string out;
-        detail::append_replacing_markers(out, object, [](std::string_view marker) {
-            const std::string_view key = detail::default_exception_key(marker[1]);
-            return key.empty() ? marker : key;
-        });
+        std::string out = text_;
+        out.front() = '{';
+        out.push_back('}');
         return out;
     }
 
@@ -1743,12 +1891,8 @@ private:
         std::uint32_t begin;
         /** @brief Size of the whole field, from the comma to the end of the value. */
         std::uint32_t size;
-        /** @brief Offset of the raw key: in text_ when the key needed no escaping, else in keys_. */
-        std::uint32_t key_begin;
-        /** @brief Size of the raw key. */
+        /** @brief Size of the key as it is written, without its quotes. It follows the comma and the opening quote. */
         std::uint32_t key_size;
-        /** @brief Whether the raw key is the quoted key inside text_, as opposed to a copy in keys_. */
-        bool key_in_text;
     };
 
     /** @brief Cuts text_ back to the size it had, unless released, so a field that fails half-written leaves no trace.
@@ -1804,21 +1948,28 @@ private:
             std::is_convertible_v<std::decay_t<K>, std::string_view>,
             "fields: key must be convertible to std::string_view"
         );
-        // A jspdlog::key was checked when it was created, so it is not scanned again.
-        constexpr bool CHECKED = std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>;
         const std::string_view text = detail::key_view(key);
-        put_value_(text, CHECKED || !detail::needs_escape(text), std::forward<V>(value));
+        // A jspdlog::key was checked when it was created, so it is not scanned again.
+        if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>)
+        {
+            put_value_(text, std::forward<V>(value));
+        }
+        else
+        {
+            detail::with_written_key(text, [&](std::string_view written) {
+                put_value_(written, std::forward<V>(value));
+            });
+        }
         if constexpr (sizeof...(Rest) > 0)
         {
             insert_pairs_(std::forward<Rest>(rest)...);
         }
     }
 
-    /** @brief The raw key of an entry. */
+    /** @brief The key of an entry as it is written, without its quotes. */
     [[nodiscard]] std::string_view key_of_(const entry &e) const noexcept
     {
-        const char *base = e.key_in_text ? text_.data() : keys_.data();
-        return {base + e.key_begin, e.key_size};
+        return {text_.data() + e.begin + 2, e.key_size};
     }
 
     /** @brief The text of an entry: a comma, the quoted key, a colon and the value. */
@@ -1827,30 +1978,17 @@ private:
         return {text_.data() + entries_[i].begin, entries_[i].size};
     }
 
-    /** @brief The index of the entry with this raw key, or the number of entries when there is none. */
-    [[nodiscard]] std::size_t index_of_(std::string_view key) const noexcept
+    /** @brief The index of the entry with this written key, or the number of entries when there is none. */
+    [[nodiscard]] std::size_t index_of_(std::string_view written) const noexcept
     {
         for (std::size_t i = 0; i < entries_.size(); ++i)
         {
-            if (key_of_(entries_[i]) == key)
+            if (key_of_(entries_[i]) == written)
             {
                 return i;
             }
         }
         return entries_.size();
-    }
-
-    /** @brief The fields as an object, with their key markers. */
-    [[nodiscard]] std::string object_() const
-    {
-        if (text_.empty())
-        {
-            return "{}";
-        }
-        std::string out = text_;
-        out.front() = '{';
-        out.push_back('}');
-        return out;
     }
 
 #ifdef _MSC_VER
@@ -1859,59 +1997,48 @@ private:
 #pragma warning(disable : 4702)
 #endif
     /**
-     * @brief Writes a comma, the quoted key, a colon and the value to a string, and returns whether the value holds a
-     * key marker. A plain key is copied unscanned.
+     * @brief Writes a comma, the quoted key, a colon and the value to a string. The key is given as it is written, so
+     * it is copied unscanned.
      */
     template <typename T>
-    static bool write_field_(std::string &out, std::string_view key, bool plain_key, const T &value)
+    static void write_field_(std::string &out, std::string_view written, const T &value)
     {
         out.push_back(',');
-        if (plain_key)
-        {
-            out.push_back('"');
-            out.append(key.data(), key.size());
-            out.push_back('"');
-        }
-        else
-        {
-            detail::append_json_quoted(out, key);
-        }
+        out.push_back('"');
+        out.append(written.data(), written.size());
+        out.push_back('"');
         out.push_back(':');
         json_writer w(out);
-        w.markers_ = true;
         w.value(value);
         JSPDLOG_ASSERT(w.complete_(), "jspdlog: a serializer left an object or array open, or wrote no value");
-        return w.marked_;
     }
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
 
-    /** @brief Stores a field from a value. A key that exists keeps its position. */
+    /** @brief Stores a field from a value under a written key. A key that exists keeps its position. */
     template <typename T>
-    void put_value_(std::string_view key, bool plain_key, const T &value)
+    void put_value_(std::string_view written, const T &value)
     {
-        const std::size_t i = index_of_(key);
+        const std::size_t i = index_of_(written);
         if (i != entries_.size())
         {
             std::string text;
-            const bool marked = write_field_(text, key, plain_key, value);
+            write_field_(text, written, value);
             replace_(i, text);
-            marked_ = marked_ || marked;
             return;
         }
         truncate_guard guard(text_);
         const std::size_t begin = text_.size();
-        const bool marked = write_field_(text_, key, plain_key, value);
-        add_entry_(begin, key, plain_key);
+        write_field_(text_, written, value);
+        add_entry_(begin, written.size());
         guard.release();
-        marked_ = marked_ || marked;
     }
 
     /** @brief Stores a field whose text is ready. A key that exists keeps its position. */
-    void put_text_(std::string_view key, bool plain_key, std::string_view text)
+    void put_text_(std::string_view written, std::string_view text)
     {
-        const std::size_t i = index_of_(key);
+        const std::size_t i = index_of_(written);
         if (i != entries_.size())
         {
             replace_(i, text);
@@ -1920,33 +2047,18 @@ private:
         truncate_guard guard(text_);
         const std::size_t begin = text_.size();
         text_.append(text.data(), text.size());
-        add_entry_(begin, key, plain_key);
+        add_entry_(begin, written.size());
         guard.release();
     }
 
     /** @brief Records the field that starts at begin and ends at the end of text_. */
-    void add_entry_(std::size_t begin, std::string_view key, bool plain_key)
+    void add_entry_(std::size_t begin, std::size_t key_size)
     {
         detail::check_fields_size(text_.size());
         entry e{};
         e.begin = static_cast<std::uint32_t>(begin);
         e.size = static_cast<std::uint32_t>(text_.size() - begin);
-        e.key_size = static_cast<std::uint32_t>(key.size());
-        e.key_in_text = plain_key;
-        if (plain_key)
-        {
-            // The quoted key follows the comma and the opening quote, so the raw key is a view into text_.
-            e.key_begin = e.begin + 2;
-            entries_.push_back(e);
-            return;
-        }
-        // Make room for the entry first, so adding it cannot fail and leave its key behind in keys_.
-        if (entries_.size() == entries_.capacity())
-        {
-            entries_.reserve((entries_.capacity() * 2) + 1);
-        }
-        e.key_begin = static_cast<std::uint32_t>(keys_.size());
-        keys_.append(key.data(), key.size());
+        e.key_size = static_cast<std::uint32_t>(key_size);
         entries_.push_back(e);
     }
 
@@ -1962,11 +2074,6 @@ private:
         for (std::size_t j = i + 1; j < entries_.size(); ++j)
         {
             entries_[j].begin = static_cast<std::uint32_t>(static_cast<std::int64_t>(entries_[j].begin) + delta);
-            if (entries_[j].key_in_text)
-            {
-                entries_[j].key_begin =
-                    static_cast<std::uint32_t>(static_cast<std::int64_t>(entries_[j].key_begin) + delta);
-            }
         }
     }
 
@@ -1974,10 +2081,6 @@ private:
     std::string text_;
     /** @brief Where each field lies in text_, in the same order. */
     std::vector<entry> entries_;
-    /** @brief Raw keys that needed escaping, so lookups compare raw keys. Usually empty. */
-    std::string keys_;
-    /** @brief Whether text_ may hold key markers. It stays set when the field that had one is replaced. */
-    bool marked_ = false;
 };
 
 namespace detail
@@ -2057,6 +2160,19 @@ template <typename T>
 inline constexpr bool is_range_v<T, std::enable_if_t<range_adl::has_begin_end<T>::value>> =
     !std::is_same_v<range_adl::element_t<T>, T>;
 
+/**
+ * @brief Whether a type is a path like std::filesystem::path: a range of itself with a u8string function. This does not
+ * need the header of std::filesystem.
+ */
+template <typename T, typename = void>
+inline constexpr bool is_path_v = false;
+template <typename T>
+inline constexpr bool is_path_v<
+    T,
+    std::void_t<
+        std::enable_if_t<std::is_same_v<range_adl::element_t<T>, T>>,
+        decltype(std::declval<const T &>().u8string())>> = true;
+
 /** @brief Whether a type is a map whose keys convert to std::string_view. */
 template <typename T, typename = void>
 inline constexpr bool is_string_keyed_map_v = false;
@@ -2121,26 +2237,21 @@ struct writer_access
     {
         w.floating_(number);
     }
-    /** @brief Writes fields as an object, keeping its key markers where the writer's text goes to a formatter. */
+    /** @brief Writes a time in UTC as a string. */
+    static void utc_time(json_writer &w, const broken_down &parts, long long milliseconds)
+    {
+        w.utc_time_(parts, milliseconds);
+    }
+    /** @brief Writes fields as an object. */
     static void object(json_writer &w, const fields &f)
     {
-        if (!w.markers_)
-        {
-            w.scalar_(f.to_json());
-            return;
-        }
-        w.scalar_(f.object_()); // a copy: the writer may append to the string that holds the text of f
-        w.marked_ = w.marked_ || f.marked_;
+        w.scalar_(f.to_json()); // a copy: the writer may append to the string that holds the text of f
     }
-    /** @brief Writes the key of a member of an exception object. */
-    static void exception_key(json_writer &w, char letter) { w.exception_key_(letter); }
     /** @brief Whether exactly one value was written and nothing is left open. */
     static bool complete(const json_writer &w) noexcept { return w.complete_(); }
-    /** @brief Whether a key marker was written. */
-    static bool marked(const json_writer &w) noexcept { return w.marked_; }
-    /** @brief Creates a writer that appends to spdlog's buffer, with key markers. */
+    /** @brief Creates a writer that appends to spdlog's buffer. */
     static json_writer to_buffer(spdlog::memory_buf_t &out) noexcept { return {out, 0}; }
-    /** @brief Appends the raw keys of fields, in their order. */
+    /** @brief Appends the keys of fields as they are written, in their order. */
     static void append_keys(const fields &f, std::vector<std::string> &keys)
     {
         for (const fields::entry &e : f.entries_)
@@ -2150,8 +2261,6 @@ struct writer_access
     }
     /** @brief The serialized fields, each entry starting with a comma. */
     static std::string_view text(const fields &f) noexcept { return f.text_; }
-    /** @brief Whether the text may hold key markers. */
-    static bool marked(const fields &f) noexcept { return f.marked_; }
 };
 
 /** @brief Multiplies by a positive factor, stopping at the limits of the type instead of overflowing. */
@@ -2286,35 +2395,6 @@ long long floor_milliseconds(std::chrono::duration<Rep, Period> d) noexcept
     }
 }
 
-/** @brief Builds an RFC 3339 timestamp in a fixed buffer, one zero-padded number and separator at a time. */
-class rfc3339_buffer
-{
-public:
-    /** @brief Appends a number zero-padded to width digits, then a separator. */
-    void put(long long number, int width, char separator) noexcept
-    {
-        static constexpr long long BASE = 10;
-        for (int i = width - 1; i >= 0; --i)
-        {
-            text_[size_ + static_cast<std::size_t>(i)] = static_cast<char>('0' + (number % BASE));
-            number /= BASE;
-        }
-        size_ += static_cast<std::size_t>(width);
-        text_[size_++] = separator;
-    }
-
-    /** @brief The text written so far. */
-    [[nodiscard]] std::string_view view() const noexcept { return {text_.data(), size_}; }
-
-private:
-    /** @brief The length of YYYY-MM-DDTHH:MM:SS.mmmZ. */
-    static constexpr std::size_t LENGTH = 24;
-    /** @brief The characters written so far. */
-    std::array<char, LENGTH> text_{};
-    /** @brief The number of characters written. */
-    std::size_t size_ = 0;
-};
-
 /**
  * @brief Writes a time point as an RFC 3339 UTC string with milliseconds, rounded toward negative infinity, so times
  * before 1970 get 0 to 999 milliseconds. Years outside 0000 to 9999 cannot be written in RFC 3339 and become null.
@@ -2327,39 +2407,21 @@ void write_time_point(json_writer &w, const std::chrono::time_point<Clock, Durat
         "jspdlog: only system_clock time points have a defined epoch; convert other clocks to system_clock first"
     );
     static constexpr long long MS_PER_SECOND = 1000;
-    static constexpr long long SECONDS_PER_MINUTE = 60;
-    static constexpr long long MINUTES_PER_HOUR = 60;
-    static constexpr long long MS_PER_MINUTE = MS_PER_SECOND * SECONDS_PER_MINUTE;
-    static constexpr long long MS_PER_HOUR = MS_PER_MINUTE * MINUTES_PER_HOUR;
-    static constexpr long long HOURS_PER_DAY = 24;
-    static constexpr long long MS_PER_DAY = MS_PER_HOUR * HOURS_PER_DAY;
-    static constexpr long long LAST_YEAR = 9999;
     const long long ms = floor_milliseconds(tp.time_since_epoch());
-    long long days = ms / MS_PER_DAY;
-    long long in_day = ms % MS_PER_DAY;
-    if (in_day < 0)
+    long long second = ms / MS_PER_SECOND;
+    long long fraction = ms % MS_PER_SECOND;
+    if (fraction < 0)
     {
-        in_day += MS_PER_DAY;
-        --days;
+        fraction += MS_PER_SECOND;
+        --second;
     }
-    long long year = 0;
-    unsigned month = 0;
-    unsigned day = 0;
-    civil_from_days(days, year, month, day);
-    if (year < 0 || year > LAST_YEAR)
+    broken_down parts;
+    if (!break_down(second, false, parts))
     {
         writer_access::scalar(w, "null");
         return;
     }
-    rfc3339_buffer text;
-    text.put(year, 4, '-');
-    text.put(month, 2, '-');
-    text.put(day, 2, 'T');
-    text.put(in_day / MS_PER_HOUR, 2, ':');
-    text.put((in_day / MS_PER_MINUTE) % MINUTES_PER_HOUR, 2, ':');
-    text.put((in_day / MS_PER_SECOND) % SECONDS_PER_MINUTE, 2, '.');
-    text.put(in_day % MS_PER_SECOND, 3, 'Z');
-    writer_access::string(w, text.view());
+    writer_access::utc_time(w, parts, fraction);
 }
 
 /** @brief Whether a range declares bool as its value type, as a std::vector of bool does. */
@@ -2405,6 +2467,166 @@ void write_object(json_writer &w, const M &m)
     w.end_object();
 }
 
+/** @brief The string written for a redacted_value. */
+inline constexpr std::string_view REDACTED_TEXT = "[redacted]";
+
+/** @brief Whether a type is a masked_value. */
+template <typename T>
+inline constexpr bool is_masked_value_v = false;
+template <typename Text>
+inline constexpr bool is_masked_value_v<masked_value<Text>> = true;
+
+/** @brief The bytes of the character of text that starts at at: a code point, or one byte of invalid UTF-8. */
+inline std::size_t masked_character_size(std::string_view text, std::size_t at) noexcept
+{
+    const auto *const p = reinterpret_cast<const unsigned char *>(text.data()) + at;
+    if (*p < 0x80U)
+    {
+        return 1;
+    }
+    const utf8_step step = next_utf8(p, reinterpret_cast<const unsigned char *>(text.data() + text.size()));
+    return step.valid ? step.size : 1;
+}
+
+/** @brief Writes text as a string with every character but the last keep_last replaced by *. */
+inline void write_masked(json_writer &w, std::string_view text, std::size_t keep_last)
+{
+    std::size_t characters = 0;
+    for (std::size_t at = 0; at < text.size(); at += masked_character_size(text, at))
+    {
+        ++characters;
+    }
+    spdlog::memory_buf_t out;
+    std::size_t at = 0;
+    for (std::size_t hidden = characters > keep_last ? characters - keep_last : 0; hidden > 0; --hidden)
+    {
+        out.push_back('*');
+        at += masked_character_size(text, at);
+    }
+    append(out, text.substr(at));
+    writer_access::string(w, std::string_view{out.data(), out.size()});
+}
+
+/** @brief Writes a masked_value, or null when it holds a null C string. */
+template <typename Text>
+void write_masked_value(json_writer &w, const masked_value<Text> &v)
+{
+    using text_type = std::remove_cv_t<std::remove_reference_t<Text>>;
+    if constexpr (std::is_pointer_v<text_type>)
+    {
+        if (v.text == nullptr)
+        {
+            writer_access::scalar(w, "null");
+            return;
+        }
+        write_masked(w, std::string_view{v.text}, v.keep_last);
+    }
+    else if constexpr (is_char_array_v<text_type>)
+    {
+        write_masked(w, char_array_view(v.text), v.keep_last);
+    }
+    else
+    {
+        write_masked(w, std::string_view(v.text), v.keep_last);
+    }
+}
+
+/** @brief Whether a type is a hex_value_of or a base64_value_of. */
+template <typename T>
+inline constexpr bool is_hex_value_v = false;
+template <typename Bytes>
+inline constexpr bool is_hex_value_v<hex_value_of<Bytes>> = true;
+template <typename T>
+inline constexpr bool is_base64_value_v = false;
+template <typename Bytes>
+inline constexpr bool is_base64_value_v<base64_value_of<Bytes>> = true;
+
+/** @brief The value of a byte of any of the byte types. */
+inline unsigned byte_value(std::byte b) noexcept
+{
+    return std::to_integer<unsigned>(b);
+}
+/** @brief The same for an unsigned char. */
+inline unsigned byte_value(unsigned char b) noexcept
+{
+    return b;
+}
+/** @brief The same for a char, whatever its sign. */
+inline unsigned byte_value(char b) noexcept
+{
+    return static_cast<unsigned char>(b);
+}
+
+/** @brief Writes bytes as a string of lowercase hex digits. */
+template <typename R>
+void write_hex(json_writer &w, const R &bytes)
+{
+    spdlog::memory_buf_t out;
+    out.push_back('"');
+    const auto *const data = std::data(bytes);
+    for (std::size_t i = 0; i < std::size(bytes); ++i)
+    {
+        const unsigned b = byte_value(data[i]);
+        out.push_back(HEX_DIGITS[b >> 4U]);
+        out.push_back(HEX_DIGITS[b & 0x0FU]);
+    }
+    out.push_back('"');
+    // Hex digits need no escaping.
+    writer_access::scalar(w, std::string_view{out.data(), out.size()});
+}
+
+/** @brief Writes bytes as a string of Base64 with padding. */
+template <typename R>
+void write_base64(json_writer &w, const R &bytes)
+{
+    static constexpr std::string_view ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static constexpr std::size_t GROUP = 3; // three bytes give four characters of six bits each
+    static constexpr unsigned SIX_BITS = 0x3FU;
+    spdlog::memory_buf_t out;
+    out.push_back('"');
+    const auto *const data = std::data(bytes);
+    const std::size_t size = std::size(bytes);
+    for (std::size_t at = 0; at < size; at += GROUP)
+    {
+        const std::size_t count = std::min(size - at, GROUP);
+        unsigned bits = byte_value(data[at]) << 16U;
+        if (count > 1)
+        {
+            bits |= byte_value(data[at + 1]) << 8U;
+        }
+        if (count > 2)
+        {
+            bits |= byte_value(data[at + 2]);
+        }
+        out.push_back(ALPHABET[bits >> 18U]);
+        out.push_back(ALPHABET[(bits >> 12U) & SIX_BITS]);
+        out.push_back(count > 1 ? ALPHABET[(bits >> 6U) & SIX_BITS] : '=');
+        out.push_back(count > 2 ? ALPHABET[bits & SIX_BITS] : '=');
+    }
+    out.push_back('"');
+    // No character of Base64 needs escaping.
+    writer_access::scalar(w, std::string_view{out.data(), out.size()});
+}
+
+/**
+ * @brief Writes a path, a range of paths with u8string, such as std::filesystem::path, as the UTF-8 string that
+ * u8string gives. u8string can throw for a path that has no UTF-8 form, as on Windows.
+ */
+template <typename P>
+void write_path(json_writer &w, const P &path)
+{
+    // A std::string before C++20, a std::u8string from then on.
+    const auto text = path.u8string();
+    if constexpr (std::is_same_v<typename std::remove_cv_t<decltype(text)>::value_type, char>)
+    {
+        writer_access::string(w, text);
+    }
+    else
+    {
+        writer_access::string(w, std::string_view{reinterpret_cast<const char *>(text.data()), text.size()});
+    }
+}
+
 /** @brief Writes a std::pair or std::tuple as an array. */
 template <typename T>
 void write_tuple(json_writer &w, const T &t)
@@ -2425,9 +2647,6 @@ void write_variant(json_writer &w, const std::variant<Ts...> &v)
     }
     std::visit([&w](const auto &alternative) { w.value(alternative); }, v);
 }
-
-/** @brief How many nested causes are written at most. Deeper ones are left out. */
-inline constexpr int MAX_EXCEPTION_DEPTH = 8;
 
 /** @brief Removes a leading class or struct, which MSVC writes in front of a type name. */
 inline void strip_class_keyword(std::string &name)
@@ -2492,30 +2711,24 @@ inline std::string exception_type_name(const std::exception &ex)
 #endif
 }
 
-/** @brief Writes an exception that is not a std::exception, of which only that is known. */
-inline void write_unknown_exception(json_writer &w)
-{
-    w.begin_object();
-    writer_access::exception_key(w, MARK_TYPE);
-    writer_access::string(w, "unknown");
-    w.end_object();
-}
+/** @brief The type written for an exception that is not a std::exception. */
+inline constexpr std::string_view UNKNOWN_EXCEPTION_TYPE = "unknown";
 
 /**
- * @brief Writes an exception as an object with its type and message, and its nested causes as a chain.
+ * @brief Calls visit(type, message) for ex and then for each nested cause, outermost first, with at most
+ * MAX_EXCEPTION_DEPTH causes. The message is an optional that is empty for a cause that is not a std::exception, of
+ * which only that is known, and which ends the chain.
  *
- * A std::nested_exception that holds no cause, such as one thrown by std::throw_with_nested outside a handler, has no
- * cause member: std::rethrow_if_nested would call std::terminate for it.
+ * A std::nested_exception that holds no cause, such as one thrown by std::throw_with_nested outside a handler, ends the
+ * chain: std::rethrow_if_nested would call std::terminate for it.
  */
+template <typename Visit>
 // NOLINTNEXTLINE(misc-no-recursion): the recursion stops at MAX_EXCEPTION_DEPTH
-inline void write_exception(json_writer &w, const std::exception &ex, int depth = 0)
+void visit_exception_chain(const std::exception &ex, const Visit &visit, int depth = 0)
 {
-    w.begin_object();
-    writer_access::exception_key(w, MARK_TYPE);
-    writer_access::string(w, exception_type_name(ex));
+    const std::string type = exception_type_name(ex);
     const char *what = ex.what();
-    writer_access::exception_key(w, MARK_MESSAGE);
-    writer_access::string(w, std::string_view{what != nullptr ? what : ""});
+    visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""});
 #if JSPDLOG_HAS_EXCEPTIONS && JSPDLOG_HAS_RTTI
     const auto *nested = dynamic_cast<const std::nested_exception *>(&ex);
     if (depth < MAX_EXCEPTION_DEPTH && nested != nullptr && nested->nested_ptr() != nullptr)
@@ -2526,19 +2739,72 @@ inline void write_exception(json_writer &w, const std::exception &ex, int depth 
         }
         catch (const std::exception &cause)
         {
-            writer_access::exception_key(w, MARK_CAUSE);
-            write_exception(w, cause, depth + 1);
+            visit_exception_chain(cause, visit, depth + 1);
         }
         catch (...)
         {
-            writer_access::exception_key(w, MARK_CAUSE);
-            write_unknown_exception(w);
+            visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{});
         }
     }
 #else
     (void)depth;
 #endif
-    w.end_object();
+}
+
+/** @brief The same for the exception behind a pointer that holds one. */
+template <typename Visit>
+void visit_exception_ptr(const std::exception_ptr &p, const Visit &visit)
+{
+#if JSPDLOG_HAS_EXCEPTIONS
+    try
+    {
+        std::rethrow_exception(p);
+    }
+    catch (const std::exception &ex)
+    {
+        visit_exception_chain(ex, visit);
+        return;
+    }
+    catch (...) // NOLINT(bugprone-empty-catch): an exception of another type is visited as unknown below
+    {
+    }
+#else
+    (void)p;
+#endif
+    visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{});
+}
+
+/**
+ * @brief Writes an exception value: an object with the type and the message, and each cause as an object under cause in
+ * the one it caused. chain(visit) calls visit for the exception and its causes, as visit_exception_chain does.
+ */
+template <typename Chain>
+void write_exception_object(json_writer &w, const Chain &chain)
+{
+    int open = 0;
+    chain([&](std::string_view type, const std::optional<std::string_view> &message) {
+        if (open > 0)
+        {
+            w.key("cause");
+        }
+        w.begin_object();
+        ++open;
+        w.member("type", type);
+        if (message)
+        {
+            w.member("message", *message);
+        }
+    });
+    for (; open > 0; --open)
+    {
+        w.end_object();
+    }
+}
+
+/** @brief Writes an exception with its causes as a value. */
+inline void write_exception(json_writer &w, const std::exception &ex)
+{
+    write_exception_object(w, [&ex](const auto &visit) { visit_exception_chain(ex, visit); });
 }
 
 /** @brief Writes the exception behind a pointer like write_exception, or null for a null pointer. */
@@ -2549,21 +2815,7 @@ inline void write_exception_ptr(json_writer &w, const std::exception_ptr &p)
         writer_access::scalar(w, "null");
         return;
     }
-#if JSPDLOG_HAS_EXCEPTIONS
-    try
-    {
-        std::rethrow_exception(p);
-    }
-    catch (const std::exception &ex)
-    {
-        write_exception(w, ex);
-        return;
-    }
-    catch (...) // NOLINT(bugprone-empty-catch): an exception of another type is written as unknown below
-    {
-    }
-#endif
-    write_unknown_exception(w);
+    write_exception_object(w, [&p](const auto &visit) { visit_exception_ptr(p, visit); });
 }
 
 /**
@@ -2574,7 +2826,8 @@ template <typename T>
 inline constexpr bool has_json_form_v =
     std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> || is_char_array_v<T> ||
     std::is_same_v<T, std::nullptr_t> || std::is_same_v<T, std::monostate> || std::is_same_v<T, raw_json> ||
-    std::is_same_v<T, fields> || has_serializer_v<T> || has_adl_serialize_v<T> ||
+    std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> || is_masked_value_v<T> || is_hex_value_v<T> ||
+    is_base64_value_v<T> || is_path_v<T> || has_serializer_v<T> || has_adl_serialize_v<T> ||
     std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
     std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> || is_variant_v<T> || is_duration_v<T> ||
     is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> || is_range_v<T>;
@@ -2651,6 +2904,22 @@ void write_value(json_writer &w, const T &v)
     {
         writer_access::object(w, v);
     }
+    else if constexpr (std::is_same_v<value_type, redacted_value>)
+    {
+        writer_access::string(w, REDACTED_TEXT);
+    }
+    else if constexpr (is_masked_value_v<value_type>)
+    {
+        write_masked_value(w, v);
+    }
+    else if constexpr (is_hex_value_v<value_type>)
+    {
+        write_hex(w, v.bytes);
+    }
+    else if constexpr (is_base64_value_v<value_type>)
+    {
+        write_base64(w, v.bytes);
+    }
     else if constexpr (has_serializer_v<value_type>)
     {
         serializer<value_type>::write(w, v);
@@ -2704,6 +2973,10 @@ void write_value(json_writer &w, const T &v)
     {
         write_time_point(w, v);
     }
+    else if constexpr (is_path_v<value_type>)
+    {
+        write_path(w, v);
+    }
     else if constexpr (is_tuple_like_v<value_type>)
     {
         write_tuple(w, v);
@@ -2736,8 +3009,7 @@ void write_value(json_writer &w, const T &v)
         static_assert(
             dependent_false_v<value_type>,
             "jspdlog: no JSON form for this type. Define jspdlog_serialize(json_writer &, const T &) next to the type, "
-            "or specialize jspdlog::serializer<T>. A std::filesystem::path is rejected: convert it with string() or "
-            "u8string()"
+            "or specialize jspdlog::serializer<T>"
         );
     }
 }
@@ -2808,12 +3080,17 @@ struct json_options
      * too, so a field must not have it there: see reserved_keys.
      */
     std::string error_key = "error";
-    /** @brief Key of the type name inside an exception object, whether a call passed it first or it is a field value.
+    /**
+     * @brief Key of the type name inside the exception object of an exception passed first to a logging call. An
+     * exception that is a field value has the key type.
      */
     std::string error_type_key = "type";
-    /** @brief Key of the message inside an exception object. */
+    /** @brief Key of the message inside that exception object. A field value has the key message. */
     std::string error_message_key = "message";
-    /** @brief Key of the nested cause inside an exception object, itself an exception object. */
+    /**
+     * @brief Key of the nested cause inside that exception object, itself an exception object. A field value has the
+     * key cause.
+     */
     std::string error_cause_key = "cause";
 
     /**
@@ -2840,7 +3117,7 @@ struct json_options
      *
      * Use them for what belongs to the deployment and not to a request, such as ecs.version, service.name or host.name.
      * Their keys are reserved keys, so a field of a line must not repeat one, and none may be a header, source, message
-     * or error key. An exception among the values has the exception keys of these options.
+     * or error key.
      *
      * @code
      * auto options = jspdlog::presets::ecs();
@@ -2884,8 +3161,9 @@ inline void require_distinct(std::initializer_list<const std::string *> keys)
  * @brief Rejects options that would write a key twice: among the keys of the line, those of the static fields included,
  * inside the call site object and inside an exception object.
  *
- * Keys are compared as given, before escaping. Level names, severity numbers and the line terminator may be anything.
- * The static fields have distinct keys of their own, as every fields object does.
+ * The keys of the options are compared as given, before escaping, and with those of the static fields as written. Level
+ * names, severity numbers and the line terminator may be anything. The static fields have distinct keys of their own,
+ * as every fields object does.
  */
 inline void validate(const json_options &o)
 {
@@ -2924,9 +3202,14 @@ inline void validate(const json_options &o)
 } // namespace detail
 
 /**
- * @brief The keys a field must not have in a line of a sink with these options, as they are given, in the order of the
- * line: the enabled header keys, the source key or the three call site keys with source_flat, the keys of the static
- * fields and the message key.
+ * @brief The keys a field must not have in a line of a sink with these options, as they are written, in the order of
+ * the line: the enabled header keys, the source key or the three call site keys with source_flat, the keys of the
+ * static fields and the message key.
+ *
+ * Written means as in the line, between the quotes: a key with a quote, a backslash, a control character or invalid
+ * UTF-8 differs from the text that was given, and every other key is the given text. Check them with
+ * fields::contains_written, which takes keys in that form; fields::contains takes keys as they are given and escapes
+ * them.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
@@ -2936,37 +3219,40 @@ inline void validate(const json_options &o)
  * @code
  * for (const std::string &key : jspdlog::reserved_keys(options))
  * {
- *     assert(!request_fields.contains(key));
+ *     assert(!request_fields.contains_written(key));
  * }
  * @endcode
  */
 [[nodiscard]] inline std::vector<std::string> reserved_keys(const json_options &options)
 {
     std::vector<std::string> keys;
-    const auto add = [&keys](const std::optional<std::string> &key) {
+    const auto add = [&keys](const std::string &key) {
+        detail::with_written_key(key, [&keys](std::string_view written) { keys.emplace_back(written); });
+    };
+    const auto add_enabled = [&add](const std::optional<std::string> &key) {
         if (key)
         {
-            keys.push_back(*key);
+            add(*key);
         }
     };
-    add(options.timestamp_key);
-    add(options.logger_key);
-    add(options.level_key);
-    add(options.severity_key);
-    add(options.process_key);
-    add(options.thread_key);
+    add_enabled(options.timestamp_key);
+    add_enabled(options.logger_key);
+    add_enabled(options.level_key);
+    add_enabled(options.severity_key);
+    add_enabled(options.process_key);
+    add_enabled(options.thread_key);
     if (options.source_key && options.source_flat)
     {
-        keys.push_back(options.source_file_key);
-        keys.push_back(options.source_line_key);
-        keys.push_back(options.source_function_key);
+        add(options.source_file_key);
+        add(options.source_line_key);
+        add(options.source_function_key);
     }
     else
     {
-        add(options.source_key);
+        add_enabled(options.source_key);
     }
     detail::writer_access::append_keys(options.static_fields, keys);
-    keys.push_back(options.message_key);
+    add(options.message_key);
     return keys;
 }
 
@@ -2975,9 +3261,10 @@ inline void validate(const json_options &o)
  *
  * The line holds the header fields chosen in json_options, the call site if source_key is set (as an object, or as
  * three fields with source_flat), the static fields of the options, the fields of a json_logger call and the message. A
- * payload written by a json_logger is split into fields and message, and its key markers become the exception keys of
- * these options, so a line follows one set of options however many loggers share the sink. Any other payload is escaped
- * whole into the message field, so the line is valid JSON whoever logged it.
+ * payload written by a json_logger is split into fields, the exception of an exception call and the message. The
+ * exception becomes an object under the error key of these options, with their names for its members, after the bound
+ * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
+ * into the message field, so the line is valid JSON whoever logged it.
  *
  * Debug builds check through JSPDLOG_ASSERT that no field of a line has one of the reserved_keys of these options, nor
  * the error key in a line with the exception of an exception call.
@@ -3072,31 +3359,37 @@ public:
             }
         }
 
-        if (!static_text_.empty())
-        {
-            std::string_view fields = static_text_;
+        const auto append_fields = [&](std::string_view fields) {
             drop_first_comma_(fields, first);
             detail::append(dest, fields);
-        }
+        };
+        append_fields(detail::writer_access::text(opts_.static_fields));
 
         const std::string_view payload = detail::view(msg.payload);
         const detail::parsed_payload parsed = detail::parse_payload(payload, token_);
+        JSPDLOG_ASSERT(
+            !parsed.other_token,
+            "jspdlog: a payload with another module's token; pass the json_logger to that module or clone() it instead "
+            "of attach, adopt or a constructor on a shared sink"
+        );
         if (parsed.ours)
         {
             JSPDLOG_ASSERT(
-                !detail::clashes(parsed.fields, reserved_, std::string_view{error_key_.data(), error_key_.size() - 1}),
+                !detail::clashes(
+                    parsed.fields,
+                    reserved_,
+                    parsed.exception.empty() ? std::string_view{}
+                                             : std::string_view{error_key_.data(), error_key_.size() - 1}
+                ),
                 "jspdlog: a field has a reserved key of the line"
             );
-            if (parsed.flags == 0)
+            append_fields(parsed.fields.substr(0, parsed.split));
+            if (!parsed.exception.empty())
             {
-                std::string_view fields = parsed.fields;
-                drop_first_comma_(fields, first);
-                detail::append(dest, fields);
+                key(error_key_);
+                append_exception_(dest, parsed.exception);
             }
-            else
-            {
-                append_fields_marked_(dest, parsed.fields, first);
-            }
+            append_fields(parsed.fields.substr(parsed.split));
             if (!parsed.message.empty())
             {
                 key(message_key_);
@@ -3146,23 +3439,9 @@ private:
         error_type_key_ = quote_key_(opts_.error_type_key);
         error_message_key_ = quote_key_(opts_.error_message_key);
         error_cause_key_ = quote_key_(opts_.error_cause_key);
-        // Once, so a line only appends the text. The marker keys must be ready.
-        const std::string_view static_fields = detail::writer_access::text(opts_.static_fields);
-        if (detail::writer_access::marked(opts_.static_fields))
-        {
-            detail::append_replacing_markers(static_text_, static_fields, [this](std::string_view marker) {
-                return key_for_marker_(marker);
-            });
-        }
-        else
-        {
-            static_text_ = static_fields;
-        }
         for (const std::string &key : reserved_keys(opts_))
         {
-            std::string quoted;
-            detail::append_json_quoted(quoted, key);
-            reserved_.push_back(std::move(quoted));
+            reserved_.push_back('"' + key + '"');
         }
         for (std::size_t i = 0; i < LEVEL_COUNT; ++i)
         {
@@ -3208,54 +3487,41 @@ private:
         }
     }
 
-    /** @brief The key of this sink for the two bytes of a key marker. Unknown bytes stay as they are. */
-    [[nodiscard]] std::string_view key_for_marker_(std::string_view marker) const noexcept
+    /**
+     * @brief Appends the exception object of a call with the keys of this sink, from an exception section that
+     * parse_payload accepted.
+     */
+    void append_exception_(spdlog::memory_buf_t &dest, std::string_view section) const
     {
-        switch (marker[1])
+        if (section == "null")
         {
-        case detail::MARK_ERROR:
-            return error_key_;
-        case detail::MARK_TYPE:
-            return error_type_key_;
-        case detail::MARK_MESSAGE:
-            return error_message_key_;
-        case detail::MARK_CAUSE:
-            return error_cause_key_;
-        default:
-            return marker;
+            detail::append(dest, section);
+            return;
         }
-    }
-
-    /** @brief Appends fields with every key marker replaced by the key of this sink. */
-    void append_fields_marked_(spdlog::memory_buf_t &dest, std::string_view fields, bool &first) const
-    {
-        drop_first_comma_(fields, first);
-        detail::append_replacing_markers(dest, fields, [this](std::string_view marker) {
-            return key_for_marker_(marker);
-        });
-    }
-
-    /** @brief Appends two decimal digits of a value from 0 to 99. */
-    template <typename Buffer>
-    static void append_2_(Buffer &out, int value)
-    {
-        static constexpr int BASE = 10;
-        out.push_back(static_cast<char>('0' + (value / BASE)));
-        out.push_back(static_cast<char>('0' + (value % BASE)));
-    }
-
-    /** @brief Appends exactly digits decimal digits of value, with leading zeros. */
-    template <typename Buffer>
-    static void append_digits_(Buffer &out, std::int64_t value, int digits)
-    {
-        static constexpr std::int64_t BASE = 10;
-        std::array<char, NANO_DIGITS> text{}; // The fraction of a second has at most nine digits.
-        for (int i = digits; i > 0; --i)
+        int open = 0;
+        while (!section.empty())
         {
-            text[static_cast<std::size_t>(i - 1)] = static_cast<char>('0' + (value % BASE));
-            value /= BASE;
+            if (open > 0)
+            {
+                dest.push_back(',');
+                detail::append(dest, error_cause_key_);
+            }
+            dest.push_back('{');
+            ++open;
+            detail::append(dest, error_type_key_);
+            detail::append(dest, detail::take_section_value(section));
+            const std::string_view message = detail::take_section_value(section);
+            if (message != "null")
+            {
+                dest.push_back(',');
+                detail::append(dest, error_message_key_);
+                detail::append(dest, message);
+            }
         }
-        out.append(text.data(), text.data() + digits);
+        for (; open > 0; --open)
+        {
+            dest.push_back('}');
+        }
     }
 
     /**
@@ -3297,14 +3563,14 @@ private:
         switch (opts_.timestamp_style)
         {
         case timestamp_format::rfc3339_micros:
-            append_digits_(dest, nanos / NANOS_PER_MICRO, MICRO_DIGITS);
+            detail::append_digits(dest, nanos / NANOS_PER_MICRO, MICRO_DIGITS);
             break;
         case timestamp_format::rfc3339_nanos:
-            append_digits_(dest, nanos, NANO_DIGITS);
+            detail::append_digits(dest, nanos, NANO_DIGITS);
             break;
         case timestamp_format::rfc3339_millis:
         case timestamp_format::epoch_millis: // Returned above.
-            append_digits_(dest, nanos / NANOS_PER_MILLI, MILLI_DIGITS);
+            detail::append_digits(dest, nanos / NANOS_PER_MILLI, MILLI_DIGITS);
             break;
         }
         detail::append(dest, zone_);
@@ -3313,7 +3579,6 @@ private:
     /** @brief Builds the cached parts of the RFC 3339 string of one second: everything but the fraction. */
     void cache_second_(std::chrono::seconds second)
     {
-        static constexpr int CENTURY = 100;
         static constexpr int MINUTES_PER_HOUR = 60;
         detail::broken_down parts;
         const bool local = opts_.time_type != spdlog::pattern_time_type::utc;
@@ -3323,21 +3588,9 @@ private:
         {
             return;
         }
-        const int year = static_cast<int>(parts.year);
         cached_prefix_.clear();
         cached_prefix_.push_back('"');
-        append_2_(cached_prefix_, year / CENTURY);
-        append_2_(cached_prefix_, year % CENTURY);
-        cached_prefix_.push_back('-');
-        append_2_(cached_prefix_, static_cast<int>(parts.month));
-        cached_prefix_.push_back('-');
-        append_2_(cached_prefix_, static_cast<int>(parts.day));
-        cached_prefix_.push_back('T');
-        append_2_(cached_prefix_, static_cast<int>(parts.hour));
-        cached_prefix_.push_back(':');
-        append_2_(cached_prefix_, static_cast<int>(parts.minute));
-        cached_prefix_.push_back(':');
-        append_2_(cached_prefix_, static_cast<int>(parts.second));
+        detail::append_date_time(cached_prefix_, parts);
         cached_prefix_.push_back('.');
         zone_.clear();
         if (parts.utc)
@@ -3347,9 +3600,9 @@ private:
         }
         const int magnitude = parts.offset_minutes < 0 ? -parts.offset_minutes : parts.offset_minutes;
         zone_.push_back(parts.offset_minutes < 0 ? '-' : '+');
-        append_2_(zone_, magnitude / MINUTES_PER_HOUR);
+        detail::append_digits(zone_, magnitude / MINUTES_PER_HOUR, 2);
         zone_.push_back(':');
-        append_2_(zone_, magnitude % MINUTES_PER_HOUR);
+        detail::append_digits(zone_, magnitude % MINUTES_PER_HOUR, 2);
         zone_.push_back('"');
     }
 
@@ -3395,12 +3648,10 @@ private:
     std::string timestamp_key_, logger_key_, level_key_, severity_key_, process_key_, thread_key_, source_key_;
     /** @brief The call site keys, quoted and followed by a colon. */
     std::string source_file_key_, source_line_key_, source_function_key_;
-    /** @brief The exception keys, quoted and followed by a colon, which key markers stand for. */
+    /** @brief The keys of the exception of a call, quoted and followed by a colon. */
     std::string error_key_, error_type_key_, error_message_key_, error_cause_key_;
-    /** @brief The static fields as written in a line, each entry starting with a comma. */
-    std::string static_text_;
     /**
-     * @brief The keys of reserved_keys, quoted, which debug builds look for in the fields of a line. Stored in every
+     * @brief The keys of reserved_keys in quotes, which debug builds look for in the fields of a line. Stored in every
      * build, so the layout does not depend on NDEBUG.
      */
     std::vector<std::string> reserved_;
@@ -3422,8 +3673,9 @@ private:
  * @brief Makes a logger that jspdlog does not wrap write JSON lines.
  *
  * Plain messages become {"message":"..."} with the header fields and the static fields of the options. Use it on the
- * default logger or on third-party loggers. It replaces the formatter of every sink of the logger. Throws
- * std::invalid_argument when the options would write a key twice.
+ * default logger or on third-party loggers. It replaces the formatter of every sink of the logger, so call it in the
+ * module that owns the sinks, as json_logger describes. Throws std::invalid_argument when the options would write a key
+ * twice.
  */
 inline void install_json_formatter(spdlog::logger &logger, const json_options &options = {})
 {
@@ -3441,7 +3693,7 @@ inline void install_json_formatter(spdlog::sinks::sink &sink, const json_options
  *
  * A preset is a function that returns a filled json_options, so change any member afterwards. Each one leaves the call
  * site off: set source_key to any text, or to the key the schema names, to turn it on. The exception of an exception
- * call goes under the key the schema uses for it, and every exception object has the member names of the schema. Put
+ * call goes under the key the schema uses for it, in an object with the member names of the schema. Put
  * schema fields that are not per call, such as ecs.version, into static_fields, which every preset leaves empty. The
  * trace context has a form per schema too: ecs_trace_fields, gcp_trace_fields and datadog_trace_fields, while the keys
  * of trace_fields are already OpenTelemetry's.
@@ -3650,9 +3902,6 @@ private:
 namespace detail
 {
 
-/** @brief The name the logging internals use for a call_site. */
-using site = call_site;
-
 /** @brief std::type_identity for C++17, used to keep a parameter out of template argument deduction. */
 template <typename T>
 struct type_identity
@@ -3768,6 +4017,54 @@ std::string_view message_view(const S &s) noexcept
     }
 }
 
+#if JSPDLOG_HAS_EXCEPTIONS
+/** @brief How many bytes of what() the placeholder of a failed value holds at most. */
+inline constexpr std::size_t MAX_PLACEHOLDER_WHAT_SIZE = 256;
+
+/** @brief The text cut to at most limit bytes, without cutting a UTF-8 sequence in two. */
+inline std::string_view cut_utf8(std::string_view text, std::size_t limit) noexcept
+{
+    if (text.size() <= limit)
+    {
+        return text;
+    }
+    std::size_t end = limit;
+    // Back over at most the three continuation bytes of one sequence, so that other text is not dropped.
+    for (int i = 0; i < 3 && end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U; ++i)
+    {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+/**
+ * @brief Cuts the buffer back to size, which drops what a serializer wrote before it threw, and writes the placeholder
+ * of the value, with the message of ex if there is one and what() gives it.
+ */
+inline void write_failed_value(spdlog::memory_buf_t &out, std::size_t size, const std::exception *ex)
+{
+    out.resize(size);
+    spdlog::memory_buf_t text;
+    append(text, "<jspdlog: serializer threw");
+    if (ex != nullptr)
+    {
+        try
+        {
+            if (const char *what = ex->what(); what != nullptr)
+            {
+                append(text, ": ");
+                append(text, cut_utf8(what, MAX_PLACEHOLDER_WHAT_SIZE));
+            }
+        }
+        catch (...) // NOLINT(bugprone-empty-catch): a what() that throws leaves the placeholder without its text
+        {
+        }
+    }
+    text.push_back('>');
+    append_json_quoted(out, std::string_view{text.data(), text.size()});
+}
+#endif
+
 /**
  * @brief The fields of one logging call.
  *
@@ -3823,27 +4120,20 @@ public:
     /** @brief The key of a reference. */
     [[nodiscard]] std::string_view key(std::size_t i) const noexcept { return refs_[i].key; }
 
-    /** @brief What writing the fields of one line found out. */
-    struct write_state
-    {
-        /** @brief Whether a key marker was written. */
-        bool marked = false;
-    };
-
     /**
-     * @brief One key and value of a braced list, or the exception of an exception call.
+     * @brief One key and value of a braced list.
      *
      * The members have no initializers, so refs_ stays uninitialized and a call writes only the entries it uses.
      */
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     struct ref
     {
-        /** @brief The key, viewed in place. Empty for the exception, whose key only the formatter knows. */
+        /** @brief The key, viewed in place. */
         std::string_view key;
         /** @brief The value, which the braced list owns. */
         const void *value;
         /** @brief Writes the whole field, with the type of the value restored: see write_item. */
-        void (*write)(spdlog::memory_buf_t &, const ref &, write_state &);
+        void (*write)(spdlog::memory_buf_t &, const ref &);
     };
 
     /** @brief The reference at index i. */
@@ -3851,9 +4141,9 @@ public:
 
     /**
      * @brief Appends a reference as a field: a comma, the key and the serialized value. This runs the serializer of the
-     * value, so it throws what the serializer throws.
+     * value; one that throws leaves a placeholder as the value, and only std::bad_alloc is passed on.
      */
-    static void append_ref(spdlog::memory_buf_t &out, const ref &r, write_state &state) { r.write(out, r, state); }
+    static void append_ref(spdlog::memory_buf_t &out, const ref &r) { r.write(out, r); }
 
 #ifdef _MSC_VER
 // A lazy value that always throws makes the code after the call unreachable in these functions, which C4702 reports.
@@ -3866,7 +4156,7 @@ public:
      * of the function, so a reference needs no flag, which keeps a braced list small and cheap to build.
      */
     template <void (*Value)(json_writer &, const void *), bool Plain>
-    static void write_item(spdlog::memory_buf_t &out, const ref &r, write_state &state)
+    static void write_item(spdlog::memory_buf_t &out, const ref &r)
     {
         out.push_back(',');
         if constexpr (Plain)
@@ -3880,12 +4170,34 @@ public:
             append_json_quoted(out, r.key);
         }
         out.push_back(':');
+        // The writer, with its record of open objects and arrays, is of this value only.
         json_writer w = writer_access::to_buffer(out);
+#if JSPDLOG_HAS_EXCEPTIONS
+        const std::size_t value_at = out.size();
+        try
+        {
+            Value(w, r.value);
+        }
+        catch (const std::bad_alloc &)
+        {
+            throw; // writing a placeholder would fail too
+        }
+        catch (const std::exception &ex)
+        {
+            write_failed_value(out, value_at, &ex);
+            return;
+        }
+        catch (...)
+        {
+            write_failed_value(out, value_at, nullptr);
+            return;
+        }
+#else
         Value(w, r.value);
+#endif
         JSPDLOG_ASSERT(
             writer_access::complete(w), "jspdlog: a serializer left an object or array open, or wrote no value"
         );
-        state.marked = state.marked || writer_access::marked(w);
     }
 
 private:
@@ -3943,6 +4255,51 @@ private:
 };
 
 /**
+ * @brief The keys of a braced list as they are written, so that keys are compared as the line has them. A key that
+ * needs escaping, which few do, is escaped once into a buffer of this object; every other one is a view of the key as
+ * given.
+ */
+class written_keys
+{
+public:
+    /** @brief Takes the keys of the references of props, none for a fields object. */
+    explicit written_keys(const call_fields &props)
+    {
+        // Where the quoted form of each key ends in the buffer, which is where it began for a key that needs none.
+        std::array<std::size_t, call_fields::CAPACITY> ends; // NOLINT(cppcoreguidelines-pro-type-member-init,*-init)
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (needs_escape(props.key(i)))
+            {
+                append_json_quoted(escaped_, props.key(i));
+            }
+            ends[i] = escaped_.size();
+        }
+        // The views are taken once the buffer has stopped growing.
+        std::size_t begin = 0;
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            keys_[i] =
+                ends[i] == begin ? props.key(i) : std::string_view{escaped_.data() + begin + 1, ends[i] - begin - 2};
+            begin = ends[i];
+        }
+    }
+
+    written_keys(const written_keys &) = delete;
+    written_keys &operator=(const written_keys &) = delete;
+    ~written_keys() = default;
+
+    /** @brief The key of the reference at index i as it is written, without quotes. */
+    [[nodiscard]] std::string_view operator[](std::size_t i) const noexcept { return keys_[i]; }
+
+private:
+    /** @brief The quoted form of each key that needs escaping. */
+    spdlog::memory_buf_t escaped_;
+    /** @brief The keys. Only those of the references are set. */
+    std::array<std::string_view, call_fields::CAPACITY> keys_;
+};
+
+/**
  * @brief The exception of an exception call: a pointer to a std::exception, or a pointer to a std::exception_ptr,
  * which may hold nothing. Both are null for a call without an exception.
  */
@@ -3953,9 +4310,6 @@ struct exception_ref
     const std::exception *ex = nullptr;
     /** @brief The std::exception_ptr of the call, or null. */
     const std::exception_ptr *ptr = nullptr;
-
-    /** @brief Whether the call has an exception argument, even a std::exception_ptr that holds nothing. */
-    [[nodiscard]] bool present() const noexcept { return ex != nullptr || ptr != nullptr; }
 };
 // NOLINTEND(misc-non-private-member-variables-in-classes)
 
@@ -3974,25 +4328,63 @@ exception_ref make_exception_ref(const E &ex) noexcept
 }
 
 /**
- * @brief Writes the exception of an exception call as a field: a comma, the marker of the error key and the exception
- * object, or null for a std::exception_ptr that holds nothing. The value of the reference is the exception_ref.
+ * @brief Appends the type and message of the exception and of each cause as the exception section of a payload writes
+ * them, nothing for a call without an exception and null for a std::exception_ptr that holds nothing.
  */
-inline void write_exception_field(spdlog::memory_buf_t &out, const call_fields::ref &r, call_fields::write_state &state)
+inline void write_exception_pairs(spdlog::memory_buf_t &out, const exception_ref &exception)
 {
-    out.push_back(',');
-    out.push_back(MARKER);
-    out.push_back(MARK_ERROR);
-    json_writer w = writer_access::to_buffer(out);
-    const exception_ref &exception = *static_cast<const exception_ref *>(r.value);
+    const auto pair = [&out](std::string_view type, const std::optional<std::string_view> &message) {
+        append_json_quoted(out, type);
+        if (message)
+        {
+            append_json_quoted(out, *message);
+        }
+        else
+        {
+            append(out, "null");
+        }
+    };
     if (exception.ex != nullptr)
     {
-        write_exception(w, *exception.ex);
+        visit_exception_chain(*exception.ex, pair);
     }
-    else
+    else if (exception.ptr != nullptr)
     {
-        write_exception_ptr(w, *exception.ptr);
+        if (*exception.ptr)
+        {
+            visit_exception_ptr(*exception.ptr, pair);
+        }
+        else
+        {
+            append(out, "null");
+        }
     }
-    state.marked = true;
+}
+
+/**
+ * @brief Appends the exception section of a payload, as write_exception_pairs does. If writing it throws, other than
+ * std::bad_alloc, the section holds one pair that says so, so the line is still written.
+ */
+inline void write_exception_section(spdlog::memory_buf_t &out, const exception_ref &exception)
+{
+#if JSPDLOG_HAS_EXCEPTIONS
+    const std::size_t section_at = out.size();
+    try
+    {
+        write_exception_pairs(out, exception);
+    }
+    catch (const std::bad_alloc &)
+    {
+        throw;
+    }
+    catch (...)
+    {
+        out.resize(section_at);
+        append(out, R"("<jspdlog: exception writer threw>"null)");
+    }
+#else
+    write_exception_pairs(out, exception);
+#endif
 }
 
 } // namespace detail
@@ -4016,7 +4408,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_format_source_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, detail::site where = detail::site())
+    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
         : fmt_(s), where_(where)
     {
     }
@@ -4025,7 +4417,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_plain_message_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(const S &s, detail::site where = detail::site())
+    basic_message(const S &s, call_site where = call_site())
         : fmt_(empty_format_()), plain_(detail::message_view(s)), is_plain_(true), where_(where)
     {
     }
@@ -4034,7 +4426,7 @@ public:
     /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(detail::runtime_format_string r, detail::site where = detail::site())
+    basic_message(detail::runtime_format_string r, call_site where = call_site())
         : fmt_(r), where_(where)
     {
     }
@@ -4047,7 +4439,7 @@ public:
     /** @brief The format string, which is empty for a plain message. */
     [[nodiscard]] spdlog::format_string_t<Args...> format() const noexcept { return fmt_; }
     /** @brief The call site. */
-    [[nodiscard]] detail::site where() const noexcept { return where_; }
+    [[nodiscard]] call_site where() const noexcept { return where_; }
 
 private:
     /**
@@ -4067,7 +4459,7 @@ private:
     /** @brief Whether the message is plain_ and not fmt_. */
     bool is_plain_ = false;
     /** @brief The call site. */
-    detail::site where_;
+    call_site where_;
 };
 
 /** @brief The message parameter of a logging function, whose arguments are deduced from the other parameters. */
@@ -4107,7 +4499,7 @@ public:
     }
 
     /** @brief Writes a line with fields only, without a message. */
-    void log(level lvl, const call_fields &f, site where = site()) const { log_fields_(lvl, {}, f, where); }
+    void log(level lvl, const call_fields &f, call_site where = call_site()) const { log_fields_(lvl, {}, f, where); }
 
     /** @brief Writes fields and a message. */
     template <typename... Args>
@@ -4121,7 +4513,7 @@ public:
      * fields have a default and are not a separate overload, so a braced list cannot be taken for the call site.
      */
     template <typename E, if_exception<E> = 0>
-    void log(level lvl, const E &ex, const call_fields &f = empty_call_fields(), site where = site()) const
+    void log(level lvl, const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const
     {
         log_fields_(lvl, make_exception_ref(ex), f, where);
     }
@@ -4151,7 +4543,7 @@ public:
     {                                                                                                                  \
         log_message_(lvl, {}, empty_call_fields(), m, std::forward<Args>(args)...);                                    \
     }                                                                                                                  \
-    void name(const call_fields &f, site where = site()) const                                                         \
+    void name(const call_fields &f, call_site where = call_site()) const                                               \
     {                                                                                                                  \
         log_fields_(lvl, {}, f, where);                                                                                \
     }                                                                                                                  \
@@ -4161,7 +4553,7 @@ public:
         log_message_(lvl, {}, f, m, std::forward<Args>(args)...);                                                      \
     }                                                                                                                  \
     template <typename E, if_exception<E> = 0>                                                                         \
-    void name(const E &ex, const call_fields &f = empty_call_fields(), site where = site()) const                      \
+    void name(const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const            \
     {                                                                                                                  \
         log_fields_(lvl, make_exception_ref(ex), f, where);                                                            \
     }                                                                                                                  \
@@ -4195,7 +4587,7 @@ private:
     [[nodiscard]] const Derived &self_() const noexcept { return static_cast<const Derived &>(*this); }
 
     /** @brief Writes a line with fields only. */
-    void log_fields_(level lvl, exception_ref ex, const call_fields &f, site where) const
+    void log_fields_(level lvl, exception_ref ex, const call_fields &f, call_site where) const
     {
         self_().dispatch_(lvl, ex, f, where, KIND_FIELDS, [](spdlog::memory_buf_t & /*out*/) {});
     }
@@ -4292,14 +4684,20 @@ private:
  * install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an exception from a user
  * formatter goes to the spdlog::logger's error handler and the line is dropped.
  *
- * A serializer that throws, or a lazy value that does, fails while the line is written: the exception goes to the
- * error handler and the line is dropped.
+ * A serializer that throws, or a lazy value that does, while the line is written does not lose the line: the value is
+ * written as the string "<jspdlog: serializer threw: what()>", with at most 256 bytes of what(), or without it for what
+ * is not a std::exception. The exception of a call whose writing throws is written with the type
+ * "<jspdlog: exception writer threw>" and no message. Only std::bad_alloc is passed on, to the error handler, as an
+ * exception from formatting the message is, and the line is dropped. fields::insert and with serialize in the caller's
+ * code, so they throw what a serializer throws. Without exceptions, a serializer cannot throw.
  *
- * A json_logger and the formatter it installs agree on the payload token, so they work together even when the logger is
- * used from another module than the one that installed the formatter. Mixing a formatter installed by one module with a
- * json_logger of another module on one sink, which includes attach in another module than the one that installed the
- * formatter, is not supported on platforms where each module has its own token, such as Windows DLLs: the line stays
- * valid JSON, but the fields appear inside the message.
+ * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
+ * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a
+ * json_logger and its copies, so the module that owns a sink creates the json_loggers and the error handlers for it,
+ * and other modules receive a json_logger, or clone one. They never construct, adopt or attach a json_logger,
+ * install_json_formatter or make_error_handler with a sink that they do not own. Otherwise the line stays valid JSON,
+ * but its fields appear inside the message, and a debug build reports it through JSPDLOG_ASSERT. All modules of a
+ * process use the same version of jspdlog.
  */
 class json_logger : public detail::call_api<json_logger>
 {
@@ -4340,8 +4738,9 @@ public:
      * @brief Wraps an existing spdlog::logger, for example an async logger.
      *
      * The formatter of the logger's sinks is replaced by a json_formatter, which affects everyone using that
-     * spdlog::logger or those sinks. Its level and error handler stay as they are. Throws std::invalid_argument if the
-     * logger is null or the options would write a key twice.
+     * spdlog::logger or those sinks. Its level and error handler stay as they are. Call it in the module that owns the
+     * sinks, as the class describes. Throws std::invalid_argument if the logger is null or the options would write a
+     * key twice.
      */
     [[nodiscard]] static json_logger adopt(std::shared_ptr<spdlog::logger> logger, const json_options &options = {})
     {
@@ -4356,8 +4755,9 @@ public:
      * @brief Wraps an spdlog::logger whose sinks already have a json_formatter, without touching them.
      *
      * Use it when sinks are set up once with install_json_formatter and shared by several loggers, each sink with its
-     * own options. A sink without a json_formatter writes the payload protocol, as after set_pattern. Throws
-     * std::invalid_argument if the logger is null.
+     * own options. The formatters must be of the module that calls attach, as the class describes; another module that
+     * wants a logger of its own clones one instead. A sink without a json_formatter writes the payload protocol, as
+     * after set_pattern. Throws std::invalid_argument if the logger is null.
      *
      * @code
      * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
@@ -4397,18 +4797,50 @@ public:
         return child;
     }
 
+    /**
+     * @brief Returns a logger with another name that shares this logger's sinks and bound fields.
+     *
+     * It has a new spdlog::logger, made by spdlog::logger::clone, which starts with the same sinks, level, flush level
+     * and error handler; its level is its own from then on, and so is every other setting of the spdlog::logger. An
+     * error handler of make_error_handler still reports under the name it was made with. The formatters of the sinks
+     * stay as they are, and the new logger writes payloads they recognize, so this is how another module gets a logger
+     * of its own. It keeps this logger's spdlog::logger alive, so a clone of a logger from make_async_logger keeps its
+     * worker. The clone of a null logger is a null logger.
+     *
+     * @code
+     * void storage::init(const jspdlog::json_logger &app)
+     * {
+     *     log_ = app.clone("storage");          // its own name, the same sinks
+     *     log_.set_level(jspdlog::level::warn); // the app's logger keeps its level
+     * }
+     * @endcode
+     */
+    [[nodiscard]] json_logger clone(std::string name) const
+    {
+        if (logger_ == nullptr)
+        {
+            return {};
+        }
+        auto holder = std::make_shared<cloned_logger>();
+        holder->source = logger_;
+        holder->logger = logger_->clone(std::move(name));
+        json_logger copy = *this;
+        // The aliasing constructor: the pointer is the new logger, and holding it keeps both loggers alive.
+        copy.logger_ = std::shared_ptr<spdlog::logger>(holder, holder->logger.get());
+        return copy;
+    }
+
     /** @brief The fields bound to this logger by with. */
     [[nodiscard]] const fields &context() const noexcept { return ctx_().values; }
 
     /**
-     * @brief The same logger with a fixed call site, for one call: logger.at(where).info(...).
+     * @brief The same logger with a fixed call site: logger.at(where).info(...).
      *
      * Every call form works, and where replaces the call site of the expression. The JSPDLOG_* macros take the result
-     * too. It holds a reference to this logger, so use it in the same expression; Clang and MSVC can warn where it is
-     * kept longer than the logger. A function that logs for its caller takes a call_site parameter that defaults to {}
-     * and passes it on here.
+     * too. It holds a copy of this logger, so it may be kept past it. A function that logs for its caller takes a
+     * call_site parameter that defaults to {} and passes it on here.
      */
-    [[nodiscard]] located_logger at(const call_site &where) const noexcept JSPDLOG_DETAIL_LIFETIMEBOUND;
+    [[nodiscard]] located_logger at(const call_site &where) const noexcept;
 
     /** @brief Whether the logger writes anywhere, that is, whether it is not a null logger. */
     explicit operator bool() const noexcept { return logger_ != nullptr; }
@@ -4497,6 +4929,18 @@ private:
         detail::payload_token token{};
     };
 
+    /**
+     * @brief The spdlog::logger that clone made, with the one it was made from. spdlog's asynchronous logger of v1 only
+     * observes its thread pool, which the source may own.
+     */
+    struct cloned_logger
+    {
+        /** @brief The logger that was cloned, released last. */
+        std::shared_ptr<spdlog::logger> source;
+        /** @brief The clone, released first. */
+        std::shared_ptr<spdlog::logger> logger;
+    };
+
     /** @brief Selects the constructor that leaves the formatters of the sinks as they are. */
     struct attach_tag
     {
@@ -4581,7 +5025,7 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &f,
-        detail::site where,
+        call_site where,
         char kind,
         const WriteMessage &write_message
     ) const
@@ -4593,50 +5037,37 @@ private:
     }
 
     /**
-     * @brief Appends the bound fields, the exception of an exception call and the per-call fields, serializing each
-     * per-call value that is written.
+     * @brief Appends the bound fields and the per-call fields, serializing each per-call value that is written, and
+     * returns where the bound part ends, as a size of the buffer: there the exception of a call goes.
      *
-     * The per-call items are the entries of a fields object or the references of a braced list. A per-call item with
-     * the key of a bound field replaces its value at the bound field's position, and a key that appears twice among the
-     * items takes the last value at the first position. Only the last value of a repeated key is serialized, so an
-     * earlier one is never run. The exception goes after the bound fields and before the first per-call item with a new
-     * key. Its key is a marker, which the formatter replaces with the error key of its sink. The cost is quadratic in
-     * the number of items, which a braced list limits to call_fields::CAPACITY.
+     * The per-call items are the entries of a fields object or the references of a braced list. Keys are compared as
+     * they are written. A per-call item with the key of a bound field replaces its value at the bound field's position,
+     * and a key that appears twice among the items takes the last value at the first position. Only the last value of a
+     * repeated key is serialized, so an earlier one is never run. The bound part holds the bound keys and the items
+     * after it the new ones. The cost is quadratic in the number of items, which a braced list limits to
+     * call_fields::CAPACITY.
      */
-    void append_props_(
-        spdlog::memory_buf_t &out,
-        const detail::call_fields &props,
-        const detail::call_fields::ref *exception,
-        detail::call_fields::write_state &state
-    ) const
+    std::size_t append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
     {
         const context_data &ctx = ctx_();
         const fields *named = props.named();
-        // A marked field that a per-call one replaces still counts: the formatter then only looks for markers in vain.
-        state.marked = ctx.values.marked_ || (named != nullptr && named->marked_);
         const std::size_t count = named != nullptr ? named->entries_.size() : props.size();
-        // Inside the deferred writer, so a serializer that throws reaches spdlog's error handler.
-        const auto append_exception = [&] {
-            if (exception != nullptr)
-            {
-                detail::call_fields::append_ref(out, *exception, state);
-            }
-        };
         if (count == 0)
         {
             detail::append(out, ctx.values.text_);
-            append_exception();
-            return;
+            return out.size();
         }
         if (named != nullptr && ctx.values.empty())
         {
             // A fields object has distinct keys, so with nothing bound its text is the whole list.
-            append_exception();
+            const std::size_t bound_end = out.size();
             detail::append(out, named->text_);
-            return;
+            return bound_end;
         }
+        const detail::written_keys braced(props);
+        // The key of an item as it is written.
         const auto key_of = [&](std::size_t i) -> std::string_view {
-            return named != nullptr ? named->key_of_(named->entries_[i]) : props.key(i);
+            return named != nullptr ? named->key_of_(named->entries_[i]) : braced[i];
         };
         const auto append_item = [&](std::size_t i) {
             if (named != nullptr)
@@ -4645,32 +5076,48 @@ private:
             }
             else
             {
-                detail::call_fields::append_ref(out, props.at(i), state);
+                detail::call_fields::append_ref(out, props.at(i));
             }
         };
-        const auto last_with_key = [&](std::string_view k) {
-            for (std::size_t i = count; i > 0; --i)
+        // Whether two items have one key. The keys of a fields object are distinct.
+        const auto same_key = [&](std::size_t i, std::size_t j) {
+            return named != nullptr ? i == j : key_of(i) == key_of(j);
+        };
+        const auto last_with_key_of = [&](std::size_t i) {
+            std::size_t last = count - 1;
+            while (!same_key(i, last))
             {
-                if (key_of(i - 1) == k)
-                {
-                    return i - 1;
-                }
+                --last;
             }
-            return count;
+            return last;
         };
         const auto repeats_earlier = [&](std::size_t i) {
             for (std::size_t j = 0; j < i; ++j)
             {
-                if (key_of(j) == key_of(i))
+                if (same_key(i, j))
                 {
                     return true;
                 }
             }
             return false;
         };
+        // The last item with a bound key, or count when there is none.
+        const auto last_for_bound = [&](std::string_view bound) {
+            for (std::size_t i = count; i > 0; --i)
+            {
+                if (key_of(i - 1) == bound)
+                {
+                    return i - 1;
+                }
+            }
+            return count;
+        };
+        const auto is_bound = [&](std::size_t i) {
+            return ctx.values.index_of_(key_of(i)) != ctx.values.entries_.size();
+        };
         for (std::size_t b = 0; b < ctx.values.entries_.size(); ++b)
         {
-            const std::size_t over = last_with_key(ctx.values.key_of_(ctx.values.entries_[b]));
+            const std::size_t over = last_for_bound(ctx.values.key_of_(ctx.values.entries_[b]));
             if (over == count)
             {
                 detail::append(out, ctx.values.text_of_(b));
@@ -4680,20 +5127,21 @@ private:
                 append_item(over);
             }
         }
-        append_exception();
+        const std::size_t bound_end = out.size();
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (!ctx.values.contains(key_of(i)) && !repeats_earlier(i))
+            if (!is_bound(i) && !repeats_earlier(i))
             {
-                append_item(last_with_key(key_of(i)));
+                append_item(last_with_key_of(i));
             }
         }
+        return bound_end;
     }
 
     /**
-     * @brief Logs a payload: the token, the kind, the flags, the size of the fields, the bound and per-call fields and
+     * @brief Logs a payload: the token, the kind, the sizes, the bound and per-call fields, the exception section and
      * then what write_message appends. spdlog runs the serialization while it formats the line, inside its error
-     * handling, so the values of a braced list are serialized here and only when the line is written.
+     * handling, so the values of a braced list and the exception are serialized here and only when the line is written.
      *
      * The fields are an already escaped list, each entry starting with a comma, in the order append_props_ gives. The
      * message is appended as a quoted JSON string, so it is escaped once however many sinks the logger has.
@@ -4703,21 +5151,22 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &props,
-        detail::site where,
+        call_site where,
         char kind,
         const WriteMessage &write_message
     ) const
     {
         const context_data &ctx = ctx_();
         const auto write = [&](spdlog::memory_buf_t &out) {
-            detail::write_payload(out, ctx.token, kind, [&](spdlog::memory_buf_t &fields_out) {
-                // The exception is held by reference and written here, when the line is, so a disabled level computes
-                // nothing and an exception from writing it reaches the error handler.
-                const detail::call_fields::ref exception{{}, &ex, &detail::write_exception_field};
-                detail::call_fields::write_state state;
-                append_props_(fields_out, props, ex.present() ? &exception : nullptr, state);
-                return state.marked ? detail::FLAG_MARKERS : 0U;
-            });
+            // The exception is held by reference and written here, when the line is, so a disabled level computes
+            // nothing and an exception from writing it reaches the error handler.
+            detail::write_payload(
+                out,
+                ctx.token,
+                kind,
+                [&](spdlog::memory_buf_t &fields) { return append_props_(fields, props); },
+                [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex); }
+            );
             write_message(out);
         };
         // The line type is int in spdlog v1 and unsigned in v2. The constructor of v2 reads the file name, and v2 would
@@ -4741,8 +5190,7 @@ private:
  * @brief A json_logger with a fixed call site, made by json_logger::at.
  *
  * It has the call forms of json_logger and nothing else: each writes what the same call on the logger writes, with the
- * given call site. The JSPDLOG_* macros take it in place of a json_logger. It refers to the logger, which must outlive
- * it, so use it in the expression that makes it.
+ * given call site. The JSPDLOG_* macros take it in place of a json_logger. It owns a copy of the logger.
  */
 class located_logger : public detail::call_api<located_logger>
 {
@@ -4751,29 +5199,11 @@ private:
     friend class json_logger;
     friend struct detail::logger_access;
 
-    /** @brief Refers to a logger. */
-    located_logger(const json_logger &logger, const call_site &where) noexcept
-        : referenced_(&logger), where_(where)
+    /** @brief Owns a logger. */
+    located_logger(json_logger logger, const call_site &where) noexcept
+        : logger_(std::move(logger)), where_(where)
     {
     }
-
-    /** @brief Selects the constructor that owns its logger. */
-    struct owning_tag
-    {
-        explicit owning_tag() = default;
-    };
-
-    /**
-     * @brief Owns a logger. A macro keeps such a copy, because the logger that at was called on may be a temporary,
-     * which ends before the macro writes the line.
-     */
-    located_logger(owning_tag /*tag*/, json_logger logger, const call_site &where) noexcept
-        : owned_(std::move(logger)), where_(where)
-    {
-    }
-
-    /** @brief The logger that writes. */
-    [[nodiscard]] const json_logger &target_() const noexcept { return referenced_ != nullptr ? *referenced_ : owned_; }
 
     /** @brief Hands a call to the logger with the fixed call site in place of the one of the expression. */
     template <typename WriteMessage>
@@ -4781,24 +5211,23 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &f,
-        detail::site /*where*/,
+        call_site /*where*/,
         char kind,
         const WriteMessage &write_message
     ) const
     {
-        target_().dispatch_(lvl, ex, f, where_, kind, write_message);
+        logger_.dispatch_(lvl, ex, f, where_, kind, write_message);
     }
 
-    /** @brief The logger of at, or null when this owns its logger. */
-    const json_logger *referenced_ = nullptr;
-    /** @brief The logger when this owns it, and a null logger otherwise. */
-    json_logger owned_;
+    /** @brief The logger that writes. */
+    json_logger logger_;
     /** @brief The call site of the lines. */
     call_site where_;
 };
 
 inline located_logger json_logger::at(const call_site &where) const noexcept
 {
+    static_assert(std::is_nothrow_copy_constructible_v<json_logger>, "at copies the logger and does not throw");
     return {*this, where};
 }
 
@@ -4831,21 +5260,14 @@ struct logger_access
         return std::forward<L>(logger);
     }
 
-    /**
-     * @brief The same for a located_logger, whose logger may be a temporary such as the result of with: a
-     * located_logger that owns a copy of it. A call that does nothing gets a null logger, so it copies nothing.
-     */
-    static located_logger keep(const located_logger &logger, level lvl) noexcept
-    {
-        const json_logger &target = logger.target_();
-        return {located_logger::owning_tag{}, target.processes_(lvl) ? target : json_logger{}, logger.where_};
-    }
+    /** @brief A located_logger as it is, since it owns its logger. */
+    static located_logger keep(located_logger logger, level /*lvl*/) noexcept { return logger; }
 
     /** @brief Whether a call at this level reaches spdlog. */
     static bool processes(const json_logger &logger, level lvl) noexcept { return logger.processes_(lvl); }
 
     /** @brief The same for a located_logger, which asks its logger. */
-    static bool processes(const located_logger &logger, level lvl) noexcept { return logger.target_().processes_(lvl); }
+    static bool processes(const located_logger &logger, level lvl) noexcept { return logger.logger_.processes_(lvl); }
 };
 
 /** @brief The number of bytes of a W3C trace id. */
@@ -4864,14 +5286,13 @@ bool all_zero(const std::array<std::uint8_t, N> &bytes) noexcept
 template <std::size_t N>
 std::array<char, 2 * N> lower_hex(const std::array<std::uint8_t, N> &bytes) noexcept
 {
-    static constexpr std::string_view DIGITS = "0123456789abcdef";
     static constexpr unsigned LOW_DIGIT_MASK = 0x0FU;
     std::array<char, 2 * N> out{};
     for (std::size_t i = 0; i < N; ++i)
     {
         const unsigned byte = bytes[i];
-        out[2 * i] = DIGITS[byte >> 4U];
-        out[(2 * i) + 1] = DIGITS[byte & LOW_DIGIT_MASK];
+        out[2 * i] = HEX_DIGITS[byte >> 4U];
+        out[(2 * i) + 1] = HEX_DIGITS[byte & LOW_DIGIT_MASK];
     }
     return out;
 }
@@ -4880,11 +5301,10 @@ std::array<char, 2 * N> lower_hex(const std::array<std::uint8_t, N> &bytes) noex
 template <std::size_t N>
 bool read_lower_hex(std::string_view text, std::array<std::uint8_t, N> &out) noexcept
 {
-    static constexpr std::string_view DIGITS = "0123456789abcdef";
     for (std::size_t i = 0; i < N; ++i)
     {
-        const std::size_t high = DIGITS.find(text[2 * i]);
-        const std::size_t low = DIGITS.find(text[(2 * i) + 1]);
+        const std::size_t high = HEX_DIGITS.find(text[2 * i]);
+        const std::size_t low = HEX_DIGITS.find(text[(2 * i) + 1]);
         if (high == std::string_view::npos || low == std::string_view::npos)
         {
             return false;
@@ -5074,7 +5494,10 @@ namespace presets
 /** @brief Where and how the error handler made by make_error_handler reports. */
 struct error_report_options
 {
-    /** @brief Keys and time format of the report line. Its process and thread keys apply too. */
+    /**
+     * @brief Keys and time format of the report line written to stream, the process and thread keys included. A sink
+     * writes the report with the options of its own formatter, so these do not apply to it.
+     */
     json_options format{};
     /**
      * @brief A sink to write the report to. It must not be a sink of the logger that fails. Null writes to stream. The
@@ -5085,6 +5508,14 @@ struct error_report_options
     std::FILE *stream = stderr;
     /** @brief Reports closer together than this are counted and dropped, as spdlog's default handler does. */
     std::chrono::milliseconds min_interval = std::chrono::seconds{1};
+    /**
+     * @brief Key of the number of dropped reports, which the report after them carries, to stream and to a sink alike.
+     *
+     * make_error_handler throws std::invalid_argument when it is one of the reserved_keys of format, which keeps the
+     * line written to stream free of duplicates. It cannot see the options of a sink. A debug build reports a key that
+     * is reserved there through the check that a json_formatter makes of every line.
+     */
+    std::string dropped_key = "dropped";
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -5098,6 +5529,18 @@ public:
     error_reporter(std::string logger_name, error_report_options options)
         : formatter_(options.format), name_(std::move(logger_name)), options_(std::move(options))
     {
+        std::string dropped;
+        append_json_quoted(dropped, options_.dropped_key);
+        // Compared as written, as reserved_keys gives them.
+        const std::string_view written{dropped.data() + 1, dropped.size() - 2};
+        for (const std::string &key : reserved_keys(options_.format))
+        {
+            if (key == written)
+            {
+                duplicate_option_key(options_.dropped_key);
+            }
+        }
+        dropped_field_ = ',' + dropped + ':';
     }
 
     /** @brief Writes one report, or counts it as dropped when the last one was too recent. */
@@ -5115,14 +5558,21 @@ public:
         // This report counts as dropped until it is written, so one that throws is carried by the next report.
         const std::size_t earlier = dropped_++;
         spdlog::memory_buf_t payload;
-        write_payload(payload, process_token(), KIND_MESSAGE, [&](spdlog::memory_buf_t &out) {
-            if (earlier > 0)
-            {
-                append(out, std::string_view{",\"dropped\":"});
-                append_int(out, earlier);
-            }
-            return 0U; // no flags: the report has no key markers
-        });
+        write_payload(
+            payload,
+            process_token(),
+            KIND_MESSAGE,
+            [&](spdlog::memory_buf_t &out) {
+                const std::size_t bound_end = out.size(); // nothing is bound
+                if (earlier > 0)
+                {
+                    append(out, dropped_field_);
+                    append_int(out, earlier);
+                }
+                return bound_end;
+            },
+            [](spdlog::memory_buf_t & /*exception*/) {}
+        );
         append_json_quoted(payload, what);
         const spdlog::details::log_msg msg(
             spdlog::string_view_t(name_.data(), name_.size()),
@@ -5161,6 +5611,8 @@ private:
     std::string name_;
     /** @brief The options the handler was made with. */
     error_report_options options_;
+    /** @brief The dropped key as a field starts: a comma, the quoted key and a colon. */
+    std::string dropped_field_;
     /** @brief When the last report was written. */
     std::chrono::steady_clock::time_point last_;
     /** @brief Whether a report was written, so the first one is never dropped. */
@@ -5176,10 +5628,14 @@ private:
  * short plain-text line to stderr. Install it with spdlog::logger::set_error_handler, or in the config of an spdlog v2
  * async_sink.
  *
- * Reports closer together than min_interval are not written; the next one carries their number as dropped. The state
- * lives in the returned handler and its copies, which share it, so there is no global state. A thread-pool worker or
- * async_sink thread may call the handler, and a mutex of its own serializes them. Making the handler throws
- * std::invalid_argument when the options of the report would write a key twice.
+ * A report is a payload with the token of the module that makes the handler, so a report sink must be one that this
+ * module owns, as json_logger describes.
+ *
+ * Reports closer together than min_interval are not written; the next one carries their number under
+ * error_report_options::dropped_key. The state lives in the returned handler and its copies, which share it, so there
+ * is no global state. A thread-pool worker or async_sink thread may call the handler, and a mutex of its own serializes
+ * them. Making the handler throws std::invalid_argument when the options of the report would write a key twice, the
+ * dropped key included.
  *
  * @code
  * logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name()));
