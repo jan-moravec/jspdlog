@@ -17,6 +17,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   MSVC can warn where its result is kept too long.
 - With MSVC and clang-cl, translation units built with different values of `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer
   link: the linker reports `LNK2038`.
+- `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
+  `std::invalid_argument` when it is a reserved key of `format`, such as the message key or the key of a static field.
 - `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
 - `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
 

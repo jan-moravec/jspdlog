@@ -3601,9 +3601,6 @@ private:
 namespace detail
 {
 
-/** @brief The name the logging internals use for a call_site. */
-using site = call_site;
-
 /** @brief std::type_identity for C++17, used to keep a parameter out of template argument deduction. */
 template <typename T>
 struct type_identity
@@ -3967,7 +3964,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_format_source_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, detail::site where = detail::site())
+    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
         : fmt_(s), where_(where)
     {
     }
@@ -3976,7 +3973,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_plain_message_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(const S &s, detail::site where = detail::site())
+    basic_message(const S &s, call_site where = call_site())
         : fmt_(empty_format_()), plain_(detail::message_view(s)), is_plain_(true), where_(where)
     {
     }
@@ -3985,7 +3982,7 @@ public:
     /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(detail::runtime_format_string r, detail::site where = detail::site())
+    basic_message(detail::runtime_format_string r, call_site where = call_site())
         : fmt_(r), where_(where)
     {
     }
@@ -3998,7 +3995,7 @@ public:
     /** @brief The format string, which is empty for a plain message. */
     [[nodiscard]] spdlog::format_string_t<Args...> format() const noexcept { return fmt_; }
     /** @brief The call site. */
-    [[nodiscard]] detail::site where() const noexcept { return where_; }
+    [[nodiscard]] call_site where() const noexcept { return where_; }
 
 private:
     /**
@@ -4018,7 +4015,7 @@ private:
     /** @brief Whether the message is plain_ and not fmt_. */
     bool is_plain_ = false;
     /** @brief The call site. */
-    detail::site where_;
+    call_site where_;
 };
 
 /** @brief The message parameter of a logging function, whose arguments are deduced from the other parameters. */
@@ -4058,7 +4055,7 @@ public:
     }
 
     /** @brief Writes a line with fields only, without a message. */
-    void log(level lvl, const call_fields &f, site where = site()) const { log_fields_(lvl, {}, f, where); }
+    void log(level lvl, const call_fields &f, call_site where = call_site()) const { log_fields_(lvl, {}, f, where); }
 
     /** @brief Writes fields and a message. */
     template <typename... Args>
@@ -4072,7 +4069,7 @@ public:
      * fields have a default and are not a separate overload, so a braced list cannot be taken for the call site.
      */
     template <typename E, if_exception<E> = 0>
-    void log(level lvl, const E &ex, const call_fields &f = empty_call_fields(), site where = site()) const
+    void log(level lvl, const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const
     {
         log_fields_(lvl, make_exception_ref(ex), f, where);
     }
@@ -4102,7 +4099,7 @@ public:
     {                                                                                                                  \
         log_message_(lvl, {}, empty_call_fields(), m, std::forward<Args>(args)...);                                    \
     }                                                                                                                  \
-    void name(const call_fields &f, site where = site()) const                                                         \
+    void name(const call_fields &f, call_site where = call_site()) const                                               \
     {                                                                                                                  \
         log_fields_(lvl, {}, f, where);                                                                                \
     }                                                                                                                  \
@@ -4112,7 +4109,7 @@ public:
         log_message_(lvl, {}, f, m, std::forward<Args>(args)...);                                                      \
     }                                                                                                                  \
     template <typename E, if_exception<E> = 0>                                                                         \
-    void name(const E &ex, const call_fields &f = empty_call_fields(), site where = site()) const                      \
+    void name(const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const            \
     {                                                                                                                  \
         log_fields_(lvl, make_exception_ref(ex), f, where);                                                            \
     }                                                                                                                  \
@@ -4146,7 +4143,7 @@ private:
     [[nodiscard]] const Derived &self_() const noexcept { return static_cast<const Derived &>(*this); }
 
     /** @brief Writes a line with fields only. */
-    void log_fields_(level lvl, exception_ref ex, const call_fields &f, site where) const
+    void log_fields_(level lvl, exception_ref ex, const call_fields &f, call_site where) const
     {
         self_().dispatch_(lvl, ex, f, where, KIND_FIELDS, [](spdlog::memory_buf_t & /*out*/) {});
     }
@@ -4532,7 +4529,7 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &f,
-        detail::site where,
+        call_site where,
         char kind,
         const WriteMessage &write_message
     ) const
@@ -4654,7 +4651,7 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &props,
-        detail::site where,
+        call_site where,
         char kind,
         const WriteMessage &write_message
     ) const
@@ -4732,7 +4729,7 @@ private:
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &f,
-        detail::site /*where*/,
+        call_site /*where*/,
         char kind,
         const WriteMessage &write_message
     ) const
@@ -5025,7 +5022,10 @@ namespace presets
 /** @brief Where and how the error handler made by make_error_handler reports. */
 struct error_report_options
 {
-    /** @brief Keys and time format of the report line. Its process and thread keys apply too. */
+    /**
+     * @brief Keys and time format of the report line written to stream, the process and thread keys included. A sink
+     * writes the report with the options of its own formatter, so these do not apply to it.
+     */
     json_options format{};
     /**
      * @brief A sink to write the report to. It must not be a sink of the logger that fails. Null writes to stream. The
@@ -5036,6 +5036,14 @@ struct error_report_options
     std::FILE *stream = stderr;
     /** @brief Reports closer together than this are counted and dropped, as spdlog's default handler does. */
     std::chrono::milliseconds min_interval = std::chrono::seconds{1};
+    /**
+     * @brief Key of the number of dropped reports, which the report after them carries, to stream and to a sink alike.
+     *
+     * make_error_handler throws std::invalid_argument when it is one of the reserved_keys of format, which keeps the
+     * line written to stream free of duplicates. It cannot see the options of a sink. A debug build reports a key that
+     * is reserved there through the check that a json_formatter makes of every line.
+     */
+    std::string dropped_key = "dropped";
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -5049,6 +5057,19 @@ public:
     error_reporter(std::string logger_name, error_report_options options)
         : formatter_(options.format), name_(std::move(logger_name)), options_(std::move(options))
     {
+        std::string dropped;
+        append_json_quoted(dropped, options_.dropped_key);
+        // Compared as written, so two keys that differ only before escaping count as one.
+        for (const std::string &key : reserved_keys(options_.format))
+        {
+            std::string reserved;
+            append_json_quoted(reserved, key);
+            if (reserved == dropped)
+            {
+                duplicate_option_key(options_.dropped_key);
+            }
+        }
+        dropped_field_ = ',' + dropped + ':';
     }
 
     /** @brief Writes one report, or counts it as dropped when the last one was too recent. */
@@ -5069,7 +5090,7 @@ public:
         write_payload(payload, process_token(), KIND_MESSAGE, [&](spdlog::memory_buf_t &out) {
             if (earlier > 0)
             {
-                append(out, std::string_view{",\"dropped\":"});
+                append(out, dropped_field_);
                 append_int(out, earlier);
             }
             return 0U; // no flags: the report has no key markers
@@ -5112,6 +5133,8 @@ private:
     std::string name_;
     /** @brief The options the handler was made with. */
     error_report_options options_;
+    /** @brief The dropped key as a field starts: a comma, the quoted key and a colon. */
+    std::string dropped_field_;
     /** @brief When the last report was written. */
     std::chrono::steady_clock::time_point last_;
     /** @brief Whether a report was written, so the first one is never dropped. */
@@ -5127,10 +5150,11 @@ private:
  * short plain-text line to stderr. Install it with spdlog::logger::set_error_handler, or in the config of an spdlog v2
  * async_sink.
  *
- * Reports closer together than min_interval are not written; the next one carries their number as dropped. The state
- * lives in the returned handler and its copies, which share it, so there is no global state. A thread-pool worker or
- * async_sink thread may call the handler, and a mutex of its own serializes them. Making the handler throws
- * std::invalid_argument when the options of the report would write a key twice.
+ * Reports closer together than min_interval are not written; the next one carries their number under
+ * error_report_options::dropped_key. The state lives in the returned handler and its copies, which share it, so there
+ * is no global state. A thread-pool worker or async_sink thread may call the handler, and a mutex of its own serializes
+ * them. Making the handler throws std::invalid_argument when the options of the report would write a key twice, the
+ * dropped key included.
  *
  * @code
  * logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name()));

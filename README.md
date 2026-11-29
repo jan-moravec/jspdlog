@@ -1048,6 +1048,12 @@ counted, and the next one carries the number as `dropped`. Its state lives in th
 copies, and a mutex of its own serializes the worker threads of an async logger. With a report sink, give it a
 `json_formatter` (`install_json_formatter(*sink)`); the report sink must not be one of the failing logger's sinks.
 
+`error_report_options::format` holds the keys and time format of the line written to the stream; a report sink uses the
+options of its own formatter. `dropped_key` renames the `dropped` field in both. Making the handler throws
+`std::invalid_argument` when that key is a [reserved key](#reserved-keys) of `format`, such as a static field named
+`dropped`. The handler cannot see the options of a report sink: there a debug build reports a clash when the line is
+written.
+
 - The handler belongs to the `spdlog::logger`, so it applies to every copy and child of the json_logger.
 - **spdlog v2 async:** errors on the worker thread go to the `async_sink`'s own handler, set through
   `async_sink::config::custom_err_handler`, not to the logger's.
@@ -1256,10 +1262,11 @@ namespace literals { consteval key operator""_key(const char *s, std::size_t n);
 // Reports a logging failure as one JSON line, without calling back into spdlog. Install it with set_error_handler
 // (or in the config of a v2 async_sink). Rate limited; the next report carries the number dropped.
 struct error_report_options {
-    json_options format{};                        // keys and time format of the report line
+    json_options format{};                        // keys and time format of the line written to stream
     spdlog::sink_ptr sink;                        // where to write it (give it a json_formatter), or null for stream
     std::FILE *stream = stderr;                   // used when sink is null; null too discards the reports
     std::chrono::milliseconds min_interval{1000};
+    std::string dropped_key = "dropped";          // key of the number of reports dropped before this one
 };
 spdlog::err_handler make_error_handler(std::string logger_name, error_report_options options = {});
 
