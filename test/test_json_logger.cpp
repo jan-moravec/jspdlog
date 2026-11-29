@@ -510,7 +510,8 @@ TEST_CASE("json_logger: attach on a sink without a json_formatter shows the payl
     const auto logger = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("t", sink));
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
-    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(M000000006,"k":1"x")");
+    // The sizes of the fields, of their bound part and of the exception section.
+    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(N000000060000000000000000,"k":1"x")");
 }
 
 TEST_CASE("json_logger: one set of options writes the whole line of a shared sink", "[json_logger]")
@@ -526,10 +527,11 @@ TEST_CASE("json_logger: one set of options writes the whole line of a shared sin
     const jspdlog::json_logger first("a", sink, ecs);
     const jspdlog::json_logger last("b", sink, datadog);
 
-    // The options of the logger created last apply to both, to the header and to the exception.
+    // The options of the logger created last apply to both, to the header and to the exception of the call. An
+    // exception that is a field value has the fixed keys.
     const std::runtime_error ex("boom");
     const std::string tail = R"("status":"error","error":{"kind":"std::runtime_error","message":"boom"},)"
-                             R"("e":{"kind":"std::runtime_error","message":"boom"},"message":"x"})";
+                             R"("e":{"type":"std::runtime_error","message":"boom"},"message":"x"})";
     first.error(ex, {"e", ex}, "x");
     CHECK(sink->last() == R"({"logger.name":"a",)" + tail);
     last.error(ex, {"e", ex}, "x");

@@ -1,9 +1,8 @@
 // Target 2: fields. A byte-coded sequence of operations runs on jspdlog::fields and on a reference model, then the
 // result is compared as a set, as bound context and as a log line. The model is the specification of the semantics:
 // keys are compared as they are written, keys keep the position of their first insertion, a repeated key replaces the
-// value, and a merge lets the right-hand side win. Some values are exceptions, whose keys the formatter takes from its
-// options, so the lines are written with renamed exception keys and renamed back before they are compared. A last line
-// is logged with an exception first.
+// value, and a merge lets the right-hand side win. Some values are exceptions, which have fixed member names. A last
+// line is logged with an exception first, whose member names the options of the sink rename.
 #include "fuzz_support.h"
 
 #include <cmath>
@@ -19,7 +18,7 @@ using fuzz::ojson;
 // problem), so a clash gets underscores appended.
 const std::vector<std::string> RESERVED_KEYS = {"logger", "level", "message"};
 
-// The names of the members of an exception object in the lines of this target. They are longer than any fuzzed key.
+// The names of the members of the exception of a call in the lines of this target.
 constexpr const char *TYPE_KEY = "renamed_type_key";
 constexpr const char *MESSAGE_KEY = "renamed_message_key";
 constexpr const char *CAUSE_KEY = "renamed_cause_key";
@@ -27,49 +26,13 @@ constexpr const char *CAUSE_KEY = "renamed_cause_key";
 // which is the caller's problem.
 constexpr const char *ERROR_KEY = "renamed_error_key";
 
-// The line with the members of every exception object named as by default.
-ojson restore_keys(const ojson &value)
-{
-    if (value.is_array())
-    {
-        ojson array = ojson::array();
-        for (const auto &element : value)
-        {
-            array.push_back(restore_keys(element));
-        }
-        return array;
-    }
-    if (!value.is_object())
-    {
-        return value;
-    }
-    ojson object = ojson::object();
-    for (const auto &item : value.items())
-    {
-        std::string key = item.key();
-        if (key == TYPE_KEY)
-        {
-            key = "type";
-        }
-        else if (key == MESSAGE_KEY)
-        {
-            key = "message";
-        }
-        else if (key == CAUSE_KEY)
-        {
-            key = "cause";
-        }
-        object[key] = restore_keys(item.value());
-    }
-    return object;
-}
-
-// The object that a std::runtime_error is written as. what() ends the message at its first null character.
-ojson exception_model(const std::string &message)
+// The object that a std::runtime_error is written as, with these member names. what() ends the message at its first
+// null character.
+ojson exception_model(const std::string &message, const char *type_key = "type", const char *message_key = "message")
 {
     ojson object = ojson::object();
-    object["type"] = "std::runtime_error";
-    object["message"] = fuzz::written_text(message.substr(0, message.find('\0')));
+    object[type_key] = "std::runtime_error";
+    object[message_key] = fuzz::written_text(message.substr(0, message.find('\0')));
     return object;
 }
 
@@ -514,7 +477,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     {
         expected["message"] = fuzz::written_text(message);
     }
-    const ojson parsed = restore_keys(fuzz::parse_line(text, "\n"));
+    const ojson parsed = fuzz::parse_line(text, "\n");
     FUZZ_CHECK(parsed.dump() == expected.dump());
 
     // Per-call fields do not stick: the next call on the same logger writes only the bound ones.
@@ -528,12 +491,29 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         bound_only[item.first] = item.second;
     }
     bound_only["message"] = "bound only";
-    FUZZ_CHECK(restore_keys(fuzz::parse_line(h.sink->last(), "\n")).dump() == bound_only.dump());
+    FUZZ_CHECK(fuzz::parse_line(h.sink->last(), "\n").dump() == bound_only.dump());
 
-    // An exception call with the same fields.
-    grandchild.error(std::runtime_error(message), d.f, "failed");
-    ojson failed = exception_line(bound, d.m, exception_model(message));
+    // An exception call with the same fields, and a cause.
+    const std::string inner = r.string(8);
+    try
+    {
+        try
+        {
+            throw std::runtime_error(inner);
+        }
+        catch (...)
+        {
+            std::throw_with_nested(std::runtime_error(message));
+        }
+    }
+    catch (const std::runtime_error &ex)
+    {
+        grandchild.error(ex, d.f, "failed");
+    }
+    ojson exception = exception_model(message, TYPE_KEY, MESSAGE_KEY);
+    exception[CAUSE_KEY] = exception_model(inner, TYPE_KEY, MESSAGE_KEY);
+    ojson failed = exception_line(bound, d.m, exception);
     failed["message"] = "failed";
-    FUZZ_CHECK(restore_keys(fuzz::parse_line(h.sink->last(), "\n")).dump() == failed.dump());
+    FUZZ_CHECK(fuzz::parse_line(h.sink->last(), "\n").dump() == failed.dump());
     return 0;
 }

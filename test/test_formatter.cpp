@@ -76,24 +76,34 @@ TEST_CASE("formatter: payloads that imitate jspdlog are escaped", "[formatter]")
     const fixture f;
     const auto &token = jspdlog::detail::process_token();
     const std::string t(token.data(), token.size());
+    const auto sizes = [](const char *fields, const char *split, const char *exception) {
+        return std::string(fields) + split + exception;
+    };
+    const std::string none = sizes("00000000", "00000000", "00000000");
+    const std::string six = sizes("00000006", "00000000", "00000000");
     const std::vector<std::string> fakes = {
-        t.substr(0, 31),                                               // token prefix only
-        t + "M",                                                       // header cut short
-        t + "M0",                                                      // header cut short after the flags
-        t + R"(M0zzzzzzzz,"a":1"m")",                                  // size not hex
-        t + R"(M0FFFFFFFF,"a":1"m")",                                  // size not lowercase hex
-        t + R"(M400000006,"a":1"m")",                                  // flags past the known bits
-        t + R"(Ma00000006,"a":1"m")",                                  // flags past the known bits, as a letter
-        t + R"(MA00000006,"a":1"m")",                                  // flags not lowercase hex
-        t + R"(Mx00000006,"a":1"m")",                                  // flags not hex
-        t + "M000000010,\"a\":1",                                      // size past the end
-        t + "M000000006,\"a\":1",                                      // message kind without a message
-        t + "F000000001,\"a\":1",                                      // F with trailing bytes
-        t + "X000000006,\"a\":1",                                      // unknown kind
-        t + "M000000000x",                                             // message not quoted
-        t + "M000000000\"x",                                           // message without a closing quote
-        t + "F000000004\"a\":",                                        // fields without a leading comma
-        std::string("jspdlog:") + std::string(24, 'A') + "F000000000", // wrong token
+        t.substr(0, 31),                                                       // token prefix only
+        t + "N",                                                               // header cut short
+        t + "N0000000000000000",                                               // header cut short after two sizes
+        t + "Nzzzzzzzz" + sizes("00000000", "00000000", "") + R"("m")",        // size not hex
+        t + "N" + sizes("00000006", "0000000A", "00000000") + R"(,"a":1"m")",  // size not lowercase hex
+        t + "N" + sizes("00000010", "00000000", "00000000") + ",\"a\":1",      // fields past the end
+        t + "N" + sizes("00000006", "00000007", "00000000") + R"(,"a":1"m")",  // split past the fields
+        t + "N" + sizes("00000006", "00000000", "00000004") + R"(,"a":1nul)",  // exception past the end
+        t + "N" + sizes("ffffffff", "00000000", "ffffffff") + R"(,"a":1"m")",  // sizes that would overflow
+        t + "N" + six + ",\"a\":1",                                            // message kind without a message
+        t + "G" + sizes("00000001", "00000000", "00000000") + ",\"a\":1",      // G with trailing bytes
+        t + "X" + six + ",\"a\":1",                                            // unknown kind
+        t + "M" + six + R"(,"a":1"m")",                                        // a kind it does not know
+        t + "N" + none + "x",                                                  // message not quoted
+        t + "N" + none + "\"x",                                                // message without a closing quote
+        t + "G" + sizes("00000004", "00000000", "00000000") + "\"a\":",        // fields without a leading comma
+        t + "G" + sizes("00000000", "00000000", "00000001") + "x",             // exception section of other text
+        t + "G" + sizes("00000000", "00000000", "00000003") + R"("a")",        // a type without a message
+        t + "G" + sizes("00000000", "00000000", "00000005") + R"("a""b)",      // a message cut short
+        t + "G" + sizes("00000000", "00000000", "00000008") + R"(null"a""b")", // text after null
+        t + "G" + sizes("00000000", "00000000", "00000007") + R"(null""n)",    // a type that is null
+        std::string("jspdlog:") + std::string(24, 'A') + "G" + none,           // wrong token
     };
     for (const std::string &fake : fakes)
     {
@@ -384,43 +394,27 @@ TEST_CASE("formatter: eol is appended", "[formatter]")
     }
 }
 
-TEST_CASE("formatter: clone keeps the options and the token", "[formatter]")
-{
-    const jspdlog::json_formatter formatter(no_header_options());
-    const auto copy = formatter.clone();
-    const auto &token = jspdlog::detail::process_token();
-    std::string payload(token.data(), token.size());
-    payload += R"(M000000006,"k":1"m")";
-    const spdlog::details::log_msg msg("name", jspdlog::level::info, payload);
-    spdlog::memory_buf_t buf;
-    copy->format(msg, buf);
-    CHECK(std::string(buf.data(), buf.size()) == "{\"k\":1,\"message\":\"m\"}\n");
-}
-
-TEST_CASE("formatter: a payload with fields but no message", "[formatter]")
-{
-    jspdlog::json_formatter formatter(no_header_options());
-    const auto &token = jspdlog::detail::process_token();
-    const std::string payload = std::string(token.data(), token.size()) + "F000000006,\"k\":1";
-    CHECK(format_payload(formatter, payload) == "{\"k\":1}\n");
-}
-
 namespace
 {
 
-// A payload of this process with the given flags digit and fields, and no message.
-std::string payload_of(char flags, const std::string &fields)
+// A payload of this process: the fields, the bytes of them before the exception, the exception section and the message,
+// which is a quoted string, or empty for a line without one.
+std::string payload_of(
+    const std::string &fields, std::size_t split = 0, const std::string &exception = {}, const std::string &message = {}
+)
 {
     static constexpr char HEX_DIGITS[] = "0123456789abcdef";
     const auto &token = jspdlog::detail::process_token();
     std::string payload(token.data(), token.size());
-    payload += 'F';
-    payload += flags;
-    for (int shift = 28; shift >= 0; shift -= 4)
+    payload += message.empty() ? 'G' : 'N';
+    for (const std::size_t size : {fields.size(), split, exception.size()})
     {
-        payload += HEX_DIGITS[(fields.size() >> static_cast<unsigned>(shift)) & 0xFU];
+        for (int shift = 28; shift >= 0; shift -= 4)
+        {
+            payload += HEX_DIGITS[(size >> static_cast<unsigned>(shift)) & 0xFU];
+        }
     }
-    return payload + fields;
+    return payload + fields + exception + message;
 }
 
 jspdlog::json_options renamed_exception_keys()
@@ -435,87 +429,118 @@ jspdlog::json_options renamed_exception_keys()
 
 } // namespace
 
-TEST_CASE("formatter: key markers become the exception keys of the sink", "[formatter]")
+TEST_CASE("formatter: clone keeps the options and the token", "[formatter]")
 {
-    jspdlog::json_formatter formatter(renamed_exception_keys());
-    const std::string fields = ",\x01"
-                               "E{\x01"
-                               "T1,\x01"
-                               "M2,\x01"
-                               "C{\x01"
-                               "T3}}";
-    // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
-    const std::string expected = R"({"E":{"T\"":1,"M":2,"C":{"T\"":3}}})"
-                                 "\n";
-    CHECK(format_payload(formatter, payload_of('1', fields)) == expected);
+    const jspdlog::json_formatter formatter(no_header_options());
+    const auto copy = formatter.clone();
+    // The message views the payload, which therefore outlives it.
+    const std::string payload = payload_of(",\"k\":1", 0, {}, "\"m\"");
+    const spdlog::details::log_msg msg("name", jspdlog::level::info, payload);
+    spdlog::memory_buf_t buf;
+    copy->format(msg, buf);
+    CHECK(std::string(buf.data(), buf.size()) == "{\"k\":1,\"message\":\"m\"}\n");
 }
 
-TEST_CASE("formatter: a payload with flags it does not know is foreign", "[formatter]")
+TEST_CASE("formatter: a payload with fields but no message", "[formatter]")
 {
     jspdlog::json_formatter formatter(no_header_options());
-    for (const char flags : {'2', '3', 'f'})
+    CHECK(format_payload(formatter, payload_of(",\"k\":1")) == "{\"k\":1}\n");
+    CHECK(format_payload(formatter, payload_of("")) == "{}\n");
+}
+
+TEST_CASE("formatter: the exception goes at the split, under the keys of the sink", "[formatter]")
+{
+    jspdlog::json_formatter formatter(renamed_exception_keys());
+    const std::string fields = R"(,"a":1,"b":2)";
+    const std::string exception = R"("x""1""y""2""z"null)";
+    // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
+    const std::string object = R"("E":{"T\"":"x","M":"1","C":{"T\"":"y","M":"2","C":{"T\"":"z"}}})";
+
+    SECTION("between the bound part and the rest")
     {
-        const std::string payload = payload_of(flags, ",\"a\":1");
-        std::string expected = R"({"message":)";
-        jspdlog::detail::append_json_quoted(expected, payload);
-        expected += "}\n";
-        CHECK(format_payload(formatter, payload) == expected);
+        const std::string line = format_payload(formatter, payload_of(fields, 6, exception, "\"m\""));
+        CHECK(line == "{\"a\":1," + object + ",\"b\":2,\"message\":\"m\"}\n");
+    }
+    SECTION("first")
+    {
+        std::string expected = "{";
+        expected.append(object).append(fields).append("}\n");
+        CHECK(format_payload(formatter, payload_of(fields, 0, exception)) == expected);
+    }
+    SECTION("last")
+    {
+        const std::string line = format_payload(formatter, payload_of(fields, fields.size(), exception));
+        CHECK(line == "{" + fields.substr(1) + "," + object + "}\n");
+    }
+    SECTION("alone")
+    {
+        CHECK(format_payload(formatter, payload_of("", 0, exception)) == "{" + object + "}\n");
+    }
+    SECTION("a std::exception_ptr that holds nothing")
+    {
+        CHECK(format_payload(formatter, payload_of("", 0, "null")) == "{\"E\":null}\n");
+    }
+    SECTION("no exception")
+    {
+        CHECK(format_payload(formatter, payload_of(fields, 6)) == "{" + fields.substr(1) + "}\n");
     }
 }
 
-TEST_CASE("formatter: markers are not replaced in a payload without the flag", "[formatter]")
+TEST_CASE("formatter: an exception section holds a limited number of causes", "[formatter]")
 {
-    jspdlog::json_formatter formatter(renamed_exception_keys());
-    const std::string fields = ",\"a\":{\x01"
-                               "T1}";
-    CHECK(format_payload(formatter, payload_of('0', fields)) == "{" + fields.substr(1) + "}\n");
+    jspdlog::json_formatter formatter(no_header_options());
+    std::string pairs;
+    for (int i = 0; i <= jspdlog::detail::MAX_EXCEPTION_DEPTH; ++i)
+    {
+        pairs += R"("t""m")";
+    }
+    const std::string written = format_payload(formatter, payload_of("", 0, pairs));
+    CHECK(written.rfind("{\"error\":{", 0) == 0);
+
+    // One pair more than jspdlog writes makes the payload foreign.
+    const std::string payload = payload_of("", 0, pairs + R"("t""m")");
+    std::string expected = R"({"message":)";
+    jspdlog::detail::append_json_quoted(expected, payload);
+    expected += "}\n";
+    CHECK(format_payload(formatter, payload) == expected);
 }
 
-TEST_CASE("formatter: a damaged payload with the real token does not break the formatter", "[formatter]")
+TEST_CASE("formatter: a payload whose sizes do not add up is foreign", "[formatter]")
+{
+    jspdlog::json_formatter formatter(no_header_options());
+    const std::string good = payload_of(",\"a\":1", 6, R"("t""m")", "\"x\"");
+    CHECK(format_payload(formatter, good).rfind("{\"a\":1,", 0) == 0);
+    // Each of the three sizes, one more and one less than the truth.
+    for (std::size_t size = 0; size < 3; ++size)
+    {
+        for (const int change : {1, -1})
+        {
+            std::string payload = good;
+            const std::size_t last = jspdlog::detail::TOKEN_SIZE + (size * 8) + 8;
+            payload[last] = static_cast<char>(payload[last] + change);
+            // A smaller split still splits the fields, so that payload is well formed.
+            if (size == 1 && change < 0)
+            {
+                continue;
+            }
+            std::string expected = R"({"message":)";
+            jspdlog::detail::append_json_quoted(expected, payload);
+            expected += "}\n";
+            INFO("size " << size << ", change " << change);
+            CHECK(format_payload(formatter, payload) == expected);
+        }
+    }
+}
+
+TEST_CASE("formatter: damaged fields with the real token do not break the formatter", "[formatter]")
 {
     // Only corrupted memory or a fuzzer gives these. The line need not be valid JSON, but every byte is accounted for.
     jspdlog::json_formatter formatter(renamed_exception_keys());
-    SECTION("a marker cut short at the end of the fields")
+    for (const std::string fields :
+         {",", ",\"", ",\"a", ",\"a\"", ",\"a\":", R"(,"a":"b)", R"(,"a":"b\)", R"(,"a":[{"b":1)", ",\x01"})
     {
-        const std::string fields = ",\"a\":1,\x01";
-        CHECK(format_payload(formatter, payload_of('1', fields)) == "{\"a\":1,\x01}\n");
+        CHECK(format_payload(formatter, payload_of(fields)) == "{" + fields.substr(1) + "}\n");
     }
-    SECTION("an unknown marker letter")
-    {
-        const std::string fields = ",\x01Z1,\x01"
-                                   "E2";
-        CHECK(format_payload(formatter, payload_of('1', fields)) == "{\x01Z1,\"E\":2}\n");
-    }
-    SECTION("fields that end inside a key or a value")
-    {
-        for (const std::string fields :
-             {",", ",\"", ",\"a", ",\"a\"", ",\"a\":", R"(,"a":"b)", R"(,"a":"b\)", R"(,"a":[{"b":1)", ",\x01"})
-        {
-            for (const char flags : {'0', '1'})
-            {
-                CHECK(format_payload(formatter, payload_of(flags, fields)) == "{" + fields.substr(1) + "}\n");
-            }
-        }
-    }
-    SECTION("no fields")
-    {
-        CHECK(format_payload(formatter, payload_of('1', "")) == "{}\n");
-    }
-}
-
-TEST_CASE("formatter: the exception stays at its position", "[formatter]")
-{
-    jspdlog::json_formatter formatter(renamed_exception_keys());
-    // The key of the exception appears inside values only, whatever they hold, raw JSON with white space included.
-    const std::string values = R"(,"a": [ 1, "]", {"E": 2} ] ,"b":",\"E\":3" )";
-    std::string fields = values;
-    fields.append(
-        ",\x01"
-        "E9,\"c\":true"
-    );
-    std::string expected = "{";
-    expected.append(values, 1).append(",\"E\":9,\"c\":true}\n");
-    CHECK(format_payload(formatter, payload_of('1', fields)) == expected);
 }
 
 TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[formatter]")
@@ -671,11 +696,11 @@ TEST_CASE("formatter: static fields alone start the line", "[formatter]")
     opts.static_fields = {"a", 1};
     jspdlog::json_formatter formatter(opts);
     CHECK(format_payload(formatter, "x") == "{\"a\":1,\"message\":\"x\"}\n");
-    CHECK(format_payload(formatter, payload_of('0', ",\"b\":2")) == "{\"a\":1,\"b\":2}\n");
-    CHECK(format_payload(formatter, payload_of('0', "")) == "{\"a\":1}\n");
+    CHECK(format_payload(formatter, payload_of(",\"b\":2")) == "{\"a\":1,\"b\":2}\n");
+    CHECK(format_payload(formatter, payload_of("")) == "{\"a\":1}\n");
 }
 
-TEST_CASE("formatter: an exception as a static value has the exception keys of the sink", "[formatter]")
+TEST_CASE("formatter: an exception as a static value has the fixed keys", "[formatter]")
 {
     auto opts = deterministic_options();
     opts.error_type_key = "kind";
@@ -684,10 +709,9 @@ TEST_CASE("formatter: an exception as a static value has the exception keys of t
     const fixture f("t", opts);
     f.logger.info("x");
     const std::string expected = std::string(R"({"logger":"t","level":"info",)") +
-                                 R"("started_after":{"kind":"std::runtime_error","text":"crash"},)"
-                                 R"("keys\"":{"e":{"kind":"std::runtime_error","text":"x"}},"message":"x"})";
+                                 R"("started_after":{"type":"std::runtime_error","message":"crash"},)"
+                                 R"("keys\"":{"e":{"type":"std::runtime_error","message":"x"}},"message":"x"})";
     CHECK(f.last() == expected);
-    CHECK(f.last().find('\x01') == std::string::npos);
 }
 
 TEST_CASE("formatter: a static field with a key of the line throws", "[formatter]")
@@ -797,11 +821,7 @@ TEST_CASE("formatter: the field scanner reads whole fields and stops at anything
     jspdlog::detail::field_entry entry;
     SECTION("what jspdlog writes, raw JSON with white space included")
     {
-        std::string fields = R"(,"a":1,"b":",}","c": {"d":[1,"]"]} ,)";
-        fields.append(
-            "\x01"
-            "E{}"
-        );
+        const std::string fields = R"(,"a":1,"b":",}","c": {"d":[1,"]"]} ,"E":{})";
         std::string_view rest = fields;
         std::vector<std::string> keys;
         while (jspdlog::detail::next_field(rest, entry))
@@ -809,13 +829,7 @@ TEST_CASE("formatter: the field scanner reads whole fields and stops at anything
             keys.emplace_back(entry.key);
         }
         CHECK(rest.empty());
-        const std::vector<std::string> expected{
-            R"("a")",
-            R"("b")",
-            R"("c")",
-            "\x01"
-            "E",
-        };
+        const std::vector<std::string> expected{R"("a")", R"("b")", R"("c")", R"("E")"};
         CHECK(keys == expected);
     }
     SECTION("anything else leaves the text as it was")
@@ -844,10 +858,6 @@ TEST_CASE("formatter: the field scanner reads whole fields and stops at anything
             CHECK_FALSE(jspdlog::detail::next_field(rest, entry));
             CHECK(std::string{rest} == std::string{bad});
         }
-    }
-    SECTION("only a sink knows the key of the exception")
-    {
-        CHECK(jspdlog::detail::default_exception_key(jspdlog::detail::MARK_ERROR).empty());
     }
 }
 

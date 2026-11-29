@@ -494,14 +494,14 @@ catch (const std::exception &ex)
 A `catch (...)` handler has `std::current_exception()`, which is written the same way: `{"error", std::current_exception()}`.
 A null pointer is `null`, and an exception that is not a `std::exception` is `{"type":"unknown"}`.
 
-Every exception object in a line has the keys of the [sink](#options-belong-to-sinks) that writes it: `error_type_key`
-(default `type`), `error_message_key` (`message`) and `error_cause_key` (`cause`). That holds for the exception of a
-call, for one that is a field value, also deep inside containers, `fields` objects and bound context, and for one that
-your serializer writes into the writer it is given. Text with no sink has the default keys: `fields::to_json()` and a
-`json_writer` that you create yourself.
+An exception that is a field value always has the keys `type`, `message` and `cause`, wherever it is: in a braced
+list, a `fields` object, bound context, a container, a static field or a serializer of yours. A schema defines the keys
+of the exception of the event only, which is the one passed first to a logging call, below.
 
 Every level and `log(level, ...)` also take the exception as the first argument, followed by nothing or fields, a
-message, or fields and a message. The exception then goes under `json_options::error_key` (default `error`):
+message, or fields and a message. The exception then goes under `json_options::error_key` (default `error`), in an
+object whose keys are those of the [sink](#options-belong-to-sinks) that writes the line: `error_type_key` (default
+`type`), `error_message_key` (`message`) and `error_cause_key` (`cause`):
 
 ```cpp
 logger.error(ex);                                  // no message
@@ -663,8 +663,7 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 ```
 
 Their keys are [reserved keys](#reserved-keys), and they must differ from the header, source, message and error keys,
-which creating the formatter checks. An exception among the values has the exception keys of the sink. The text is
-prepared once, when the formatter is created, so a line only copies it.
+which creating the formatter checks. The text is serialized once, when the fields are built, so a line only copies it.
 
 **Keys.** These options name things in a line. They all belong to the [sink](#options-belong-to-sinks) that writes it.
 
@@ -677,7 +676,7 @@ prepared once, when the formatter is created, so a line only copies it.
 | `source_file_key`, `source_line_key`, `source_function_key` | `file`, `line`, `function`     | its members, or fields of the line with `source_flat` |
 | `message_key`                                               | `message`                      | the message                                           |
 | `error_key`                                                 | `error`                        | the exception of an [exception call](#exceptions)     |
-| `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of every exception object                 |
+| `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of that exception's object                |
 
 No two keys of one JSON object may be equal. Creating a formatter checks that, so the `json_logger` constructors,
 `adopt`, `install_json_formatter`, the factories and `make_error_handler` all throw `std::invalid_argument`, such as
@@ -766,8 +765,8 @@ Things to know about each:
   `critical` critical. `timestamp` as epoch milliseconds is a format its date remapper recognizes. `logger.thread_name` is a
   string attribute, and jspdlog has the numeric thread id only, so it writes the number; remove the key with
   `thread_key = std::nullopt` if your pipeline is strict about the type. The documentation names `error.kind`; the
-  message stays `message` inside the object, so the line has `error.message` too. Every exception object has `kind`,
-  also one that is a field value.
+  message stays `message` inside the object, so the line has `error.message` too. An exception that is a field value
+  keeps `type`, because the schema describes the exception of the event.
 - **OpenTelemetry.** The keys are the names of the log data model (`SeverityText`, `SeverityNumber`, `Body`) in
   snake case. They are not a convention that the collector's `filelog` receiver applies by itself: configure its
   `json_parser` to move `timestamp` and `severity_text` into place. `code.file.path` is meant to be a path, and jspdlog
@@ -935,7 +934,7 @@ which spdlog features change the output.
 
 ```text
 logger.info({"k", 1}, "hi")
-  │  jspdlog writes a payload: a token, the fields ,"k":1 and the escaped message "hi"
+  │  jspdlog writes a payload: a token, sizes, the fields ,"k":1 and the escaped message "hi"
   ▼
 spdlog::logger                   level check, error handling, async queue
   ▼
@@ -945,8 +944,8 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 When you create a `json_logger` (or `adopt()` one), jspdlog installs a `json_formatter` on every sink of the
 `spdlog::logger`. The formatter renders the whole line from spdlog's message: the header fields, the call site when
-`source_key` is set, the fields and the message. Where the fields need a key from the options, as inside an exception
-object, the payload holds a marker that the formatter replaces. Two facts follow:
+`source_key` is set, the fields, the exception of an exception call and the message. The payload holds that exception
+apart from the fields, and the formatter writes it under the keys of its options. Two facts follow:
 
 1. **The formatter lives on the sink, not on the logger.** Everything that shares a sink shares its formatter, and so
    its options (see [Options belong to sinks](#options-belong-to-sinks)).
@@ -1237,7 +1236,7 @@ struct json_options {  // applied by the json_formatter of a sink
     std::string error_key = "error";        // where the exception of an exception call goes
     std::string error_type_key = "type";
     std::string error_message_key = "message";
-    std::string error_cause_key = "cause";  // these three name the members of every exception object
+    std::string error_cause_key = "cause";  // these three name the members of the object under error_key
     timestamp_format timestamp_style = timestamp_format::rfc3339_millis;  // or _micros, _nanos, epoch_millis
     spdlog::pattern_time_type time_type = spdlog::pattern_time_type::local;
     std::optional<std::string> eol;  // nullopt: spdlog's default
@@ -1287,7 +1286,7 @@ public:
     bool contains(std::string_view key) const;  // keys are compared as they are written
     bool contains_written(std::string_view written) const;  // a key already in written form, as reserved_keys gives it
     void clear();
-    std::string to_json() const;  // {"key":value,...} in insertion order; exceptions have the default keys
+    std::string to_json() const;  // {"key":value,...} in insertion order
 };
 
 struct raw_json { std::string value; };

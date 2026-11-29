@@ -35,8 +35,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
   is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
   goes after the bound fields and before the new fields of the call.
-- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, no longer has a flag for
-  the exception of an exception call.
+- **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, keeps the exception of
+  an exception call in a section of its own, with three sizes in place of the flags, one size and key markers. Its kind
+  letters are new, so a formatter of an older jspdlog escapes such a payload into the message instead of misreading it.
+- **Behavior:** an exception that is a field value, also a static field, has the keys `type`, `message` and `cause`.
+  `error_type_key`, `error_message_key` and `error_cause_key` name the members of the exception passed first to a
+  logging call only. Lines of that exception do not change.
 - `json_logger::flush` is `const`.
 
 ### Removed
@@ -57,11 +61,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Performance
 
 - A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
-  `std::string`. In a benchmark, a line with four floating-point fields costs about 10 percent less with MSVC and 13 to
-  17 percent less with GCC.
-- A line with the exception of an exception call is written without a search for the error key among the fields. In a
-  benchmark it costs 3 percent less with MSVC and 8 percent less with GCC, and about 30 percent less when a nested value
-  also has the error key.
+  `std::string`.
+- A logged line costs more than with 0.7.0: in a benchmark with MSVC about 5 to 15 percent, some 40 to 90 ns. Much of
+  it is the payload, which holds three sizes and the exception apart from the fields. `with` costs the same.
 
 ## [0.7.0] - 2026-11-28
 

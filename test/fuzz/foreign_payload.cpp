@@ -1,7 +1,7 @@
 // Target 4: foreign_payload. Payloads logged straight on the underlying spdlog::logger, as third-party code would,
 // including prefixes of the payload token. Anything that is not a payload of this process must end up escaped inside
 // the message field, whatever it looks like. This is the injection test for the payload protocol. A payload with the
-// real token and a damaged rest must not make the formatter read out of bounds, whatever flags it carries.
+// real token and a damaged rest must not make the formatter read out of bounds, whatever sizes it carries.
 
 // A fuzzed payload may repeat a reserved key. The check for that still runs, because it walks the fields, but it must
 // not abort a debug build.
@@ -14,94 +14,117 @@ namespace
 
 constexpr std::string_view HEADER = R"({"logger":"t","level":"info")";
 
-// The protocol, written out independently of the header: token, kind, a flags digit of 0 or 1, eight lowercase hex
-// digits for the size of the fields, the fields (empty, or each entry starting with a comma), then the message (empty,
-// or a quoted string).
+// The protocol, written out independently of the header: token, a kind of G (no message) or N (a message), three
+// sizes of eight lowercase hex digits each (the fields, the part of them before the exception, the exception section),
+// then the fields (empty, or each entry starting with a comma), the exception section (empty, null, or one to nine
+// pairs of a string and a string or null) and the message (empty, or a quoted string).
 struct validated
 {
     bool ours = false;
-    char flags = '0';
     std::string_view fields;
+    std::size_t split = 0;
+    // The exception object as the formatter writes it with the default keys, empty without an exception.
+    std::string exception;
     std::string_view message;
 };
 
+// Takes a quoted string or null from the front of text, or nothing.
+std::string_view take_value(std::string_view &text)
+{
+    std::size_t end = 0;
+    if (text.substr(0, 4) == "null")
+    {
+        end = 4;
+    }
+    else if (!text.empty() && text.front() == '"')
+    {
+        for (std::size_t i = 1; i < text.size(); ++i)
+        {
+            if (text[i] == '\\')
+            {
+                ++i;
+            }
+            else if (text[i] == '"')
+            {
+                end = i + 1;
+                break;
+            }
+        }
+    }
+    const std::string_view value = text.substr(0, end);
+    text.remove_prefix(end);
+    return value;
+}
+
+// The object that a section stands for, or nothing when it is not a section.
+std::optional<std::string> exception_object(std::string_view section)
+{
+    if (section.empty() || section == "null")
+    {
+        return std::string{section};
+    }
+    std::string object;
+    int pairs = 0;
+    while (!section.empty())
+    {
+        const std::string_view type = take_value(section);
+        const std::string_view message = take_value(section);
+        if (++pairs > 9 || type.empty() || type.front() != '"' || message.empty())
+        {
+            return std::nullopt;
+        }
+        object += pairs > 1 ? R"(,"cause":{"type":)" : R"({"type":)";
+        object += type;
+        if (message != "null")
+        {
+            object += R"(,"message":)";
+            object += message;
+        }
+    }
+    object.append(static_cast<std::size_t>(pairs), '}');
+    return object;
+}
+
 validated validate(std::string_view p, std::string_view token)
 {
-    static constexpr std::size_t HEADER_SIZE = 32 + 1 + 1 + 8;
+    static constexpr std::size_t HEADER_SIZE = 32 + 1 + (3 * 8);
     if (p.size() < HEADER_SIZE || p.substr(0, token.size()) != token)
     {
         return {};
     }
     const char kind = p[32];
-    const char flags = p[33];
-    if (flags != '0' && flags != '1')
+    std::size_t sizes[3] = {0, 0, 0}; // eight hex digits fit every std::size_t
+    for (std::size_t i = 0; i < 3 * 8; ++i)
     {
-        return {};
-    }
-    std::size_t n = 0;
-    for (std::size_t i = 0; i < 8; ++i)
-    {
-        const char c = p[34 + i];
+        const char c = p[33 + i];
         const bool digit = c >= '0' && c <= '9';
         const bool lower = c >= 'a' && c <= 'f';
         if (!(digit || lower))
         {
             return {};
         }
-        n = (n * 16) + static_cast<std::size_t>(digit ? c - '0' : c - 'a' + 10);
+        sizes[i / 8] = (sizes[i / 8] * 16) + static_cast<std::size_t>(digit ? c - '0' : c - 'a' + 10);
     }
     const std::string_view rest = p.substr(HEADER_SIZE);
-    const bool sizes_ok = (kind == 'F' && n == rest.size()) || (kind == 'M' && n < rest.size());
-    if (!sizes_ok)
+    const std::size_t fields_size = sizes[0];
+    const std::size_t split = sizes[1];
+    const std::size_t exception_size = sizes[2];
+    // One at a time, so that two large sizes cannot overflow.
+    if (fields_size > rest.size() || exception_size > rest.size() - fields_size || split > fields_size)
     {
         return {};
     }
-    const std::string_view fields = rest.substr(0, n);
-    const std::string_view message = rest.substr(n);
-    if (!fields.empty() && fields.front() != ',')
-    {
-        return {};
-    }
+    const std::string_view fields = rest.substr(0, fields_size);
+    const std::string_view message = rest.substr(fields_size + exception_size);
+    const bool kind_ok = (kind == 'G' && message.empty()) || (kind == 'N' && !message.empty());
+    const bool fields_ok = fields.empty() || fields.front() == ',';
     const bool message_ok = message.empty() || (message.size() >= 2 && message.front() == '"' && message.back() == '"');
-    if (!message_ok)
+    std::optional<std::string> exception = exception_object(rest.substr(fields_size, exception_size));
+    if (!kind_ok || !fields_ok || !message_ok || !exception)
     {
         return {};
     }
-    return {true, flags, fields, message};
-}
-
-// The fields with each key marker replaced by the default key it stands for: the byte 1 and one of four letters.
-std::string with_default_keys(std::string_view fields)
-{
-    std::string out;
-    for (std::size_t i = 0; i < fields.size(); ++i)
-    {
-        if (fields[i] != '\x01' || i + 1 == fields.size())
-        {
-            out += fields[i];
-            continue;
-        }
-        switch (fields[++i])
-        {
-        case 'E':
-            out += "\"error\":";
-            break;
-        case 'T':
-            out += "\"type\":";
-            break;
-        case 'M':
-            out += "\"message\":";
-            break;
-        case 'C':
-            out += "\"cause\":";
-            break;
-        default:
-            out += '\x01';
-            out += fields[i];
-            break;
-        }
-    }
-    return out;
+    return {true, fields, split, std::move(*exception), message};
 }
 
 } // namespace
@@ -146,17 +169,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     if (v.ours)
     {
         // The fragments are spliced in, because jspdlog trusts its own payloads, so the line is valid JSON only when
-        // the fragments are. Only the splicing is checked: unchanged without flags, and with markers replaced with
-        // them.
-        std::string tail;
+        // the fragments are. Only the splicing is checked: the exception goes under the error key at the split.
+        std::string expected{HEADER};
+        expected += v.fields.substr(0, v.split);
+        if (!v.exception.empty())
+        {
+            expected += ",\"error\":";
+            expected += v.exception;
+        }
+        expected += v.fields.substr(v.split);
         if (!v.message.empty())
         {
-            tail += ",\"message\":";
-            tail += v.message;
+            expected += ",\"message\":";
+            expected += v.message;
         }
-        tail += "}\n";
-        const std::string fields = v.flags == '0' ? std::string{v.fields} : with_default_keys(v.fields);
-        FUZZ_CHECK(line == std::string{HEADER} + fields + tail);
+        expected += "}\n";
+        FUZZ_CHECK(line == expected);
         return 0;
     }
 
