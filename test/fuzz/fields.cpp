@@ -312,6 +312,75 @@ std::size_t count_top_level_keys(const std::string &line)
     return keys;
 }
 
+// A value whose serializer writes part of an object and then throws.
+struct throws_halfway
+{
+    const std::string *what;
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const throws_halfway &t)
+{
+    w.begin_object();
+    w.member("x", 1);
+    w.key("y");
+    w.begin_array();
+    throw std::runtime_error(*t.what);
+}
+
+// The placeholder written for a value whose serializer threw: what() ends at its first null character, and at most 256
+// bytes of it are kept, without the last UTF-8 sequence when the limit cuts it.
+std::string placeholder(const std::string &what)
+{
+    std::string text = what.substr(0, what.find('\0'));
+    if (text.size() > 256)
+    {
+        std::size_t end = 256;
+        for (int i = 0; i < 3 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U; ++i)
+        {
+            --end;
+        }
+        text.resize(end);
+    }
+    return "<jspdlog: serializer threw: " + text + ">";
+}
+
+// A braced list with values that throw gives the line of a fields object that holds their placeholders instead, whether
+// the throwing value is lazy or a serializer that stopped half way.
+void check_throwing_values(fuzz::reader &r, const jspdlog::json_logger &logger, std::vector<std::string> &lines)
+{
+    const auto next_key = [&r] {
+        const std::uint8_t b = r.byte();
+        const std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r.string(8);
+        return fuzz::avoid_reserved_key(k, RESERVED_KEYS);
+    };
+    const std::string k0 = next_key();
+    const std::string k1 = next_key();
+    const std::string k2 = next_key();
+    // Repeated, so that what() can be longer than the limit.
+    const std::string piece = r.string(16);
+    const unsigned repeats = 1U + r.byte();
+    std::string what;
+    for (unsigned i = 0; i < repeats && what.size() < 600; ++i)
+    {
+        what += piece;
+    }
+    const auto lazy = [&what]() -> int { throw std::runtime_error(what); };
+    const throws_halfway halfway{&what};
+
+    // A key that appears again takes the last value, and the value it replaces is not run.
+    jspdlog::fields object;
+    object.insert(k0, placeholder(what));
+    object.insert(k1, 1);
+    object.insert(k2, placeholder(what));
+
+    lines.clear();
+    logger.info({k0, lazy, k1, 1, k2, halfway}, "m");
+    logger.info(object, "m");
+    FUZZ_CHECK(lines.size() == 2);
+    FUZZ_CHECK(lines[0] == lines[1]);
+    static_cast<void>(fuzz::parse_line(lines[0], "\n"));
+}
+
 // A braced list gives byte for byte the line that a fields object built from the same pairs gives, with the same
 // override rules: bound keys keep their position and a repeated key takes the last value at the first position. Keys
 // that are written alike repeat, so the line parses with every key once.
@@ -466,6 +535,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     FUZZ_CHECK(h.sink->lines.size() == 1);
     const std::string text = h.sink->lines.front();
     check_braced_list(r, grandchild, h.sink->lines);
+    check_throwing_values(r, grandchild, h.sink->lines);
     ojson expected = ojson::object();
     expected["logger"] = "t";
     expected["level"] = "info";

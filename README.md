@@ -367,11 +367,21 @@ The callable runs in the calling thread before the call returns, also with async
 is safe. It runs whenever the logger's level lets the call through, even if every sink then drops the line because of
 its own, higher level: spdlog formats a line before its sinks check their levels. Callables are allowed only in the
 braced list of a call, not in a fields object or `with()`: bound fields are serialized once, when the child logger is
-created. An exception thrown by the callable, or by a serializer of a value in a braced list, goes to the error handler
-and the line is dropped, like an exception from a formatter. A type that has a JSON form is always a value, even when
-it is callable. With spdlog v1's `enable_backtrace()`, a call below the level is stored for `dump_backtrace()`, so its
+created. A type that has a JSON form is always a value, even when it is callable. With spdlog v1's `enable_backtrace()`, a call below the level is stored for `dump_backtrace()`, so its
 callables and format arguments run. Format arguments are evaluated before the call too; use the
 [macros](#level-macros-optional) when they are expensive. Example: [10_lazy_values.cpp](example/10_lazy_values.cpp).
+
+**A value that throws does not lose the line.** When a callable, or the serializer of a value in a braced list, throws,
+the line is written with that value replaced by a string that says so, with at most 256 bytes of `what()`:
+
+```cpp
+logger.error({"plan", [&] { return explain(q); }, "id", q.id}, "query failed");
+// ...,"plan":"<jspdlog: serializer threw: no plan>","id":42,"message":"query failed"}
+```
+
+For something that is not a `std::exception` the string is `<jspdlog: serializer threw>`. Only `std::bad_alloc` drops
+the line and goes to the [error handler](#errors-and-the-error-handler), as an exception from formatting the message
+does. A `fields` object and `with()` serialize at once, in your code, so they throw what the serializer throws.
 
 ### Level macros (optional)
 
@@ -535,7 +545,9 @@ logger.with({"error", "none"}).error(ex, "x");   // "error":"none","error":{...}
 ```
 
 The type name is the dynamic type, demangled, and the same on GCC, Clang and MSVC for standard exceptions and your own
-types in a named namespace: `std::runtime_error`, `std::system_error`, `shop::payment_error`. For the type that
+types in a named namespace: `std::runtime_error`, `std::system_error`, `shop::payment_error`. If writing the exception
+of a call throws, which a `what()` of your own can do with MSVC, the line is still written, with the type
+`<jspdlog: exception writer threw>` and no message. For the type that
 `std::throw_with_nested` throws it is the type you passed. Without RTTI the type is `std::exception`, and without
 RTTI or exceptions the causes are not inspected. A type with its own `jspdlog_serialize` or `serializer` is written by
 that, in the value form. Example: [11_presets.cpp](example/11_presets.cpp).

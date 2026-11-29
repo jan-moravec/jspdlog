@@ -291,7 +291,7 @@ struct owned_async_logger
     // Errors of the sinks are raised on the worker thread, which has a handler of its own.
     config.custom_err_handler = on_error;
     json_logger logger(std::move(name), std::make_shared<spdlog::sinks::async_sink>(std::move(config)), options);
-    // Errors on the calling thread, such as a serializer that throws, go to the logger's handler.
+    // Errors on the calling thread, such as a message that fails to format, go to the logger's handler.
     detail::install_error_handler(*logger.spdlog_logger(), on_error);
     return logger;
 #else

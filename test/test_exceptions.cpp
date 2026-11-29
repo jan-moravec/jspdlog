@@ -687,6 +687,41 @@ TEST_CASE("exceptions: a writer of your own and to_json write the default keys",
     CHECK(cleared.to_json() == "{}");
 }
 
+// Only the standard library of MSVC declares what() without noexcept, so only there can writing an exception throw
+// something else than std::bad_alloc.
+#ifdef _MSVC_STL_VERSION
+namespace
+{
+
+struct throwing_what : std::exception
+{
+    // NOLINTNEXTLINE(bugprone-exception-escape): the point of the test
+    const char *what() const override { throw std::runtime_error("what failed"); }
+};
+
+} // namespace
+
+TEST_CASE("exceptions: an exception whose writing throws keeps the line", "[exceptions]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.error_type_key = "kind";
+    const fixture f("t", opts);
+    int errors = 0;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*message*/) { ++errors; });
+    const std::string expected = R"({"logger":"t","level":"error","a":1,)"
+                                 R"("error":{"kind":"<jspdlog: exception writer threw>"},"b":2,"message":"m"})";
+
+    f.logger.with({"a", 1}).error(throwing_what{}, {"b", 2}, "m");
+    CHECK(f.last() == expected);
+    f.logger.with({"a", 1}).error(std::make_exception_ptr(throwing_what{}), {"b", 2}, "m");
+    CHECK(f.last() == expected);
+    // As a field value it is a value that threw.
+    f.logger.error({"e", throwing_what{}});
+    CHECK(f.last() == R"({"logger":"t","level":"error","e":"<jspdlog: serializer threw: what failed>"})");
+    CHECK(errors == 0);
+}
+#endif
+
 TEST_CASE("exceptions: the call exception and a value of it, under every preset", "[exceptions]")
 {
     std::exception_ptr nested;

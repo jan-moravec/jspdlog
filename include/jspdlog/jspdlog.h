@@ -101,6 +101,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <random>
 #include <ratio>
@@ -3680,6 +3681,54 @@ std::string_view message_view(const S &s) noexcept
     }
 }
 
+#if JSPDLOG_HAS_EXCEPTIONS
+/** @brief How many bytes of what() the placeholder of a failed value holds at most. */
+inline constexpr std::size_t MAX_PLACEHOLDER_WHAT_SIZE = 256;
+
+/** @brief The text cut to at most limit bytes, without cutting a UTF-8 sequence in two. */
+inline std::string_view cut_utf8(std::string_view text, std::size_t limit) noexcept
+{
+    if (text.size() <= limit)
+    {
+        return text;
+    }
+    std::size_t end = limit;
+    // Back over at most the three continuation bytes of one sequence, so that other text is not dropped.
+    for (int i = 0; i < 3 && end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U; ++i)
+    {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+/**
+ * @brief Cuts the buffer back to size, which drops what a serializer wrote before it threw, and writes the placeholder
+ * of the value, with the message of ex if there is one and what() gives it.
+ */
+inline void write_failed_value(spdlog::memory_buf_t &out, std::size_t size, const std::exception *ex)
+{
+    out.resize(size);
+    spdlog::memory_buf_t text;
+    append(text, "<jspdlog: serializer threw");
+    if (ex != nullptr)
+    {
+        try
+        {
+            if (const char *what = ex->what(); what != nullptr)
+            {
+                append(text, ": ");
+                append(text, cut_utf8(what, MAX_PLACEHOLDER_WHAT_SIZE));
+            }
+        }
+        catch (...) // NOLINT(bugprone-empty-catch): a what() that throws leaves the placeholder without its text
+        {
+        }
+    }
+    text.push_back('>');
+    append_json_quoted(out, std::string_view{text.data(), text.size()});
+}
+#endif
+
 /**
  * @brief The fields of one logging call.
  *
@@ -3756,7 +3805,7 @@ public:
 
     /**
      * @brief Appends a reference as a field: a comma, the key and the serialized value. This runs the serializer of the
-     * value, so it throws what the serializer throws.
+     * value; one that throws leaves a placeholder as the value, and only std::bad_alloc is passed on.
      */
     static void append_ref(spdlog::memory_buf_t &out, const ref &r) { r.write(out, r); }
 
@@ -3785,8 +3834,31 @@ public:
             append_json_quoted(out, r.key);
         }
         out.push_back(':');
+        // The writer, with its record of open objects and arrays, is of this value only.
         json_writer w = writer_access::to_buffer(out);
+#if JSPDLOG_HAS_EXCEPTIONS
+        const std::size_t value_at = out.size();
+        try
+        {
+            Value(w, r.value);
+        }
+        catch (const std::bad_alloc &)
+        {
+            throw; // writing a placeholder would fail too
+        }
+        catch (const std::exception &ex)
+        {
+            write_failed_value(out, value_at, &ex);
+            return;
+        }
+        catch (...)
+        {
+            write_failed_value(out, value_at, nullptr);
+            return;
+        }
+#else
         Value(w, r.value);
+#endif
         JSPDLOG_ASSERT(
             writer_access::complete(w), "jspdlog: a serializer left an object or array open, or wrote no value"
         );
@@ -3920,10 +3992,10 @@ exception_ref make_exception_ref(const E &ex) noexcept
 }
 
 /**
- * @brief Appends the exception section of a payload: nothing for a call without an exception, null for a
- * std::exception_ptr that holds nothing, and otherwise the type and message of the exception and of each cause.
+ * @brief Appends the type and message of the exception and of each cause as the exception section of a payload writes
+ * them, nothing for a call without an exception and null for a std::exception_ptr that holds nothing.
  */
-inline void write_exception_section(spdlog::memory_buf_t &out, const exception_ref &exception)
+inline void write_exception_pairs(spdlog::memory_buf_t &out, const exception_ref &exception)
 {
     const auto pair = [&out](std::string_view type, const std::optional<std::string_view> &message) {
         append_json_quoted(out, type);
@@ -3951,6 +4023,32 @@ inline void write_exception_section(spdlog::memory_buf_t &out, const exception_r
             append(out, "null");
         }
     }
+}
+
+/**
+ * @brief Appends the exception section of a payload, as write_exception_pairs does. If writing it throws, other than
+ * std::bad_alloc, the section holds one pair that says so, so the line is still written.
+ */
+inline void write_exception_section(spdlog::memory_buf_t &out, const exception_ref &exception)
+{
+#if JSPDLOG_HAS_EXCEPTIONS
+    const std::size_t section_at = out.size();
+    try
+    {
+        write_exception_pairs(out, exception);
+    }
+    catch (const std::bad_alloc &)
+    {
+        throw;
+    }
+    catch (...)
+    {
+        out.resize(section_at);
+        append(out, R"("<jspdlog: exception writer threw>"null)");
+    }
+#else
+    write_exception_pairs(out, exception);
+#endif
 }
 
 } // namespace detail
@@ -4250,8 +4348,12 @@ private:
  * install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an exception from a user
  * formatter goes to the spdlog::logger's error handler and the line is dropped.
  *
- * A serializer that throws, or a lazy value that does, fails while the line is written: the exception goes to the
- * error handler and the line is dropped.
+ * A serializer that throws, or a lazy value that does, while the line is written does not lose the line: the value is
+ * written as the string "<jspdlog: serializer threw: what()>", with at most 256 bytes of what(), or without it for what
+ * is not a std::exception. The exception of a call whose writing throws is written with the type
+ * "<jspdlog: exception writer threw>" and no message. Only std::bad_alloc is passed on, to the error handler, as an
+ * exception from formatting the message is, and the line is dropped. fields::insert and with serialize in the caller's
+ * code, so they throw what a serializer throws. Without exceptions, a serializer cannot throw.
  *
  * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
  * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a

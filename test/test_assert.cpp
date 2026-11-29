@@ -152,6 +152,34 @@ TEST_CASE("assert: a serializer must write exactly one complete value", "[assert
     }
 }
 
+namespace
+{
+
+struct throws_inside_object
+{
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const throws_inside_object & /*unused*/)
+{
+    w.begin_object();
+    w.key("k");
+    throw std::runtime_error("inside");
+}
+
+} // namespace
+
+TEST_CASE("assert: a serializer that throws inside an object sets off no structure check", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    f.logger.info({"a", throws_inside_object{}, "b", throws_inside_object{}, "c", 3});
+    CHECK(failures().empty());
+    CHECK(
+        f.last() == R"({"logger":"t","level":"info","a":"<jspdlog: serializer threw: inside>",)"
+                    R"("b":"<jspdlog: serializer threw: inside>","c":3})"
+    );
+}
+
 TEST_CASE("assert: the keys of the sink that writes the line are checked, once per sink", "[assert]")
 {
     failures().clear();

@@ -45,6 +45,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Behavior:** an exception that is a field value, also a static field, has the keys `type`, `message` and `cause`.
   `error_type_key`, `error_message_key` and `error_cause_key` name the members of the exception passed first to a
   logging call only. Lines of that exception do not change.
+- **Behavior:** a serializer or a lazy value of a braced list that throws no longer drops the line: its value is written
+  as `"<jspdlog: serializer threw: what()>"`, with at most 256 bytes of `what()`, and the error handler is not called.
+  An exception call whose exception cannot be written keeps its line too, with the type
+  `<jspdlog: exception writer threw>`. `std::bad_alloc` still drops the line, and `fields::insert` and `with` still throw.
 - What `json_logger::at` returns holds a copy of the logger instead of referring to it, so it may be kept past the
   logger it came from.
 - `json_logger::flush` is `const`.

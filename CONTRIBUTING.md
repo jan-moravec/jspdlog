@@ -142,7 +142,7 @@ jspdlog promises that every line is one valid JSON object, whatever the input. T
 | Target            | What it checks                                                                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `escape`          | The escaped string decodes to the input with each maximal invalid UTF-8 subpart replaced, for every input.                                                                                |
-| `fields`          | Operations on `fields`, `with()`, per-call fields and exception calls against a short reference model; the call's exception keys are renamed; a braced list matches a `fields` object.    |
+| `fields`          | `fields`, `with()`, per-call fields and exception calls against a reference model, exception keys renamed; braced lists match `fields` objects, also with values that throw.              |
 | `logger_line`     | Fuzzed logger name, header keys, cause key, static fields, time type, line terminator and message: one object per line, each with the static fields. The message is also a `traceparent`. |
 | `foreign_payload` | Payloads logged straight on the `spdlog::logger`, with prefixes of the payload token: no injection, and no out-of-bounds read for a damaged payload.                                      |
 | `numbers`         | Every integer width, `float`, `double` and `long double` round-trip; NaN and infinity are `null`.                                                                                         |

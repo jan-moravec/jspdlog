@@ -463,3 +463,101 @@ TEST_CASE("value types: the writer can be used directly", "[value_types]")
     w.end_object();
     CHECK(out == R"({"a":1,"b":[1,"x",{}],"c":null,"d":null})");
 }
+
+namespace
+{
+
+// Writes part of an object, deep inside, then throws.
+struct throws_halfway
+{
+    std::string what;
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const throws_halfway &t)
+{
+    w.begin_object();
+    w.member("x", 1);
+    w.key("list");
+    w.begin_array();
+    w.value(2);
+    // Always true in these tests. A serializer that the compiler knows to throw makes the code after it unreachable,
+    // which MSVC reports where it is inlined.
+    if (!t.what.empty())
+    {
+        throw std::runtime_error(t.what);
+    }
+    w.end_array();
+    w.end_object();
+}
+
+} // namespace
+
+TEST_CASE("value types: a serializer that throws after part of a value leaves only the placeholder", "[value_types]")
+{
+    const test_support::fixture f;
+    f.logger.info({"a", 1, "v", throws_halfway{"half"}, "list", std::vector<int>{3}});
+    CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"v":"<jspdlog: serializer threw: half>","list":[3]})");
+    // The same inside a container: the whole value of the field is replaced.
+    f.logger.info({"v", std::vector<throws_halfway>{{"deep"}}});
+    CHECK(f.last() == R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw: deep>"})");
+
+    // A fields object and bound fields are serialized in the caller's code, which gets the exception.
+    CHECK_THROWS_AS((fields{"v", throws_halfway{"now"}}), std::runtime_error);
+    CHECK_THROWS_AS(f.logger.with({"v", throws_halfway{"now"}}), std::runtime_error);
+}
+
+TEST_CASE("value types: a long what() is cut at a code point", "[value_types]")
+{
+    const test_support::fixture f;
+    const std::string head = R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw: )";
+
+    f.logger.info({"v", throws_halfway{std::string(256, 'a')}});
+    CHECK(f.last() == head + std::string(256, 'a') + R"(>"})");
+    f.logger.info({"v", throws_halfway{std::string(1000, 'a')}});
+    CHECK(f.last() == head + std::string(256, 'a') + R"(>"})");
+
+    // A code point that straddles the limit is left out whole, whatever its length.
+    for (const std::string code_point : {"\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"})
+    {
+        for (std::size_t before = 1; before < code_point.size(); ++before)
+        {
+            const std::string text(256 - before, 'a');
+            f.logger.info({"v", throws_halfway{text + code_point + "z"}});
+            CHECK(f.last() == head + text + R"(>"})");
+        }
+        // One that ends at the limit stays.
+        const std::string text = std::string(256 - code_point.size(), 'a') + code_point;
+        f.logger.info({"v", throws_halfway{text + "z"}});
+        CHECK(f.last() == head + text + R"(>"})");
+    }
+
+    // Bytes that are no code point are cut too, after at most three of them are given up.
+    f.logger.info({"v", throws_halfway{std::string(300, '\x80')}});
+    std::string replaced;
+    for (int i = 0; i < 253; ++i)
+    {
+        replaced += "\xEF\xBF\xBD";
+    }
+    CHECK(f.last() == head + replaced + R"(>"})");
+}
+
+// Only the standard library of MSVC declares what() without noexcept, so only there can it throw.
+#ifdef _MSVC_STL_VERSION
+namespace
+{
+
+struct throwing_what : std::exception
+{
+    // NOLINTNEXTLINE(bugprone-exception-escape): the point of the test
+    const char *what() const override { throw std::runtime_error("what failed"); }
+};
+
+} // namespace
+
+TEST_CASE("value types: a what() that throws gives the placeholder without its text", "[value_types]")
+{
+    const test_support::fixture f;
+    f.logger.info({"v", []() -> int { throw throwing_what{}; }});
+    CHECK(f.last() == R"({"logger":"t","level":"info","v":"<jspdlog: serializer threw>"})");
+}
+#endif
