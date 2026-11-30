@@ -72,7 +72,7 @@ TEST_CASE("active level: exception forms through the macros", "[active_level]")
     f.logger.error(ex, {"v", 1}, "kept {}", 1);
     CHECK(f.last() == by_macro);
     CHECK(
-        by_macro.find(R"("error":{"type":"std::runtime_error","message":"boom"},"v":1,"message":"kept 1")") !=
+        by_macro.find(R"("v":1,"error":{"type":"std::runtime_error","message":"boom"},"message":"kept 1")") !=
         std::string::npos
     );
 }

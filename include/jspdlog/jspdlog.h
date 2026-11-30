@@ -718,18 +718,14 @@ inline constexpr std::size_t TOKEN_SIZE = 32;
 /** @brief Number of hexadecimal digits that give each size in a payload. */
 inline constexpr std::size_t SIZE_DIGITS = 8;
 /** @brief The number of sizes in a payload. */
-inline constexpr std::size_t SIZE_COUNT = 3;
+inline constexpr std::size_t SIZE_COUNT = 2;
 /**
- * @brief Size of the payload up to the first byte of the fields: the token, the kind and three sizes, each of
+ * @brief Size of the payload up to the first byte of the fields: the token, the version byte and two sizes, each of
  * SIZE_DIGITS lowercase hexadecimal digits.
  *
- * The sizes are the size of the fields, the split and the size of the exception section. The fields follow, each entry
- * starting with a comma, then the exception section and then the message as a quoted JSON string.
- *
- * The split is the number of bytes at the start of the fields that are the bound part, after which a json_formatter
- * writes the exception of the call. The bound part is the bound fields as written for this call: a field of the call
- * with the key of a bound field replaces its value there, so the split marks a position in the line, not where the
- * values came from.
+ * The sizes are the size of the fields and the size of the exception section. The fields follow, each entry starting
+ * with a comma, then the exception section, and then the message as a quoted JSON string, or nothing for a line without
+ * a message.
  *
  * The exception section is empty for a line without the exception of a call. It is null for a std::exception_ptr that
  * holds nothing. Otherwise it is the exception and its causes, outermost first, as two JSON values for each: the type
@@ -737,10 +733,11 @@ inline constexpr std::size_t SIZE_COUNT = 3;
  * at most MAX_EXCEPTION_DEPTH causes after the exception, and as a whole it is not JSON.
  */
 inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + (SIZE_COUNT * SIZE_DIGITS);
-/** @brief Payload kind: a line without a message. */
-inline constexpr char KIND_FIELDS = 'G';
-/** @brief Payload kind: a line with a message. */
-inline constexpr char KIND_MESSAGE = 'N';
+/**
+ * @brief The byte after the token, which names the layout of the payload. A payload of another jspdlog version has
+ * another token too, and this byte lets a debug build say why it is not taken. Change it whenever the layout changes.
+ */
+inline constexpr char PAYLOAD_VERSION = '2';
 /** @brief Largest size that a payload can hold for its fields or its exception section. */
 inline constexpr std::size_t MAX_FIELDS_SIZE = 0xffffffffU;
 /** @brief How many nested causes of an exception are written at most. Deeper ones are left out. */
@@ -1009,10 +1006,13 @@ struct parsed_payload
      * it. The other members are empty then.
      */
     bool other_token = false;
+    /**
+     * @brief Whether the payload has the form of a token and of the sizes, but another version byte: a json_logger of
+     * another jspdlog version wrote it. The other members are empty then.
+     */
+    bool other_version = false;
     /** @brief The fields, each entry starting with a comma. May be empty. */
     std::string_view fields;
-    /** @brief The size of the bound part at the start of the fields, after which the exception goes. */
-    std::size_t split = 0;
     /** @brief The exception section, empty when the line has no exception of a call. */
     std::string_view exception;
     /** @brief The message as a quoted JSON string, or empty when the line has no message. */
@@ -1037,7 +1037,6 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
         return {};
     }
     static constexpr unsigned NIBBLE_BITS = 4U;
-    const char kind = p[TOKEN_SIZE];
     std::array<std::size_t, SIZE_COUNT> sizes{};
     for (std::size_t i = 0; i < SIZE_COUNT * SIZE_DIGITS; ++i)
     {
@@ -1049,20 +1048,26 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
         std::size_t &size = sizes[i / SIZE_DIGITS];
         size = (size << NIBBLE_BITS) | static_cast<std::size_t>(d);
     }
-    const auto [fields_size, split, exception_size] = sizes;
+    if (p[TOKEN_SIZE] != PAYLOAD_VERSION)
+    {
+        // The own token with another version byte is damaged or forged text, not another version: foreign, unreported.
+        parsed_payload other;
+        other.other_version = !own;
+        return other;
+    }
+    const auto [fields_size, exception_size] = sizes;
     const std::string_view rest = p.substr(PAYLOAD_HEADER_SIZE);
     // Compared one at a time, so that two large sizes cannot overflow.
-    if (fields_size > rest.size() || exception_size > rest.size() - fields_size || split > fields_size)
+    if (fields_size > rest.size() || exception_size > rest.size() - fields_size)
     {
         return {};
     }
     const std::string_view fields = rest.substr(0, fields_size);
     const std::string_view exception = rest.substr(fields_size, exception_size);
     const std::string_view message = rest.substr(fields_size + exception_size);
-    const bool kind_ok = (kind == KIND_FIELDS && message.empty()) || (kind == KIND_MESSAGE && !message.empty());
     const bool fields_ok = fields.empty() || fields.front() == ',';
     const bool message_ok = message.empty() || (message.size() >= 2 && message.front() == '"' && message.back() == '"');
-    if (!kind_ok || !fields_ok || !message_ok || !is_exception_section(exception))
+    if (!fields_ok || !message_ok || !is_exception_section(exception))
     {
         return {};
     }
@@ -1072,7 +1077,12 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
         other.other_token = true;
         return other;
     }
-    return {true, false, fields, split, exception, message};
+    parsed_payload result;
+    result.ours = true;
+    result.fields = fields;
+    result.exception = exception;
+    result.message = message;
+    return result;
 }
 
 /**
@@ -1121,35 +1131,31 @@ inline void patch_hex_size(spdlog::memory_buf_t &out, std::size_t at, std::size_
 }
 
 /**
- * @brief Appends the start of a payload: the token, the kind, the sizes, the fields that write_fields appends and the
- * exception section that write_exception appends. The caller then appends the message. Used by json_logger and by the
- * error handler, so both write the same protocol.
- *
- * write_fields returns where the bound part of the fields ends, as a size of the buffer.
+ * @brief Appends the start of a payload: the token, the version byte, the sizes, the fields that write_fields appends
+ * and the exception section that write_exception appends. The caller then appends the message. Used by json_logger and
+ * by the error handler, so both write the same protocol.
  */
 template <typename WriteFields, typename WriteException>
 void write_payload(
     spdlog::memory_buf_t &out,
     const payload_token &token,
-    char kind,
     const WriteFields &write_fields,
     const WriteException &write_exception
 )
 {
     append(out, std::string_view{token.data(), token.size()});
-    out.push_back(kind);
+    out.push_back(PAYLOAD_VERSION);
     const std::size_t sizes_at = out.size();
     for (std::size_t i = 0; i < SIZE_COUNT; ++i)
     {
         append(out, std::string_view{"00000000", SIZE_DIGITS});
     }
     const std::size_t fields_at = out.size();
-    const std::size_t bound_end = write_fields(out);
+    write_fields(out);
     const std::size_t fields_end = out.size();
     write_exception(out);
     patch_hex_size(out, sizes_at, fields_end - fields_at);
-    patch_hex_size(out, sizes_at + SIZE_DIGITS, bound_end - fields_at);
-    patch_hex_size(out, sizes_at + (2 * SIZE_DIGITS), out.size() - fields_end);
+    patch_hex_size(out, sizes_at + SIZE_DIGITS, out.size() - fields_end);
 }
 
 /**
@@ -3262,7 +3268,7 @@ inline void validate(const json_options &o)
  * The line holds the header fields chosen in json_options, the call site if source_key is set (as an object, or as
  * three fields with source_flat), the static fields of the options, the fields of a json_logger call and the message. A
  * payload written by a json_logger is split into fields, the exception of an exception call and the message. The
- * exception becomes an object under the error key of these options, with their names for its members, after the bound
+ * exception becomes an object under the error key of these options, with their names for its members, after the
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
  * into the message field, so the line is valid JSON whoever logged it.
  *
@@ -3372,6 +3378,10 @@ public:
             "jspdlog: a payload with another module's token; pass the json_logger to that module or clone() it instead "
             "of attach, adopt or a constructor on a shared sink"
         );
+        JSPDLOG_ASSERT(
+            !parsed.other_version,
+            "jspdlog: a payload of another jspdlog version; every module of a process must use the same version"
+        );
         if (parsed.ours)
         {
             JSPDLOG_ASSERT(
@@ -3383,13 +3393,12 @@ public:
                 ),
                 "jspdlog: a field has a reserved key of the line"
             );
-            append_fields(parsed.fields.substr(0, parsed.split));
+            append_fields(parsed.fields);
             if (!parsed.exception.empty())
             {
                 key(error_key_);
                 append_exception_(dest, parsed.exception);
             }
-            append_fields(parsed.fields.substr(parsed.split));
             if (!parsed.message.empty())
             {
                 key(message_key_);
@@ -4484,8 +4493,8 @@ inline const call_fields &empty_call_fields()
  * given; an exception and a message; or an exception, fields and a message. A single argument of another type is
  * deleted. json_logger documents what they write.
  *
- * Derived provides dispatch_, which takes the level, the exception_ref, the fields, the call site, the payload kind and
- * a function that appends the message, and decides whether anything is written.
+ * Derived provides dispatch_, which takes the level, the exception_ref, the fields, the call site and a function that
+ * appends the message, and decides whether anything is written.
  */
 template <typename Derived>
 class call_api
@@ -4589,7 +4598,7 @@ private:
     /** @brief Writes a line with fields only. */
     void log_fields_(level lvl, exception_ref ex, const call_fields &f, call_site where) const
     {
-        self_().dispatch_(lvl, ex, f, where, KIND_FIELDS, [](spdlog::memory_buf_t & /*out*/) {});
+        self_().dispatch_(lvl, ex, f, where, [](spdlog::memory_buf_t & /*out*/) {});
     }
 
     /** @brief Writes fields and a message: a plain one as it is, a format string with its arguments. */
@@ -4598,7 +4607,7 @@ private:
         level lvl, exception_ref ex, const call_fields &f, const basic_message<Args...> &m, Args &&...args
     ) const
     {
-        self_().dispatch_(lvl, ex, f, m.where(), KIND_MESSAGE, [&](spdlog::memory_buf_t &out) {
+        self_().dispatch_(lvl, ex, f, m.where(), [&](spdlog::memory_buf_t &out) {
             if (m.is_plain())
             {
                 append_json_quoted(out, m.plain());
@@ -4643,10 +4652,9 @@ private:
  * followed by optional fields, by a message, or by fields and a message. They write the exception under
  * json_options::error_key, as an object with its type name and message, and its nested causes under
  * json_options::error_cause_key. A std::exception_ptr to something else is written with the type unknown and no
- * message, and one that holds nothing is written as null. The exception comes after the bound fields and before the new
- * fields of the call. The error key is a reserved key in such a line, so a field with it writes the key twice, which
- * avoiding is up to the caller. The exception is written only when the line is, so a call at a disabled level computes
- * nothing.
+ * message, and one that holds nothing is written as null. The exception comes after the fields of the line, just before
+ * the message. The error key is a reserved key in such a line, so a field with it writes the key twice, which avoiding
+ * is up to the caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
  *
  * @code
  * try { connect(); }
@@ -5026,28 +5034,25 @@ private:
         detail::exception_ref ex,
         const detail::call_fields &f,
         call_site where,
-        char kind,
         const WriteMessage &write_message
     ) const
     {
         if (processes_(lvl))
         {
-            emit_(lvl, ex, f, where, kind, write_message);
+            emit_(lvl, ex, f, where, write_message);
         }
     }
 
     /**
-     * @brief Appends the bound fields and the per-call fields, serializing each per-call value that is written, and
-     * returns where the bound part ends, as a size of the buffer: there the exception of a call goes.
+     * @brief Appends the bound fields and the per-call fields, serializing each per-call value that is written.
      *
      * The per-call items are the entries of a fields object or the references of a braced list. Keys are compared as
      * they are written. A per-call item with the key of a bound field replaces its value at the bound field's position,
      * and a key that appears twice among the items takes the last value at the first position. Only the last value of a
-     * repeated key is serialized, so an earlier one is never run. The bound part holds the bound keys and the items
-     * after it the new ones. The cost is quadratic in the number of items, which a braced list limits to
-     * call_fields::CAPACITY.
+     * repeated key is serialized, so an earlier one is never run. The cost is quadratic in the number of items, which a
+     * braced list limits to call_fields::CAPACITY.
      */
-    std::size_t append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
+    void append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
     {
         const context_data &ctx = ctx_();
         const fields *named = props.named();
@@ -5055,14 +5060,13 @@ private:
         if (count == 0)
         {
             detail::append(out, ctx.values.text_);
-            return out.size();
+            return;
         }
         if (named != nullptr && ctx.values.empty())
         {
             // A fields object has distinct keys, so with nothing bound its text is the whole list.
-            const std::size_t bound_end = out.size();
             detail::append(out, named->text_);
-            return bound_end;
+            return;
         }
         const detail::written_keys braced(props);
         // The key of an item as it is written.
@@ -5127,7 +5131,6 @@ private:
                 append_item(over);
             }
         }
-        const std::size_t bound_end = out.size();
         for (std::size_t i = 0; i < count; ++i)
         {
             if (!is_bound(i) && !repeats_earlier(i))
@@ -5135,13 +5138,13 @@ private:
                 append_item(last_with_key_of(i));
             }
         }
-        return bound_end;
     }
 
     /**
-     * @brief Logs a payload: the token, the kind, the sizes, the bound and per-call fields, the exception section and
-     * then what write_message appends. spdlog runs the serialization while it formats the line, inside its error
-     * handling, so the values of a braced list and the exception are serialized here and only when the line is written.
+     * @brief Logs a payload: the token, the version byte, the sizes, the bound and per-call fields, the exception
+     * section and then what write_message appends. spdlog runs the serialization while it formats the line, inside its
+     * error handling, so the values of a braced list and the exception are serialized here and only when the line is
+     * written.
      *
      * The fields are an already escaped list, each entry starting with a comma, in the order append_props_ gives. The
      * message is appended as a quoted JSON string, so it is escaped once however many sinks the logger has.
@@ -5152,7 +5155,6 @@ private:
         detail::exception_ref ex,
         const detail::call_fields &props,
         call_site where,
-        char kind,
         const WriteMessage &write_message
     ) const
     {
@@ -5163,8 +5165,7 @@ private:
             detail::write_payload(
                 out,
                 ctx.token,
-                kind,
-                [&](spdlog::memory_buf_t &fields) { return append_props_(fields, props); },
+                [&](spdlog::memory_buf_t &fields) { append_props_(fields, props); },
                 [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex); }
             );
             write_message(out);
@@ -5212,11 +5213,10 @@ private:
         detail::exception_ref ex,
         const detail::call_fields &f,
         call_site /*where*/,
-        char kind,
         const WriteMessage &write_message
     ) const
     {
-        logger_.dispatch_(lvl, ex, f, where_, kind, write_message);
+        logger_.dispatch_(lvl, ex, f, where_, write_message);
     }
 
     /** @brief The logger that writes. */
@@ -5561,15 +5561,12 @@ public:
         write_payload(
             payload,
             process_token(),
-            KIND_MESSAGE,
             [&](spdlog::memory_buf_t &out) {
-                const std::size_t bound_end = out.size(); // nothing is bound
                 if (earlier > 0)
                 {
                     append(out, dropped_field_);
                     append_int(out, earlier);
                 }
-                return bound_end;
             },
             [](spdlog::memory_buf_t & /*exception*/) {}
         );

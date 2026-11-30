@@ -30,8 +30,8 @@ void process(const jspdlog::json_logger &logger, int job)
     }
     catch (...)
     {
-        // {...,"error":{"type":"std::runtime_error","message":"disk full"},"job":1,"message":"job failed"}
-        // {...,"error":{"type":"unknown"},"job":2,"message":"job failed"}
+        // {...,"job":1,"error":{"type":"std::runtime_error","message":"disk full"},"message":"job failed"}
+        // {...,"job":2,"error":{"type":"unknown"},"message":"job failed"}
         logger.error(std::current_exception(), {"job", job}, "job failed");
     }
 }

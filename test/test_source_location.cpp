@@ -69,7 +69,8 @@ TEST_CASE("source location: a function logs for its caller with at", "[source]")
     // The lines hold what the same calls on the logger would.
     CHECK(f.sink->lines[1].find(R"("level":"warning")") != std::string::npos);
     CHECK(f.sink->lines[1].find(R"("message":"1 formatted"})") != std::string::npos);
-    CHECK(f.sink->lines[9].find(R"("k":1,"message":"all 3"})") != std::string::npos);
+    const std::string last = R"("k":1,"error":{"type":"std::runtime_error","message":"boom"},"message":"all 3"})";
+    CHECK(f.sink->lines[9].find(last) != std::string::npos);
 }
 
 TEST_CASE("source location: a default-constructed call_site records where it is made", "[source]")

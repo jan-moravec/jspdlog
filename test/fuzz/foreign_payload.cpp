@@ -14,15 +14,14 @@ namespace
 
 constexpr std::string_view HEADER = R"({"logger":"t","level":"info")";
 
-// The protocol, written out independently of the header: token, a kind of G (no message) or N (a message), three
-// sizes of eight lowercase hex digits each (the fields, the part of them before the exception, the exception section),
-// then the fields (empty, or each entry starting with a comma), the exception section (empty, null, or one to nine
-// pairs of a string and a string or null) and the message (empty, or a quoted string).
+// The protocol, written out independently of the header: token, the version byte 2, two sizes of eight lowercase hex
+// digits each (the fields, the exception section), then the fields (empty, or each entry starting with a comma), the
+// exception section (empty, null, or one to nine pairs of a string and a string or null) and the message (empty, or a
+// quoted string).
 struct validated
 {
     bool ours = false;
     std::string_view fields;
-    std::size_t split = 0;
     // The exception object as the formatter writes it with the default keys, empty without an exception.
     std::string exception;
     std::string_view message;
@@ -87,14 +86,13 @@ std::optional<std::string> exception_object(std::string_view section)
 
 validated validate(std::string_view p, std::string_view token)
 {
-    static constexpr std::size_t HEADER_SIZE = 32 + 1 + (3 * 8);
-    if (p.size() < HEADER_SIZE || p.substr(0, token.size()) != token)
+    static constexpr std::size_t HEADER_SIZE = 32 + 1 + (2 * 8);
+    if (p.size() < HEADER_SIZE || p.substr(0, token.size()) != token || p[32] != '2')
     {
         return {};
     }
-    const char kind = p[32];
-    std::size_t sizes[3] = {0, 0, 0}; // eight hex digits fit every std::size_t
-    for (std::size_t i = 0; i < 3 * 8; ++i)
+    std::size_t sizes[2] = {0, 0}; // eight hex digits fit every std::size_t
+    for (std::size_t i = 0; i < 2 * 8; ++i)
     {
         const char c = p[33 + i];
         const bool digit = c >= '0' && c <= '9';
@@ -107,24 +105,22 @@ validated validate(std::string_view p, std::string_view token)
     }
     const std::string_view rest = p.substr(HEADER_SIZE);
     const std::size_t fields_size = sizes[0];
-    const std::size_t split = sizes[1];
-    const std::size_t exception_size = sizes[2];
+    const std::size_t exception_size = sizes[1];
     // One at a time, so that two large sizes cannot overflow.
-    if (fields_size > rest.size() || exception_size > rest.size() - fields_size || split > fields_size)
+    if (fields_size > rest.size() || exception_size > rest.size() - fields_size)
     {
         return {};
     }
     const std::string_view fields = rest.substr(0, fields_size);
     const std::string_view message = rest.substr(fields_size + exception_size);
-    const bool kind_ok = (kind == 'G' && message.empty()) || (kind == 'N' && !message.empty());
     const bool fields_ok = fields.empty() || fields.front() == ',';
     const bool message_ok = message.empty() || (message.size() >= 2 && message.front() == '"' && message.back() == '"');
     std::optional<std::string> exception = exception_object(rest.substr(fields_size, exception_size));
-    if (!kind_ok || !fields_ok || !message_ok || !exception)
+    if (!fields_ok || !message_ok || !exception)
     {
         return {};
     }
-    return {true, fields, split, std::move(*exception), message};
+    return {true, fields, std::move(*exception), message};
 }
 
 } // namespace
@@ -169,15 +165,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     if (v.ours)
     {
         // The fragments are spliced in, because jspdlog trusts its own payloads, so the line is valid JSON only when
-        // the fragments are. Only the splicing is checked: the exception goes under the error key at the split.
+        // the fragments are. Only the splicing is checked: the exception goes under the error key after the fields.
         std::string expected{HEADER};
-        expected += v.fields.substr(0, v.split);
+        expected += v.fields;
         if (!v.exception.empty())
         {
             expected += ",\"error\":";
             expected += v.exception;
         }
-        expected += v.fields.substr(v.split);
         if (!v.message.empty())
         {
             expected += ",\"message\":";

@@ -228,20 +228,19 @@ TEST_CASE("presets: an exception call is written under the key of the schema", "
     };
     CHECK(
         line_of(jspdlog::presets::ecs()) ==
-        R"({"log.level":"error","error":{"type":"std::runtime_error","message":"boom"},"k":1,"message":"m"})"
+        R"({"log.level":"error","k":1,"error":{"type":"std::runtime_error","message":"boom"},"message":"m"})"
     );
     CHECK(
         line_of(jspdlog::presets::gcp()) ==
-        R"({"severity":"ERROR","error":{"type":"std::runtime_error","message":"boom"},"k":1,"message":"m"})"
+        R"({"severity":"ERROR","k":1,"error":{"type":"std::runtime_error","message":"boom"},"message":"m"})"
     );
     CHECK(
         line_of(jspdlog::presets::datadog()) ==
-        R"({"status":"error","error":{"kind":"std::runtime_error","message":"boom"},"k":1,"message":"m"})"
+        R"({"status":"error","k":1,"error":{"kind":"std::runtime_error","message":"boom"},"message":"m"})"
     );
     CHECK(
-        line_of(jspdlog::presets::otel()) ==
-        R"({"severity_text":"ERROR","severity_number":17,"exception":{"type":"std::runtime_error","message":"boom"},)"
-        R"("k":1,"body":"m"})"
+        line_of(jspdlog::presets::otel()) == R"({"severity_text":"ERROR","severity_number":17,"k":1,)"
+                                             R"("exception":{"type":"std::runtime_error","message":"boom"},"body":"m"})"
     );
 }
 

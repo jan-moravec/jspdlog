@@ -35,12 +35,13 @@ int main()
 {
     const test_support::fixture f;
     const std::runtime_error ex("boom");
-    const std::string head = R"({"logger":"t","level":"error","error":{"type":"std::exception","message":"boom"})";
+    const std::string start = R"({"logger":"t","level":"error",)";
+    const std::string error = R"("error":{"type":"std::exception","message":"boom"})";
 
     f.logger.error(ex);
-    check(f.last(), head + "}", "no message");
+    check(f.last(), start + error + "}", "no message");
     f.logger.error(ex, {"k", 1}, "connect {}", "failed");
-    check(f.last(), head + R"(,"k":1,"message":"connect failed"})", "fields and a format string");
+    check(f.last(), start + R"("k":1,)" + error + R"(,"message":"connect failed"})", "fields and a format string");
     f.logger.info({"e", ex});
     check(f.last(), R"({"logger":"t","level":"info","e":{"type":"std::exception","message":"boom"}})", "value form");
 

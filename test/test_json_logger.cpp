@@ -489,11 +489,11 @@ TEST_CASE("json_logger: attach keeps the formatters of the sinks", "[json_logger
     db.error(std::runtime_error("boom"), {"k", 1}, "x");
     CHECK(
         first->last() == R"({"log.logger":"db","log.level":"error",)"
-                         R"("error":{"type":"std::runtime_error","message":"boom"},"k":1,"message":"x"})"
+                         R"("k":1,"error":{"type":"std::runtime_error","message":"boom"},"message":"x"})"
     );
     CHECK(
         second->last() == R"({"logger.name":"db","status":"error",)"
-                          R"("error":{"kind":"std::runtime_error","message":"boom"},"k":1,"message":"x"})"
+                          R"("k":1,"error":{"kind":"std::runtime_error","message":"boom"},"message":"x"})"
     );
 
     // A second logger on the same sinks changes nothing about them.
@@ -511,8 +511,8 @@ TEST_CASE("json_logger: attach on a sink without a json_formatter shows the payl
     const auto logger = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("t", sink));
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
-    // The sizes of the fields, of their bound part and of the exception section.
-    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(N000000060000000000000000,"k":1"x")");
+    // The version byte, then the sizes of the fields and of the exception section.
+    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(20000000600000000,"k":1"x")");
 }
 
 TEST_CASE("json_logger: one set of options writes the whole line of a shared sink", "[json_logger]")
@@ -531,8 +531,8 @@ TEST_CASE("json_logger: one set of options writes the whole line of a shared sin
     // The options of the logger created last apply to both, to the header and to the exception of the call. An
     // exception that is a field value has the fixed keys.
     const std::runtime_error ex("boom");
-    const std::string tail = R"("status":"error","error":{"kind":"std::runtime_error","message":"boom"},)"
-                             R"("e":{"type":"std::runtime_error","message":"boom"},"message":"x"})";
+    const std::string tail = R"("status":"error","e":{"type":"std::runtime_error","message":"boom"},)"
+                             R"("error":{"kind":"std::runtime_error","message":"boom"},"message":"x"})";
     first.error(ex, {"e", ex}, "x");
     CHECK(sink->last() == R"({"logger.name":"a",)" + tail);
     last.error(ex, {"e", ex}, "x");
