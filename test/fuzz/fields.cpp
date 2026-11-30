@@ -461,14 +461,13 @@ void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std:
     FUZZ_CHECK(!letters || lines[0] == lines[3]);
 }
 
-// The line of an exception call: the exception comes after the bound fields, which have the values that fields of the
-// call give them, and before the new fields of the call.
+// The line of an exception call: the bound fields, with the values that fields of the call give them, the new fields
+// of the call, then the exception.
 ojson exception_line(const model &bound, const model &call, const ojson &exception)
 {
     model merged = bound;
-    const std::size_t at = merged.items.size();
     merged.merge(call);
-    merged.items.insert(merged.items.begin() + static_cast<std::ptrdiff_t>(at), {ERROR_KEY, exception});
+    merged.items.emplace_back(ERROR_KEY, exception);
     ojson object = ojson::object();
     object["logger"] = "t";
     object["level"] = "error";

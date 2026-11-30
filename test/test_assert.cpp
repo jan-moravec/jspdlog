@@ -225,16 +225,16 @@ TEST_CASE("assert: the error key is reserved in a line with the exception of an 
     {
         f.logger.error(ex, {"a", 1, "error", 2});
         CHECK(failures().size() == 1);
-        CHECK(f.last() == head + error + R"(,"a":1,"error":2})");
+        CHECK(f.last() == head + R"("a":1,"error":2,)" + error + "}");
         f.logger.error(ex, jspdlog::fields{"error", 3});
         CHECK(failures().size() == 2);
-        CHECK(f.last() == head + error + R"(,"error":3})");
+        CHECK(f.last() == head + R"("error":3,)" + error + "}");
     }
     SECTION("a std::exception_ptr that holds nothing")
     {
         f.logger.error(std::exception_ptr{}, {"error", 1});
         CHECK(failures().size() == 1);
-        CHECK(f.last() == head + R"("error":null,"error":1})");
+        CHECK(f.last() == head + R"("error":1,"error":null})");
     }
     SECTION("an exception as a value under the error key, next to the exception of the call")
     {
@@ -311,8 +311,8 @@ TEST_CASE("assert: a payload with another token is reported and escaped", "[asse
     failures().clear();
     const fixture f;
     // A payload as a json_logger of another module writes it: only the token differs.
-    const std::string sizes = "000000060000000000000000";
-    const std::string payload = "jspdlog:" + std::string(24, 'A') + "N" + sizes + R"(,"a":1"x")";
+    const std::string sizes = "0000000600000000";
+    const std::string payload = "jspdlog:" + std::string(24, 'A') + "2" + sizes + R"(,"a":1"x")";
 
     f.logger.spdlog_logger()->info(payload);
     REQUIRE(failures().size() == 1);
@@ -320,6 +320,24 @@ TEST_CASE("assert: a payload with another token is reported and escaped", "[asse
         "jspdlog: a payload with another module's token; pass the json_logger to that module or "
         "clone() it instead of attach, adopt or a constructor on a shared sink";
     CHECK(failures().front() == expected);
+    std::string line = R"({"logger":"t","level":"info","message":)";
+    jspdlog::detail::append_json_quoted(line, payload);
+    CHECK(f.last() == line + "}");
+}
+
+TEST_CASE("assert: a payload of another jspdlog version is reported and escaped", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    // A token followed by another version byte and by sizes, as a jspdlog with another layout writes it.
+    const std::string payload = "jspdlog:" + std::string(24, 'A') + "N" + "000000060000000000000000" + R"(,"a":1"x")";
+
+    f.logger.spdlog_logger()->info(payload);
+    REQUIRE(failures().size() == 1);
+    CHECK(
+        failures().front() ==
+        "jspdlog: a payload of another jspdlog version; every module of a process must use the same version"
+    );
     std::string line = R"({"logger":"t","level":"info","message":)";
     jspdlog::detail::append_json_quoted(line, payload);
     CHECK(f.last() == line + "}");
@@ -337,10 +355,10 @@ TEST_CASE("assert: other messages that start like a token are not reported", "[a
              token + "N",
              // A character that no token has.
              "jspdlog:" + std::string(24, ' ') + "G" + std::string(24, '0'),
-             // An unknown kind.
-             token + "X" + std::string(24, '0'),
-             // Sizes that do not add up.
-             token + "G000000010000000000000000",
+             // Another version byte without sizes after it.
+             token + "X" + std::string(16, 'z'),
+             // The form of a token, followed by text that is not sizes.
+             std::string("jspdlog:configuration_loaded_ok_ and more text after it"),
          })
     {
         f.logger.spdlog_logger()->info(message);

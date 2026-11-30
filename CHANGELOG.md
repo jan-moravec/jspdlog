@@ -43,11 +43,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Behavior:** the stdout, stderr and rotating file factories report their logger's errors as JSON lines on standard
   error, as `make_async_logger` does. Pass `factory_options` with `json_errors = false` to keep spdlog's handler.
 - **Breaking:** in an exception call, a field with the error key is no longer replaced by the exception. The error key
-  is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception always
-  goes after the bound fields and before the new fields of the call.
+  is one more reserved key of such a line: release builds write it twice, and debug builds assert. The exception goes
+  after the fields of the line, just before the message.
 - **Breaking** for code that builds payloads by hand: the payload protocol, which is internal, keeps the exception of
-  an exception call in a section of its own, with three sizes in place of the flags, one size and key markers. Its kind
-  letters are new, so a formatter of an older jspdlog escapes such a payload into the message instead of misreading it.
+  an exception call in a section of its own, in place of the flags, one size and key markers. A formatter of an older
+  jspdlog escapes such a payload into the message instead of misreading it.
 - **Behavior:** an exception that is a field value, also a static field, has the keys `type`, `message` and `cause`.
   `error_type_key`, `error_message_key` and `error_cause_key` name the members of the exception passed first to a
   logging call only. Lines of that exception do not change.
@@ -79,7 +79,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
   `std::string`.
 - A logged line costs more than with 0.7.0: in a benchmark with MSVC about 5 to 15 percent, some 40 to 90 ns. Much of
-  it is the payload, which holds three sizes and the exception apart from the fields. `with` costs the same.
+  it is the payload, which holds the exception apart from the fields. `with` costs the same.
+
+### Internal
+
+- The payload starts with a version byte after the token and carries two sizes. A debug build reports a payload of
+  another jspdlog version through `JSPDLOG_ASSERT`, from this release on: payloads of 0.7 and older are escaped into the
+  message without a report.
 
 ## [0.7.0] - 2026-11-28
 

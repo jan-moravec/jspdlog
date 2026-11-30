@@ -320,12 +320,12 @@ TEST_CASE("lazy: a serializer that throws leaves a placeholder and keeps the lin
         f.last() == R"({"logger":"t","level":"info","a":1,"t":"<jspdlog: serializer threw: serializer failed>","b":2,)"
                     R"("message":"m"})"
     );
-    // The same at a bound position, and after the exception of a call.
+    // The same at a bound position, and before the exception of a call.
     f.logger.with({"t", 0}).error(std::runtime_error("boom"), {"u", throws_on_write{}, "t", throws_on_write{}});
     CHECK(
         f.last() == R"({"logger":"t","level":"error","t":"<jspdlog: serializer threw: serializer failed>",)"
-                    R"("error":{"type":"std::runtime_error","message":"boom"},)"
-                    R"("u":"<jspdlog: serializer threw: serializer failed>"})"
+                    R"("u":"<jspdlog: serializer threw: serializer failed>",)"
+                    R"("error":{"type":"std::runtime_error","message":"boom"}})"
     );
     CHECK(errors == 0);
 }

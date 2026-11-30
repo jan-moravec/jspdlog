@@ -582,12 +582,12 @@ A null pointer is written as `"error":null`, and an exception that is not a `std
 Example: [14_exception_ptr.cpp](example/14_exception_ptr.cpp).
 
 The exception is held by reference and written only when the line is, so a call at a disabled level computes nothing,
-not even the type name. It comes after the bound fields and before the new fields of the call, always. In such a line
-the error key is a [reserved key](#reserved-keys): a field with it, bound or of the call, writes the key twice, which a
+not even the type name. The exception comes after the fields of the line, just before the message. In such a line the
+error key is a [reserved key](#reserved-keys): a field with it, bound or of the call, writes the key twice, which a
 debug build reports.
 
 ```cpp
-logger.with({"a", 1}).error(ex, {"b", 2}, "x");  // "a":1,"error":{...},"b":2
+logger.with({"a", 1}).error(ex, {"b", 2}, "x");  // "a":1,"b":2,"error":{...}
 logger.with({"error", "none"}).error(ex, "x");   // "error":"none","error":{...}: a debug build asserts
 ```
 
@@ -719,9 +719,9 @@ jspdlog::json_logger logger("app", sink, opts);
 ```
 
 The header fields always come in the order timestamp, logger, level, severity, process, thread, source. A line reads:
-header fields, the call site included, then the static fields, the bound fields, the exception of an exception call,
-the fields of the call and the message. With all header fields removed and no static fields, a line holds only the
-fields and the message, or `{}`.
+header fields, the call site included, then the static fields, the bound fields, the fields of the call, the exception
+of an exception call and the message. With all header fields removed and no static fields, a line holds only the fields,
+the exception and the message, or `{}`.
 
 **Static fields.** `static_fields` is a `jspdlog::fields` object that the formatter of a sink writes in every line:
 lines of a json_logger, lines of loggers that jspdlog does not wrap, and error reports made with these options. Use it
@@ -1059,7 +1059,7 @@ which spdlog features change the output.
 
 ```text
 logger.info({"k", 1}, "hi")
-  │  jspdlog writes a payload: a token, sizes, the fields ,"k":1 and the escaped message "hi"
+  │  jspdlog writes a payload: token, version, sizes, the fields ,"k":1 and the escaped message "hi"
   ▼
 spdlog::logger                   level check, error handling, async queue
   ▼
@@ -1069,8 +1069,9 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 When you create a `json_logger` (or `adopt()` one), jspdlog installs a `json_formatter` on every sink of the
 `spdlog::logger`. The formatter renders the whole line from spdlog's message: the header fields, the call site when
-`source_key` is set, the fields, the exception of an exception call and the message. The payload holds that exception
-apart from the fields, and the formatter writes it under the keys of its options. Two facts follow:
+`source_key` is set, the fields, the exception of an exception call and the message. The payload is the token, a version
+byte, two sizes, the fields, the exception section and the message, so the formatter can write the exception under the
+keys of its options. Two facts follow:
 
 1. **The formatter lives on the sink, not on the logger.** Everything that shares a sink shares its formatter, and so
    its options (see [Options belong to sinks](#options-belong-to-sinks)).
