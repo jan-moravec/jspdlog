@@ -3192,13 +3192,14 @@ inline void validate(const json_options &o)
     {
         require_plain(key);
     }
-    for (const std::string *key :
-         {&o.source_file_key,
-          &o.source_line_key,
-          &o.source_function_key,
-          &o.error_type_key,
-          &o.error_message_key,
-          &o.error_cause_key})
+    for (const std::string *key : {
+             &o.source_file_key,
+             &o.source_line_key,
+             &o.source_function_key,
+             &o.error_type_key,
+             &o.error_message_key,
+             &o.error_cause_key,
+         })
     {
         require_plain(key);
     }
