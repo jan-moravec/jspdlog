@@ -30,7 +30,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   site and evaluates nothing when the level is off.
 - `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
   `std::invalid_argument` when it is a reserved key of `format`, such as the message key or the key of a static field.
-- `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
+- `jspdlog::factory_options`, the last argument of the stdout, stderr, rotating file and daily file factories, and, as
+  the base of `async_options`, of `make_async_logger`.
 - `rotating_options::rotate_on_open`, which rotates an existing file when the logger is made.
 
 ### Changed
@@ -62,6 +63,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a key of `json_options`, of its static fields or `error_report_options::dropped_key` that escaping would
   change (a quote, a backslash, a control character or invalid UTF-8) makes the formatter or `make_error_handler` throw
   `std::invalid_argument`.
+- **Breaking:** `make_async_logger(name, sinks, options, async)` takes the `json_options` before the `async_options`,
+  like the other factories, and `async_options` extends `factory_options`.
+- **Breaking:** the trace context (`parse_traceparent`, `trace_context`, `trace_keys`, `trace_fields` and the preset
+  forms) is in the optional header `jspdlog/trace.h`.
 
 ### Removed
 

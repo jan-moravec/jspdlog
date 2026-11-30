@@ -606,7 +606,7 @@ TEST_CASE("json_logger: a clone of an asynchronous logger writes, also once its 
     {
         jspdlog::json_logger clone;
         {
-            const auto source = jspdlog::make_async_logger("app", {sink}, {}, test_support::deterministic_options());
+            const auto source = jspdlog::make_async_logger("app", {sink}, test_support::deterministic_options());
             clone = source.with({"a", 1}).clone("worker");
             source.info("from the source");
         }

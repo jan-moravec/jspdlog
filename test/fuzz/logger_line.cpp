@@ -6,6 +6,8 @@
 // of the line. The message is also read as a traceparent header: one that parses must be written back by trace_fields
 // with the same hex. The logger name is too short to hold one. With the top flag bit set, a time anywhere in the range
 // of the clock is formatted too, and its timestamp compared with the model.
+#include <jspdlog/trace.h>
+
 #include "fuzz_support.h"
 
 #include <algorithm>

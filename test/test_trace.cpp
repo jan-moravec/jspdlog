@@ -1,7 +1,7 @@
 // Trace context: the traceparent parser and the fields it is bound as, with the names and value formats of
 // OpenTelemetry, ECS, Google Cloud Logging and Datadog.
 
-#include <jspdlog/jspdlog.h>
+#include <jspdlog/trace.h>
 
 #include "test_support.h"
 
