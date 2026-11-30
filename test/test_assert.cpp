@@ -225,10 +225,12 @@ TEST_CASE("assert: the error key is reserved in a line with the exception of an 
     {
         f.logger.error(ex, {"a", 1, "error", 2});
         CHECK(failures().size() == 1);
-        CHECK(f.last() == head + R"("a":1,"error":2,)" + error + "}");
+        const std::string braced = head + R"("a":1,"error":2,)" + error + "}";
+        CHECK(f.last() == braced);
         f.logger.error(ex, jspdlog::fields{"error", 3});
         CHECK(failures().size() == 2);
-        CHECK(f.last() == head + R"("error":3,)" + error + "}");
+        const std::string object = head + R"("error":3,)" + error + "}";
+        CHECK(f.last() == object);
     }
     SECTION("a std::exception_ptr that holds nothing")
     {
