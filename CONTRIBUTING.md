@@ -81,17 +81,16 @@ With the Visual Studio generator, add `-G "Visual Studio 17 2022" -A x64` to the
 `JSPDLOG_BUILD_TESTS`, `JSPDLOG_BUILD_EXAMPLES` and `JSPDLOG_INSTALL` default to `ON` only when jspdlog is the top-level
 project, so an embedding project gets a quiet build.
 
-| Option                           | Description                                                                               |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| `JSPDLOG_BUILD_TESTS`            | Build the Catch2 tests.                                                                   |
-| `JSPDLOG_BUILD_EXAMPLES`         | Build the programs under `example/`.                                                      |
-| `JSPDLOG_INSTALL`                | Generate install rules for the headers and the CMake package.                             |
-| `JSPDLOG_TEST_WITH_NLOHMANN`     | Build the tests that need nlohmann/json: interop and fuzz replay. Default `ON`.           |
-| `JSPDLOG_BUILD_FUZZERS`          | Build the libFuzzer targets (Clang only). Default `OFF`; the `clang-fuzz` preset sets it. |
-| `JSPDLOG_BUILD_BENCH`            | Build the benchmark program. Default `OFF`; the `bench` preset sets it.                   |
-| `JSPDLOG_WARNINGS_AS_ERRORS`     | Treat warnings in the tests and examples as errors. Default `OFF`; presets set it.        |
-| `JSPDLOG_SPDLOG_GIT_TAG`         | spdlog tag or commit to fetch when no installed spdlog is found.                          |
-| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | Write U+2028 and U+2029 as escapes. Default `OFF`.                                        |
+| Option                       | Description                                                                               |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `JSPDLOG_BUILD_TESTS`        | Build the Catch2 tests.                                                                   |
+| `JSPDLOG_BUILD_EXAMPLES`     | Build the programs under `example/`.                                                      |
+| `JSPDLOG_INSTALL`            | Generate install rules for the headers and the CMake package.                             |
+| `JSPDLOG_TEST_WITH_NLOHMANN` | Build the tests that need nlohmann/json: interop and fuzz replay. Default `ON`.           |
+| `JSPDLOG_BUILD_FUZZERS`      | Build the libFuzzer targets (Clang only). Default `OFF`; the `clang-fuzz` preset sets it. |
+| `JSPDLOG_BUILD_BENCH`        | Build the benchmark program. Default `OFF`; the `bench` preset sets it.                   |
+| `JSPDLOG_WARNINGS_AS_ERRORS` | Treat warnings in the tests and examples as errors. Default `OFF`; presets set it.        |
+| `JSPDLOG_SPDLOG_GIT_TAG`     | spdlog tag or commit to fetch when no installed spdlog is found.                          |
 
 The tests and examples compile with a strict warning set ([cmake/CompilerWarnings.cmake](cmake/CompilerWarnings.cmake)):
 `/W4 /permissive-` on MSVC, and `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast` and
@@ -208,8 +207,8 @@ on numbers, because CI machines are too noisy for thresholds: compare cases with
 The repository holds a vcpkg port ([packaging/vcpkg/ports/jspdlog](packaging/vcpkg/ports/jspdlog)) and a Conan recipe
 ([conanfile.py](conanfile.py), with its test package in
 [packaging/conan/test_package](packaging/conan/test_package)). The `vcpkg` and `conan` jobs of the CI workflow test
-both against the checkout on Linux and Windows. Both packages carry the default text policy, and neither defines
-`JSPDLOG_ACTIVE_LEVEL`, which belongs to the consumer.
+both against the checkout on Linux and Windows. Neither package defines `JSPDLOG_ACTIVE_LEVEL`, which belongs to the
+consumer.
 
 The version is also stated in the port's `vcpkg.json` and in `conanfile.py`; pre-commit checks that they match
 `project(VERSION)` ([scripts/ci/check-version.py](scripts/ci/check-version.py)). A new optional header needs no change

@@ -49,6 +49,15 @@
 /** @brief The version as one number, major * 10000 + minor * 100 + patch, for #if comparisons. */
 #define JSPDLOG_VERSION ((JSPDLOG_VERSION_MAJOR * 10000) + (JSPDLOG_VERSION_MINOR * 100) + JSPDLOG_VERSION_PATCH)
 
+// Checked before any include: built without exceptions, spdlog's headers would fail first with messages that do not
+// name the cause.
+#if !defined(__cpp_exceptions) && !defined(_CPPUNWIND)
+#error "jspdlog needs C++ exceptions: its constructors throw, and it catches what a serializer throws"
+#endif
+#ifdef SPDLOG_NO_EXCEPTIONS
+#error "jspdlog does not support SPDLOG_NO_EXCEPTIONS: an error while formatting a line would leave the logging call"
+#endif
+
 #include <spdlog/version.h>
 
 #if SPDLOG_VER_MAJOR >= 2
@@ -142,13 +151,6 @@
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 #endif
 
-#if (defined(__cpp_exceptions) || defined(_CPPUNWIND)) && !defined(SPDLOG_NO_EXCEPTIONS)
-/** @brief 1 when the code is built with C++ exceptions, so a nested exception can be inspected, 0 otherwise. */
-#define JSPDLOG_HAS_EXCEPTIONS 1
-#else
-#define JSPDLOG_HAS_EXCEPTIONS 0
-#endif
-
 #if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)
 /** @brief 1 when run-time type information is available, so the dynamic type of an exception can be named. */
 #define JSPDLOG_HAS_RTTI 1
@@ -169,29 +171,6 @@
 #define JSPDLOG_FORMAT_CONSTEVAL JSPDLOG_CONSTEVAL
 #else
 #define JSPDLOG_FORMAT_CONSTEVAL FMT_CONSTEVAL
-#endif
-
-// Invalid UTF-8 is always replaced. A definition of this macro is rejected, so it is not ignored without a word.
-#ifdef JSPDLOG_UTF8_POLICY
-#error "jspdlog: JSPDLOG_UTF8_POLICY was removed and invalid UTF-8 is always replaced; remove the definition"
-#endif
-
-#ifndef JSPDLOG_ESCAPE_LINE_SEPARATORS
-/**
- * @brief When nonzero, U+2028 and U+2029 are written as JSON u2028 and u2029 escapes. They are valid in JSON but end a
- * line in JavaScript source before ES2019, which matters for consumers that embed lines in scripts. Off by default.
- * Inline functions of the header read it, so unlike JSPDLOG_ACTIVE_LEVEL it must be the same in every translation unit,
- * which the linker of MSVC and clang-cl checks.
- */
-#define JSPDLOG_ESCAPE_LINE_SEPARATORS 0
-#endif
-
-#ifdef _MSC_VER
-// Records the setting that inline functions of the header read in every object file, so the linker rejects object
-// files that disagree (LNK2038). The two levels of macros turn the value of the setting into a string, not its name.
-#define JSPDLOG_DETAIL_STRINGIZE_VALUE(x) #x
-#define JSPDLOG_DETAIL_STRINGIZE(x) JSPDLOG_DETAIL_STRINGIZE_VALUE(x)
-#pragma detect_mismatch("jspdlog_escape_line_separators", JSPDLOG_DETAIL_STRINGIZE(JSPDLOG_ESCAPE_LINE_SEPARATORS))
 #endif
 
 namespace jspdlog
@@ -478,11 +457,6 @@ void append_json_quoted(Buffer &out, std::string_view s)
     static constexpr unsigned FIRST_NON_ASCII = 0x80U;
     static constexpr unsigned NIBBLE_BITS = 4U;
     static constexpr unsigned NIBBLE_MASK = 0xFU;
-    static constexpr std::size_t SEPARATOR_SIZE = 3; // U+2028 and U+2029 are E2 80 A8 and E2 80 A9.
-    static constexpr unsigned SEPARATOR_LEAD = 0xE2U;
-    static constexpr unsigned SEPARATOR_SECOND = 0x80U;
-    static constexpr unsigned LINE_SEPARATOR_LAST = 0xA8U;
-    static constexpr unsigned PARAGRAPH_SEPARATOR_LAST = 0xA9U;
     out.push_back('"');
     const char *run = s.data(); // Start of the bytes not yet copied.
     const char *const end = s.data() + s.size();
@@ -494,16 +468,7 @@ void append_json_quoted(Buffer &out, std::string_view s)
         {
             const auto *const up = reinterpret_cast<const unsigned char *>(p);
             const utf8_step step = next_utf8(up, reinterpret_cast<const unsigned char *>(end));
-            const bool separator = JSPDLOG_ESCAPE_LINE_SEPARATORS != 0 && step.valid && step.size == SEPARATOR_SIZE &&
-                                   up[0] == SEPARATOR_LEAD && up[1] == SEPARATOR_SECOND &&
-                                   (up[2] == LINE_SEPARATOR_LAST || up[2] == PARAGRAPH_SEPARATOR_LAST);
-            if (separator)
-            {
-                out.append(run, p);
-                put(up[2] == LINE_SEPARATOR_LAST ? std::string_view{"\\u2028"} : std::string_view{"\\u2029"});
-                run = p + step.size;
-            }
-            else if (!step.valid)
+            if (!step.valid)
             {
                 out.append(run, p);
                 put(std::string_view{"\xEF\xBF\xBD"});
@@ -1371,14 +1336,10 @@ struct writer_access;
  */
 [[noreturn]] inline void key_needs_escape()
 {
-#if JSPDLOG_HAS_EXCEPTIONS
     throw std::invalid_argument(
         "jspdlog: a key needs escaping: it holds a control character, a quote, a backslash or "
         "a byte of 0x80 or more"
     );
-#else
-    std::abort();
-#endif
 }
 
 struct key_access;
@@ -2743,7 +2704,7 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
     const std::string type = exception_type_name(ex);
     const char *what = ex.what();
     visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""});
-#if JSPDLOG_HAS_EXCEPTIONS && JSPDLOG_HAS_RTTI
+#if JSPDLOG_HAS_RTTI
     const auto *nested = dynamic_cast<const std::nested_exception *>(&ex);
     if (depth < MAX_EXCEPTION_DEPTH && nested != nullptr && nested->nested_ptr() != nullptr)
     {
@@ -2769,7 +2730,6 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
 template <typename Visit>
 void visit_exception_ptr(const std::exception_ptr &p, const Visit &visit)
 {
-#if JSPDLOG_HAS_EXCEPTIONS
     try
     {
         std::rethrow_exception(p);
@@ -2782,9 +2742,6 @@ void visit_exception_ptr(const std::exception_ptr &p, const Visit &visit)
     catch (...) // NOLINT(bugprone-empty-catch): an exception of another type is visited as unknown below
     {
     }
-#else
-    (void)p;
-#endif
     visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{});
 }
 
@@ -3145,15 +3102,10 @@ struct json_options
 namespace detail
 {
 
-/** @brief Reports two options that give the same key: throws std::invalid_argument, or aborts without exceptions. */
+/** @brief Throws std::invalid_argument for a key that two options give. */
 [[noreturn]] inline void duplicate_option_key(const std::string &key)
 {
-#if JSPDLOG_HAS_EXCEPTIONS
     throw std::invalid_argument("jspdlog: json_options key \"" + key + "\" is used twice");
-#else
-    static_cast<void>(key);
-    std::abort();
-#endif
 }
 
 /** @brief Rejects two equal keys among those that end up in one JSON object. A null entry is a key that is off. */
@@ -4034,7 +3986,6 @@ std::string_view message_view(const S &s) noexcept
     }
 }
 
-#if JSPDLOG_HAS_EXCEPTIONS
 /** @brief How many bytes of what() the placeholder of a failed value holds at most. */
 inline constexpr std::size_t MAX_PLACEHOLDER_WHAT_SIZE = 256;
 
@@ -4080,7 +4031,6 @@ inline void write_failed_value(spdlog::memory_buf_t &out, std::size_t size, cons
     text.push_back('>');
     append_json_quoted(out, std::string_view{text.data(), text.size()});
 }
-#endif
 
 /**
  * @brief The fields of one logging call.
@@ -4186,7 +4136,6 @@ public:
         out.push_back(':');
         // The writer, with its record of open objects and arrays, is of this value only.
         json_writer w = writer_access::to_buffer(out);
-#if JSPDLOG_HAS_EXCEPTIONS
         const std::size_t value_at = out.size();
         try
         {
@@ -4206,9 +4155,6 @@ public:
             write_failed_value(out, value_at, nullptr);
             return;
         }
-#else
-        Value(w, r.value);
-#endif
         JSPDLOG_ASSERT(
             writer_access::complete(w), "jspdlog: a serializer left an object or array open, or wrote no value"
         );
@@ -4336,7 +4282,6 @@ inline void write_exception_pairs(spdlog::memory_buf_t &out, const exception_ref
  */
 inline void write_exception_section(spdlog::memory_buf_t &out, const exception_ref &exception)
 {
-#if JSPDLOG_HAS_EXCEPTIONS
     const std::size_t section_at = out.size();
     try
     {
@@ -4351,9 +4296,6 @@ inline void write_exception_section(spdlog::memory_buf_t &out, const exception_r
         out.resize(section_at);
         append(out, R"("<jspdlog: exception writer threw>"null)");
     }
-#else
-    write_exception_pairs(out, exception);
-#endif
 }
 
 } // namespace detail
@@ -4659,7 +4601,7 @@ private:
  * is not a std::exception. The exception of a call whose writing throws is written with the type
  * "<jspdlog: exception writer threw>" and no message. Only std::bad_alloc is passed on, to the error handler, as an
  * exception from formatting the message is, and the line is dropped. fields::insert and with serialize in the caller's
- * code, so they throw what a serializer throws. Without exceptions, a serializer cannot throw.
+ * code, so they throw what a serializer throws.
  *
  * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
  * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a
@@ -5529,7 +5471,6 @@ inline spdlog::err_handler make_error_handler(std::string logger_name, error_rep
 {
     const auto state = std::make_shared<detail::error_reporter>(std::move(logger_name), std::move(options));
     return [state](const std::string &what) noexcept {
-#if JSPDLOG_HAS_EXCEPTIONS
         try
         {
             state->report(what);
@@ -5539,9 +5480,6 @@ inline spdlog::err_handler make_error_handler(std::string logger_name, error_rep
             // Last resort: a failure while reporting must not leave the logging call, nor log again.
             static_cast<void>(std::fputs("jspdlog: the error handler failed\n", stderr));
         }
-#else
-        state->report(what);
-#endif
     };
 }
 

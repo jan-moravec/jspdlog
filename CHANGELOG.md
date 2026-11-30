@@ -29,8 +29,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that form.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off.
-- With MSVC and clang-cl, translation units built with different values of `JSPDLOG_ESCAPE_LINE_SEPARATORS` no longer
-  link: the linker reports `LNK2038`.
 - `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
   `std::invalid_argument` when it is a reserved key of `format`, such as the message key or the key of a static field.
 - `jspdlog::factory_options`, the last argument of the stdout, stderr and rotating file factories.
@@ -66,8 +64,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Removed
 
 - **Breaking:** the choice of what happens to invalid UTF-8. `JSPDLOG_UTF8_POLICY`, its three values and the CMake
-  cache variable are gone, and invalid bytes are always replaced by U+FFFD. A build that still defines the macro fails
-  with an `#error`.
+  cache variable are gone, and invalid bytes are always replaced by U+FFFD.
+- **Breaking:** `JSPDLOG_ESCAPE_LINE_SEPARATORS` and its CMake option. U+2028 and U+2029 are written as they are, which
+  JSON allows.
+- **Breaking:** builds without C++ exceptions and with `SPDLOG_NO_EXCEPTIONS` stop with an `#error`. They never
+  compiled, or let a formatting error leave the logging call.
 
 ### Fixed
 

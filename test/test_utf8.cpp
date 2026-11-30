@@ -1,5 +1,4 @@
-// Invalid UTF-8 is replaced on every path that writes a string. This file is compiled twice, the second time with line
-// separator escaping, so the expected text of the separators is chosen by the macro.
+// Invalid UTF-8 is replaced on every path that writes a string.
 
 #include <jspdlog/jspdlog.h>
 
@@ -14,8 +13,8 @@
 using test_support::deterministic_options;
 using test_support::fixture;
 
-// Escapes stay in ordinary literals: MSVC reads a backslash-u in a raw string as the character it names, and the
-// separators U+2028 and U+2029 are the point of some cases. Test code does not care about temporary strings.
+// The literals are ordinary, not raw, because the bytes under test are written as escapes. Test code does not care
+// about temporary strings.
 // NOLINTBEGIN(modernize-raw-string-literal,misc-misleading-bidirectional,performance-inefficient-string-concatenation)
 
 namespace
@@ -207,16 +206,11 @@ TEST_CASE("utf8: raw_json is written unchanged", "[utf8]")
     CHECK(f.last() == expected);
 }
 
-TEST_CASE("utf8: the separators U+2028 and U+2029", "[utf8]")
+TEST_CASE("utf8: the separators U+2028 and U+2029 are written as they are", "[utf8]")
 {
     const fixture f;
     f.logger.info("a\xE2\x80\xA8z\xE2\x80\xA9y");
-#if JSPDLOG_ESCAPE_LINE_SEPARATORS
-    // Not a raw string: MSVC reads a backslash-u sequence in a raw string as the character it names.
-    const std::string expected = "{\"logger\":\"t\",\"level\":\"info\",\"message\":\"a\\u2028z\\u2029y\"}";
-#else
     const std::string expected = "{\"logger\":\"t\",\"level\":\"info\",\"message\":\"a\xE2\x80\xA8z\xE2\x80\xA9y\"}";
-#endif
     CHECK(f.last() == expected);
 
     // Neighbors of the separators are not separators.

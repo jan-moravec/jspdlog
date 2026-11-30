@@ -73,20 +73,6 @@ target_include_directories(
 )
 target_link_libraries(jspdlog INTERFACE spdlog::spdlog)
 
-# Invalid UTF-8 is always replaced. A build that asks for something else fails, instead of getting replacement without a
-# word. A build tree may hold the cached value replace, which asks for what every build does.
-string(TOLOWER "${JSPDLOG_UTF8_POLICY}" _jspdlog_utf8_policy)
-if(NOT _jspdlog_utf8_policy MATCHES "^(replace)?$")
-    message(FATAL_ERROR "JSPDLOG_UTF8_POLICY was removed and invalid UTF-8 is always replaced; remove the variable")
-endif()
-
-# The line separator setting is read by inline functions of the header, so every translation unit must see the same
-# value. The interface definition makes a CMake build consistent, and the installed config file carries it to consumers.
-option(JSPDLOG_ESCAPE_LINE_SEPARATORS "Escape U+2028 and U+2029, for consumers that embed lines in JavaScript" OFF)
-if(JSPDLOG_ESCAPE_LINE_SEPARATORS)
-    target_compile_definitions(jspdlog INTERFACE JSPDLOG_ESCAPE_LINE_SEPARATORS=1)
-endif()
-
 # --- Install rules ------------------------------------------------------------
 # jspdlog is a pure INTERFACE (header-only) target. To stay friendly to users
 # who pull spdlog via FetchContent (which is incompatible with install(EXPORT)),
@@ -104,12 +90,6 @@ if(JSPDLOG_INSTALL)
     )
 
     set(JSPDLOG_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/jspdlog)
-    # Written into the config file, so an installed consumer gets the setting the package was built with.
-    if(JSPDLOG_ESCAPE_LINE_SEPARATORS)
-        set(JSPDLOG_ESCAPE_LINE_SEPARATORS_VALUE 1)
-    else()
-        set(JSPDLOG_ESCAPE_LINE_SEPARATORS_VALUE 0)
-    endif()
 
     configure_package_config_file(
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/jspdlogConfig.cmake.in
