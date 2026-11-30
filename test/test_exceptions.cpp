@@ -434,11 +434,11 @@ TEST_CASE("exceptions: the exception comes after the fields of the line", "[exce
     child.error(ex, "x");
     const std::string bound_only = head + R"("a":1,"b":2,)" + error + R"(,"message":"x"})";
     CHECK(f.last() == bound_only);
-    // A field of the call with a bound key still replaces the bound value; the exception follows all fields.
-    const std::string both = head + R"("a":1,"b":20,"c":3,)" + error + R"(,"message":"x"})";
-    child.error(ex, {"c", 3, "b", 20}, "x");
+    // The exception follows all fields, those of the call included.
+    const std::string both = head + R"("a":1,"b":2,"c":3,"d":4,)" + error + R"(,"message":"x"})";
+    child.error(ex, {"c", 3, "d", 4}, "x");
     CHECK(f.last() == both);
-    child.error(ex, fields{"c", 3, "b", 20}, "x");
+    child.error(ex, fields{"c", 3, "d", 4}, "x");
     CHECK(f.last() == both);
     const std::string unbound = head + R"("c":3,)" + error + R"(,"message":"x"})";
     f.logger.error(ex, {"c", 3}, "x");

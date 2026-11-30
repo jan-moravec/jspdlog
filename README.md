@@ -296,8 +296,10 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
   position. When sets are merged, the right-hand side wins. Keys are compared as they are written, so two keys that
   differ only in [invalid UTF-8](#text-encoding) are one.
 - Lines read: header, the sink's [static fields](#configuring-the-line), fields of outer loggers, fields of inner
-  loggers, fields of the call, message. A key that appears again keeps its first position, so `with({"step", "a"})`
-  followed by `info({"step", "b"})` writes `step` once, where the logger's field was.
+  loggers, fields of the call, message. `with()` merges: a key that an inner logger gives again replaces the outer
+  value in its position.
+- Fields of a call are appended as they are. A key that repeats a bound key, or that a braced list repeats, is written
+  twice, like a [reserved key](#reserved-keys); avoiding that is up to you, and debug builds report it.
 - Fields are meant to be small (a handful of keys); lookups scan the keys. A `fields` object keeps the text of all its
   fields in one buffer, so building one costs two allocations however many fields it has.
 - Wide characters and pointers other than `const char*` don't compile. More types are covered under
@@ -305,7 +307,6 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 - A [reserved key](#reserved-keys), such as `message` or `level`, produces a duplicate key. Avoiding that is up to you.
 - A braced list passed to a logging call is serialized only when the line is written. A `fields` object is
   serialized when it is built. A braced list holds at most 16 pairs; build a `fields` object for more.
-- A key that appears twice in one braced list takes the last value at the first position, as in a `fields` object.
 
 #### Sensitive values
 
@@ -331,8 +332,9 @@ A line has reserved keys: the enabled header keys, the source key (or the three 
 keys of the sink's [static fields](#configuring-the-line), the message key and, in a line with the exception of an
 [exception call](#exceptions), the error key. A field with a reserved key writes the key twice. Avoiding that is up to
 you: release builds write the line as it is, and debug builds report it through `JSPDLOG_ASSERT` when the line is
-written, against the keys of each sink that writes it, so `with()` itself reports nothing. `JSPDLOG_ASSERT` defaults to
-`assert`; define it before including jspdlog to use your own handler.
+written, against the keys of each sink that writes it, so `with()` itself reports nothing. The same check reports a
+key that a line repeats, such as a field of a call with a bound key. `JSPDLOG_ASSERT` defaults to `assert`; define it
+before including jspdlog to use your own handler.
 
 There are two ways to check your keys:
 
@@ -360,8 +362,8 @@ There are two ways to check your keys:
   #include <jspdlog/jspdlog.h>
   ```
 
-  It costs a walk over the fields of every line, for each sink. The same macro checks what your serializers write
-  through `json_writer`, so those checks run too.
+  It compares every field of a line with every earlier one, for each sink. The same macro checks what your serializers
+  write through `json_writer`, so those checks run too.
 
 #### Checked keys
 
@@ -1526,9 +1528,9 @@ Every line written by a `json_formatter` is one valid JSON object and valid UTF-
 
 - sinks that write the raw message instead of the formatted line, and `set_pattern()` or `set_formatter()` on a sink
   that replaces the formatter (see [Working with spdlog](#working-with-spdlog));
-- fields with a [reserved key](#reserved-keys) of a sink, the error key of an exception call included, which are
-  duplicate keys. Release builds do not check this; debug builds report it through `JSPDLOG_ASSERT` when the line is
-  written;
+- fields with a [reserved key](#reserved-keys) of a sink, the error key of an exception call included, and fields of a
+  call that repeat a bound key or another key of the call, which are duplicate keys. Release builds do not check this;
+  debug builds report it through `JSPDLOG_ASSERT` when the line is written;
 - bytes that are not valid UTF-8 in `raw_json`, which is never checked (see [Text encoding](#text-encoding));
 - two different invalid keys that are replaced by the same text and written by a serializer or a map, or given as two
   `json_options` keys, which are compared before they are replaced: they then appear twice;

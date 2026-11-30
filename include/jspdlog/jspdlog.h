@@ -134,10 +134,10 @@
 #include <cassert>
 /**
  * @brief Called with a condition that must hold and a message. Debug builds use it to find misuse of json_writer, and
- * field keys that clash with the keys of a line, which a json_formatter checks when it writes the line. Define it
- * before including jspdlog to use your own handler, for example one that logs. With NDEBUG the default expands to
- * nothing and the condition is not evaluated. A definition that evaluates its condition in every build pays a walk over
- * the fields of every line, for each sink.
+ * field keys that appear twice in a line or clash with its keys, which a json_formatter checks when it writes the line.
+ * Define it before including jspdlog to use your own handler, for example one that logs. With NDEBUG the default
+ * expands to nothing and the condition is not evaluated. A definition that evaluates its condition in every build pays
+ * a comparison of every field of a line with every earlier one, for each line and sink.
  */
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 #endif
@@ -1086,19 +1086,32 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
 }
 
 /**
- * @brief Whether the key of a top-level field is one of the reserved keys, or is the exception key, which is the error
- * key of a line with the exception of an exception call and empty otherwise. The keys are quoted like those of the
- * text.
+ * @brief Whether a top-level key of the fields appears twice among them, is one of the reserved keys, or is the
+ * exception key, which is the error key of a line with the exception of an exception call and empty otherwise. The keys
+ * are quoted like those of the text.
+ *
+ * Its only caller is JSPDLOG_ASSERT, which with the default definition evaluates it in debug builds only. It compares
+ * every key with every earlier one, which is quadratic in the number of fields.
  */
 inline bool
 clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view exception_key) noexcept
 {
+    std::string_view rest = fields;
     field_entry entry;
-    while (next_field(fields, entry))
+    while (next_field(rest, entry))
     {
         if (entry.key == exception_key || std::find(reserved.begin(), reserved.end(), entry.key) != reserved.end())
         {
             return true;
+        }
+        std::string_view earlier = fields.substr(0, static_cast<std::size_t>(entry.text.data() - fields.data()));
+        field_entry other;
+        while (next_field(earlier, other))
+        {
+            if (other.key == entry.key)
+            {
+                return true;
+            }
         }
     }
     return false;
@@ -1765,8 +1778,9 @@ private:
  * is serialized only when the line is written.
  *
  * A reserved key of a sink, such as its message key, or its error key in a line with the exception of an exception
- * call, produces a duplicate key in the line. Avoiding that is up to the caller: reserved_keys lists the keys, and
- * debug builds check them through JSPDLOG_ASSERT when a line is written.
+ * call, produces a duplicate key in the line. So does a field of a call whose key is bound, or that a braced list
+ * repeats. Avoiding that is up to the caller: reserved_keys lists the reserved keys, and debug builds report every
+ * duplicate key through JSPDLOG_ASSERT when a line is written.
  */
 class fields
 {
@@ -1976,12 +1990,6 @@ private:
     [[nodiscard]] std::string_view key_of_(const entry &e) const noexcept
     {
         return {text_.data() + e.begin + 2, e.key_size};
-    }
-
-    /** @brief The text of an entry: a comma, the quoted key, a colon and the value. */
-    [[nodiscard]] std::string_view text_of_(std::size_t i) const noexcept
-    {
-        return {text_.data() + entries_[i].begin, entries_[i].size};
     }
 
     /** @brief The index of the entry with this written key, or the number of entries when there is none. */
@@ -3272,8 +3280,8 @@ inline void validate(const json_options &o)
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
  * into the message field, so the line is valid JSON whoever logged it.
  *
- * Debug builds check through JSPDLOG_ASSERT that no field of a line has one of the reserved_keys of these options, nor
- * the error key in a line with the exception of an exception call.
+ * Debug builds check through JSPDLOG_ASSERT that no key appears twice in a line: no field repeats another field, one of
+ * the reserved_keys of these options, or the error key in a line with the exception of an exception call.
  *
  * Like spdlog's own formatters it keeps a timestamp cache and is called under the sink's mutex, so give each sink its
  * own instance. Use install_json_formatter to install it, or call format from a callback sink.
@@ -3391,7 +3399,7 @@ public:
                     parsed.exception.empty() ? std::string_view{}
                                              : std::string_view{error_key_.data(), error_key_.size() - 1}
                 ),
-                "jspdlog: a field has a reserved key of the line"
+                "jspdlog: a key appears twice in the line"
             );
             append_fields(parsed.fields);
             if (!parsed.exception.empty())
@@ -4126,9 +4134,6 @@ public:
     /** @brief The number of key and value references of a braced list. */
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
-    /** @brief The key of a reference. */
-    [[nodiscard]] std::string_view key(std::size_t i) const noexcept { return refs_[i].key; }
-
     /**
      * @brief One key and value of a braced list.
      *
@@ -4261,51 +4266,6 @@ private:
     std::array<ref, CAPACITY> refs_; // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
     /** @brief The number of entries of refs_ in use. */
     std::size_t size_ = 0;
-};
-
-/**
- * @brief The keys of a braced list as they are written, so that keys are compared as the line has them. A key that
- * needs escaping, which few do, is escaped once into a buffer of this object; every other one is a view of the key as
- * given.
- */
-class written_keys
-{
-public:
-    /** @brief Takes the keys of the references of props, none for a fields object. */
-    explicit written_keys(const call_fields &props)
-    {
-        // Where the quoted form of each key ends in the buffer, which is where it began for a key that needs none.
-        std::array<std::size_t, call_fields::CAPACITY> ends; // NOLINT(cppcoreguidelines-pro-type-member-init,*-init)
-        for (std::size_t i = 0; i < props.size(); ++i)
-        {
-            if (needs_escape(props.key(i)))
-            {
-                append_json_quoted(escaped_, props.key(i));
-            }
-            ends[i] = escaped_.size();
-        }
-        // The views are taken once the buffer has stopped growing.
-        std::size_t begin = 0;
-        for (std::size_t i = 0; i < props.size(); ++i)
-        {
-            keys_[i] =
-                ends[i] == begin ? props.key(i) : std::string_view{escaped_.data() + begin + 1, ends[i] - begin - 2};
-            begin = ends[i];
-        }
-    }
-
-    written_keys(const written_keys &) = delete;
-    written_keys &operator=(const written_keys &) = delete;
-    ~written_keys() = default;
-
-    /** @brief The key of the reference at index i as it is written, without quotes. */
-    [[nodiscard]] std::string_view operator[](std::size_t i) const noexcept { return keys_[i]; }
-
-private:
-    /** @brief The quoted form of each key that needs escaping. */
-    spdlog::memory_buf_t escaped_;
-    /** @brief The keys. Only those of the references are set. */
-    std::array<std::string_view, call_fields::CAPACITY> keys_;
 };
 
 /**
@@ -4681,8 +4641,10 @@ private:
  * caller records the caller's place with at.
  *
  * Lines list the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the fields
- * of the call and then the message. A key that appears again, in an inner logger or in a call, replaces the value and
- * stays where it first appeared.
+ * of the call and then the message. A key that an inner logger's with gives again replaces the value and stays where it
+ * first appeared. A field of a call must not repeat a bound key or another key of the call, since the line would then
+ * have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds report it through
+ * JSPDLOG_ASSERT.
  *
  * The options belong to the sinks. The constructors and adopt install a json_formatter with the given options on every
  * sink of the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a
@@ -5044,99 +5006,23 @@ private:
     }
 
     /**
-     * @brief Appends the bound fields and the per-call fields, serializing each per-call value that is written.
+     * @brief Appends the bound fields and then the per-call fields, serializing each per-call value of a braced list.
      *
-     * The per-call items are the entries of a fields object or the references of a braced list. Keys are compared as
-     * they are written. A per-call item with the key of a bound field replaces its value at the bound field's position,
-     * and a key that appears twice among the items takes the last value at the first position. Only the last value of a
-     * repeated key is serialized, so an earlier one is never run. The cost is quadratic in the number of items, which a
-     * braced list limits to call_fields::CAPACITY.
+     * Keys are not compared. A per-call key that is bound, or that a braced list repeats, is written twice: that is the
+     * caller's mistake, as a reserved key is, and debug builds report it through JSPDLOG_ASSERT when a json_formatter
+     * writes the line.
      */
     void append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
     {
-        const context_data &ctx = ctx_();
-        const fields *named = props.named();
-        const std::size_t count = named != nullptr ? named->entries_.size() : props.size();
-        if (count == 0)
+        detail::append(out, ctx_().values.text_);
+        if (const fields *named = props.named())
         {
-            detail::append(out, ctx.values.text_);
-            return;
-        }
-        if (named != nullptr && ctx.values.empty())
-        {
-            // A fields object has distinct keys, so with nothing bound its text is the whole list.
             detail::append(out, named->text_);
             return;
         }
-        const detail::written_keys braced(props);
-        // The key of an item as it is written.
-        const auto key_of = [&](std::size_t i) -> std::string_view {
-            return named != nullptr ? named->key_of_(named->entries_[i]) : braced[i];
-        };
-        const auto append_item = [&](std::size_t i) {
-            if (named != nullptr)
-            {
-                detail::append(out, named->text_of_(i));
-            }
-            else
-            {
-                detail::call_fields::append_ref(out, props.at(i));
-            }
-        };
-        // Whether two items have one key. The keys of a fields object are distinct.
-        const auto same_key = [&](std::size_t i, std::size_t j) {
-            return named != nullptr ? i == j : key_of(i) == key_of(j);
-        };
-        const auto last_with_key_of = [&](std::size_t i) {
-            std::size_t last = count - 1;
-            while (!same_key(i, last))
-            {
-                --last;
-            }
-            return last;
-        };
-        const auto repeats_earlier = [&](std::size_t i) {
-            for (std::size_t j = 0; j < i; ++j)
-            {
-                if (same_key(i, j))
-                {
-                    return true;
-                }
-            }
-            return false;
-        };
-        // The last item with a bound key, or count when there is none.
-        const auto last_for_bound = [&](std::string_view bound) {
-            for (std::size_t i = count; i > 0; --i)
-            {
-                if (key_of(i - 1) == bound)
-                {
-                    return i - 1;
-                }
-            }
-            return count;
-        };
-        const auto is_bound = [&](std::size_t i) {
-            return ctx.values.index_of_(key_of(i)) != ctx.values.entries_.size();
-        };
-        for (std::size_t b = 0; b < ctx.values.entries_.size(); ++b)
+        for (std::size_t i = 0; i < props.size(); ++i)
         {
-            const std::size_t over = last_for_bound(ctx.values.key_of_(ctx.values.entries_[b]));
-            if (over == count)
-            {
-                detail::append(out, ctx.values.text_of_(b));
-            }
-            else
-            {
-                append_item(over);
-            }
-        }
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            if (!is_bound(i) && !repeats_earlier(i))
-            {
-                append_item(last_with_key_of(i));
-            }
+            detail::call_fields::append_ref(out, props.at(i));
         }
     }
 

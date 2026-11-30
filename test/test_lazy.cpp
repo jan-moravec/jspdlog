@@ -1,6 +1,6 @@
 // A braced list passed to a logging call is kept as references and serialized only when the line is written. These
-// tests check that nothing runs for a disabled level, that the line equals the one a fields object gives, that
-// temporaries live long enough, and the override rules.
+// tests check that nothing runs for a disabled level, that the line equals the one a fields object gives, and that
+// temporaries live long enough.
 
 #include <jspdlog/jspdlog.h>
 
@@ -100,7 +100,7 @@ template <typename T>
 void check_same_line(const T &value)
 {
     const fixture f;
-    const auto bound = f.logger.with({"service", "api", "k", "bound"});
+    const auto bound = f.logger.with({"service", "api", "j", "bound"});
 
     f.logger.info({"k", value}, "m");
     const std::string braced = f.last();
@@ -252,50 +252,12 @@ TEST_CASE("lazy: a named fields object is a per-call argument", "[lazy]")
         f.logger.info({}, "m");
         CHECK(f.last() == R"({"logger":"t","level":"info","message":"m"})");
     }
-    SECTION("over bound fields")
+    SECTION("after bound fields")
     {
-        const auto bound = f.logger.with({"a", 0, "z", 26});
+        const auto bound = f.logger.with({"y", 0, "z", 26});
         bound.info(named);
-        CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"z":26,"b":"x"})");
+        CHECK(f.last() == R"({"logger":"t","level":"info","y":0,"z":26,"a":1,"b":"x"})");
     }
-}
-
-TEST_CASE("lazy: a per-call key that is bound keeps the bound position", "[lazy]")
-{
-    const fixture f;
-    const auto bound = f.logger.with({"a", 1, "b", 2, "c", 3});
-
-    bound.info({"d", 4, "b", 20});
-    CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":20,"c":3,"d":4})");
-
-    bound.info({"c", 30, "a", 10}, "m");
-    CHECK(f.last() == R"({"logger":"t","level":"info","a":10,"b":2,"c":30,"message":"m"})");
-
-    const auto inner = bound.with({"b", 200, "e", 5});
-    inner.info({"e", 50, "f", 6});
-    CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":200,"c":3,"e":50,"f":6})");
-}
-
-TEST_CASE("lazy: a key that appears twice in one call takes the last value at the first position", "[lazy]")
-{
-    const fixture f;
-    counted_serializations = 0;
-
-    f.logger.info({"x", 1, "y", 2, "x", 3});
-    CHECK(f.last() == R"({"logger":"t","level":"info","x":3,"y":2})");
-
-    // Same as a fields object.
-    f.logger.info(fields{"x", 1, "y", 2, "x", 3});
-    CHECK(f.last() == R"({"logger":"t","level":"info","x":3,"y":2})");
-
-    const auto bound = f.logger.with({"b", 0});
-    bound.info({"x", 1, "b", 5, "x", 2, "b", 6});
-    CHECK(f.last() == R"({"logger":"t","level":"info","b":6,"x":2})");
-
-    // The earlier value of a repeated key is not serialized.
-    f.logger.info({"k", counted{1}, "k", counted{2}, "j", counted{3}});
-    CHECK(counted_serializations == 2);
-    CHECK(f.last() == R"({"logger":"t","level":"info","k":2,"j":3})");
 }
 
 TEST_CASE("lazy: sixteen pairs are the most a braced list holds", "[lazy]")
@@ -320,11 +282,11 @@ TEST_CASE("lazy: a serializer that throws leaves a placeholder and keeps the lin
         f.last() == R"({"logger":"t","level":"info","a":1,"t":"<jspdlog: serializer threw: serializer failed>","b":2,)"
                     R"("message":"m"})"
     );
-    // The same at a bound position, and before the exception of a call.
-    f.logger.with({"t", 0}).error(std::runtime_error("boom"), {"u", throws_on_write{}, "t", throws_on_write{}});
+    // The same after bound fields, and before the exception of a call.
+    f.logger.with({"s", 0}).error(std::runtime_error("boom"), {"u", throws_on_write{}, "t", throws_on_write{}});
     CHECK(
-        f.last() == R"({"logger":"t","level":"error","t":"<jspdlog: serializer threw: serializer failed>",)"
-                    R"("u":"<jspdlog: serializer threw: serializer failed>",)"
+        f.last() == R"({"logger":"t","level":"error","s":0,"u":"<jspdlog: serializer threw: serializer failed>",)"
+                    R"("t":"<jspdlog: serializer threw: serializer failed>",)"
                     R"("error":{"type":"std::runtime_error","message":"boom"}})"
     );
     CHECK(errors == 0);
@@ -450,24 +412,15 @@ TEST_CASE("lazy: values of every kind, returned by reference or by value", "[laz
     );
 }
 
-TEST_CASE("lazy: a lazy value follows the override rules", "[lazy]")
+TEST_CASE("lazy: a lazy value runs once per line", "[lazy]")
 {
     const fixture f;
     const auto bound = f.logger.with({"a", 1, "b", 2});
     int runs = 0;
 
-    bound.info({"c", 3, "a", [&runs] { return ++runs + 100; }});
-    CHECK(f.last() == R"({"logger":"t","level":"info","a":101,"b":2,"c":3})");
-
-    // The earlier lazy value of a repeated key never runs.
-    runs = 0;
-    f.logger.info({"k", [&runs] { return ++runs; }, "k", 7, "j", [&runs] { return ++runs; }});
+    bound.info({"c", 3, "d", [&runs] { return ++runs + 100; }});
     CHECK(runs == 1);
-    CHECK(f.last() == R"({"logger":"t","level":"info","k":7,"j":1})");
-    runs = 0;
-    f.logger.info({"k", 7, "k", [&runs] { return ++runs; }});
-    CHECK(runs == 1);
-    CHECK(f.last() == R"({"logger":"t","level":"info","k":1})");
+    CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":2,"c":3,"d":101})");
 }
 
 TEST_CASE("lazy: a lazy value runs once however many sinks the logger has", "[lazy]")
@@ -613,8 +566,8 @@ TEST_CASE("lazy: checked keys in a braced list give the line of string keys", "[
     f.logger.info({"user_id"_key, 7, "ok", true}, "m"); // checked and string keys mix
     CHECK(f.last() == plain);
     const auto bound = f.logger.with({"service"_key, "api"});
-    bound.info({"service"_key, "other", "user_id"_key, 7}, "m");
-    CHECK(f.last() == R"({"logger":"t","level":"info","service":"other","user_id":7,"message":"m"})");
+    bound.info({"region"_key, "eu", "user_id"_key, 7}, "m");
+    CHECK(f.last() == R"({"logger":"t","level":"info","service":"api","region":"eu","user_id":7,"message":"m"})");
 }
 
 TEST_CASE("lazy: a fields object per call on a logger with and without bound fields", "[lazy]")
@@ -624,10 +577,10 @@ TEST_CASE("lazy: a fields object per call on a logger with and without bound fie
     f.logger.info(per_call, "m");
     const std::string unbound = R"({"logger":"t","level":"info","a":1,"k\"ey":2,"message":"m"})";
     CHECK(f.last() == unbound);
-    const auto bound = f.logger.with({"k\"ey", 0, "b", 3});
+    const auto bound = f.logger.with({"z", 0, "b", 3});
     bound.info(per_call, "m");
-    const std::string replaced = R"({"logger":"t","level":"info","k\"ey":2,"b":3,"a":1,"message":"m"})";
-    CHECK(f.last() == replaced);
+    const std::string appended = R"({"logger":"t","level":"info","z":0,"b":3,"a":1,"k\"ey":2,"message":"m"})";
+    CHECK(f.last() == appended);
     f.logger.info(jspdlog::fields{}, "m");
     CHECK(f.last() == R"({"logger":"t","level":"info","message":"m"})");
 }

@@ -148,14 +148,6 @@ int main(int argc, char **argv)
             [&] { logger.info({"user", user, "status", 200}, "request {} handled in {} ms", 42, 7); });
     }
 
-    // Per-call keys that are also bound: the quadratic path of the merge.
-    {
-        const jspdlog::json_logger root("bench", make_sink(), options_with(true, false));
-        const auto logger = root.with(bound_fields());
-        run("jspdlog, 2 per-call fields overriding bound keys",
-            [&] { logger.info({"region", "us", "env", "test"}, "request {} handled in {} ms", 42, 7); });
-    }
-
     // The call site is recorded and its file name reduced to a base name.
     {
         jspdlog::json_logger logger("bench", make_sink(), options_with(true, true));
