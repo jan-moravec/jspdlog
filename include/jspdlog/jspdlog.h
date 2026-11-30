@@ -1090,7 +1090,8 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
  * exception key, which is the error key of a line with the exception of an exception call and empty otherwise. The keys
  * are quoted like those of the text.
  *
- * Only debug builds call it. It compares every key with every earlier one, which is quadratic in the number of fields.
+ * Its only caller is JSPDLOG_ASSERT, which with the default definition evaluates it in debug builds only. It compares
+ * every key with every earlier one, which is quadratic in the number of fields.
  */
 inline bool
 clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view exception_key) noexcept
@@ -1777,9 +1778,9 @@ private:
  * is serialized only when the line is written.
  *
  * A reserved key of a sink, such as its message key, or its error key in a line with the exception of an exception
- * call, produces a duplicate key in the line. So does a key that a field of a call repeats from the bound fields.
- * Avoiding that is up to the caller: reserved_keys lists the keys, and debug builds check them through JSPDLOG_ASSERT
- * when a line is written.
+ * call, produces a duplicate key in the line. So does a field of a call whose key is bound, or that a braced list
+ * repeats. Avoiding that is up to the caller: reserved_keys lists the reserved keys, and debug builds report every
+ * duplicate key through JSPDLOG_ASSERT when a line is written.
  */
 class fields
 {
@@ -4641,8 +4642,8 @@ private:
  *
  * Lines list the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the fields
  * of the call and then the message. A key that an inner logger's with gives again replaces the value and stays where it
- * first appeared. A field of a call must not repeat a bound key or another key of the call: the line would have the key
- * twice, which avoiding is up to the caller, as for reserved keys, and which debug builds report through
+ * first appeared. A field of a call must not repeat a bound key or another key of the call, since the line would then
+ * have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds report it through
  * JSPDLOG_ASSERT.
  *
  * The options belong to the sinks. The constructors and adopt install a json_formatter with the given options on every
