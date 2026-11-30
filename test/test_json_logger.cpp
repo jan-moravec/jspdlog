@@ -329,15 +329,12 @@ TEST_CASE("json_logger: with", "[json_logger]")
         child.info(jspdlog::fields{});
         CHECK(f.last() == R"({"logger":"t","level":"info","request_id":"abc","user":1})");
     }
-    SECTION("per-call fields merge with, and override, bound ones")
+    SECTION("per-call fields follow the bound ones")
     {
-        child.info({"user", 2, "a", true}, "merged");
-        CHECK(f.last() == R"({"logger":"t","level":"info","request_id":"abc","user":2,"a":true,"message":"merged"})");
-    }
-    SECTION("a per-call field that replaces a bound one keeps the bound position")
-    {
-        child.info({"extra", 1, "user", 9}, "x");
-        CHECK(f.last() == R"({"logger":"t","level":"info","request_id":"abc","user":9,"extra":1,"message":"x"})");
+        child.info({"extra", 1, "a", true}, "x");
+        const std::string expected =
+            R"({"logger":"t","level":"info","request_id":"abc","user":1,"extra":1,"a":true,"message":"x"})";
+        CHECK(f.last() == expected);
     }
     SECTION("nested with: newer values win")
     {

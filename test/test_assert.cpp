@@ -50,7 +50,7 @@ TEST_CASE("assert: field keys that clash with header keys are reported", "[asser
         child.info("x");
         child.info("y");
         CHECK(failures().size() == 2);
-        CHECK(failures().front() == "jspdlog: a field has a reserved key of the line");
+        CHECK(failures().front() == "jspdlog: a key appears twice in the line");
     }
     SECTION("per call, for each reserved key")
     {
@@ -78,6 +78,48 @@ TEST_CASE("assert: field keys that clash with header keys are reported", "[asser
     SECTION("a call without fields is not checked")
     {
         f.logger.info("x");
+        CHECK(failures().empty());
+    }
+}
+
+TEST_CASE("assert: a key that appears twice in a line is reported and written twice", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    const auto bound = f.logger.with({"a", 1, "b", 2});
+
+    SECTION("a per-call key that is bound")
+    {
+        bound.info({"b", 20, "c", 3});
+        CHECK(failures().size() == 1);
+        CHECK(failures().front() == "jspdlog: a key appears twice in the line");
+        CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":2,"b":20,"c":3})");
+        bound.info(jspdlog::fields{"a", 10});
+        CHECK(failures().size() == 2);
+        CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":2,"a":10})");
+    }
+    SECTION("a key that one braced list repeats")
+    {
+        f.logger.info({"x", 1, "y", 2, "x", 3});
+        CHECK(failures().size() == 1);
+        CHECK(f.last() == R"({"logger":"t","level":"info","x":1,"y":2,"x":3})");
+    }
+    SECTION("keys that are written alike are one key")
+    {
+        f.logger.info({"k\xFF", 1, "k\xFE", 2});
+        CHECK(failures().size() == 1);
+        const std::string expected = "{\"logger\":\"t\",\"level\":\"info\",\"k\xEF\xBF\xBD\":1,\"k\xEF\xBF\xBD\":2}";
+        CHECK(f.last() == expected);
+    }
+    SECTION("with() still merges, without a report")
+    {
+        bound.with({"b", 200, "c", 3}).info("m");
+        CHECK(failures().empty());
+        CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"b":200,"c":3,"message":"m"})");
+    }
+    SECTION("a key inside a value is not a key of the line")
+    {
+        bound.info({"inner", jspdlog::fields{"a", 1}});
         CHECK(failures().empty());
     }
 }

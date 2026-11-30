@@ -1,12 +1,14 @@
 // Target 2: fields. A byte-coded sequence of operations runs on jspdlog::fields and on a reference model, then the
 // result is compared as a set, as bound context and as a log line. The model is the specification of the semantics:
 // keys are compared as they are written, keys keep the position of their first insertion, a repeated key replaces the
-// value, and a merge lets the right-hand side win. Some values are exceptions, which have fixed member names. A last
+// value, and a merge lets the right-hand side win. A line is the bound fields followed by the fields of the call, which
+// the target keeps free of bound and repeated keys. Some values are exceptions, which have fixed member names. A last
 // line is logged with an exception first, whose member names the options of the sink rename.
 #include "fuzz_support.h"
 
 #include <cmath>
 #include <exception>
+#include <set>
 #include <stdexcept>
 
 namespace
@@ -36,10 +38,13 @@ ojson exception_model(const std::string &message, const char *type_key = "type",
     return object;
 }
 
-// The four one-letter keys of the tiny alphabet as checked keys, which skip the escape scan.
+// The one-letter keys that exist as checked keys, which skip the escape scan: the four of the tiny alphabet, and enough
+// after them that a braced list of distinct keys can be all letters when the bound keys take those four.
+constexpr char LAST_CHECKED_LETTER = 'i';
+
 bool is_checked_letter(const std::string &k)
 {
-    return k.size() == 1 && k[0] >= 'a' && k[0] <= 'd';
+    return k.size() == 1 && k[0] >= 'a' && k[0] <= LAST_CHECKED_LETTER;
 }
 
 jspdlog::key checked_key(char letter)
@@ -53,8 +58,18 @@ jspdlog::key checked_key(char letter)
         return "b"_key;
     case 'c':
         return "c"_key;
-    default:
+    case 'd':
         return "d"_key;
+    case 'e':
+        return "e"_key;
+    case 'f':
+        return "f"_key;
+    case 'g':
+        return "g"_key;
+    case 'h':
+        return "h"_key;
+    default:
+        return "i"_key;
     }
 }
 
@@ -111,6 +126,9 @@ public:
     {
     }
 
+    // Keys that top-level inserts must not use, compared as written: the bound keys, for fields passed per call.
+    void exclude(std::set<std::string> keys) { excluded_ = std::move(keys); }
+
     // Reads up to max_ops operations. A merge or a nested value reads a smaller set recursively.
     built build(unsigned depth, unsigned max_ops)
     {
@@ -124,14 +142,18 @@ public:
     }
 
 private:
-    std::string key_(bool avoid_reserved)
+    std::string key_(bool top_level)
     {
         // Most keys come from a tiny alphabet so that inserts collide and exercise replacement.
         const std::uint8_t b = r_.byte();
         std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r_.string(8);
-        if (avoid_reserved)
+        if (top_level)
         {
             k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
+            while (excluded_.count(fuzz::written_text(k)) != 0)
+            {
+                k += '~';
+            }
         }
         return k;
     }
@@ -280,6 +302,7 @@ private:
 
     static constexpr unsigned MAX_DEPTH = 4;
     fuzz::reader &r_;
+    std::set<std::string> excluded_;
 };
 
 // The fields as serialized, parsed back, must equal the model, in the same order.
@@ -310,6 +333,28 @@ std::size_t count_top_level_keys(const std::string &line)
     };
     FUZZ_CHECK(!ojson::parse(line, count, false).is_discarded());
     return keys;
+}
+
+// A key of a braced list, which is not among the used ones as written and is added to them, so that it differs from the
+// bound keys and from the other keys of the list. A letter that is used moves on to the next one, which keeps it a
+// checked key.
+std::string unused_key(fuzz::reader &r, std::set<std::string> &used)
+{
+    const std::uint8_t b = r.byte();
+    std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r.string(8);
+    k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
+    while (!used.insert(fuzz::written_text(k)).second)
+    {
+        if (is_checked_letter(k) && k[0] != LAST_CHECKED_LETTER)
+        {
+            ++k[0];
+        }
+        else
+        {
+            k += '~';
+        }
+    }
+    return k;
 }
 
 // A value whose serializer writes part of an object and then throws.
@@ -346,13 +391,15 @@ std::string placeholder(const std::string &what)
 
 // A braced list with values that throw gives the line of a fields object that holds their placeholders instead, whether
 // the throwing value is lazy or a serializer that stopped half way.
-void check_throwing_values(fuzz::reader &r, const jspdlog::json_logger &logger, std::vector<std::string> &lines)
+void check_throwing_values(
+    fuzz::reader &r,
+    const jspdlog::json_logger &logger,
+    const std::set<std::string> &bound_keys,
+    std::vector<std::string> &lines
+)
 {
-    const auto next_key = [&r] {
-        const std::uint8_t b = r.byte();
-        const std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r.string(8);
-        return fuzz::avoid_reserved_key(k, RESERVED_KEYS);
-    };
+    std::set<std::string> used = bound_keys;
+    const auto next_key = [&r, &used] { return unused_key(r, used); };
     const std::string k0 = next_key();
     const std::string k1 = next_key();
     const std::string k2 = next_key();
@@ -367,7 +414,6 @@ void check_throwing_values(fuzz::reader &r, const jspdlog::json_logger &logger, 
     const auto lazy = [&what]() -> int { throw std::runtime_error(what); };
     const throws_halfway halfway{&what};
 
-    // A key that appears again takes the last value, and the value it replaces is not run.
     jspdlog::fields object;
     object.insert(k0, placeholder(what));
     object.insert(k1, 1);
@@ -381,16 +427,17 @@ void check_throwing_values(fuzz::reader &r, const jspdlog::json_logger &logger, 
     static_cast<void>(fuzz::parse_line(lines[0], "\n"));
 }
 
-// A braced list gives byte for byte the line that a fields object built from the same pairs gives, with the same
-// override rules: bound keys keep their position and a repeated key takes the last value at the first position. Keys
-// that are written alike repeat, so the line parses with every key once.
-void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std::vector<std::string> &lines)
+// A braced list gives byte for byte the line that a fields object built from the same pairs gives. Its keys differ
+// from the bound ones and from each other as they are written, so the line parses with every key once.
+void check_braced_list(
+    fuzz::reader &r,
+    const jspdlog::json_logger &logger,
+    const std::set<std::string> &bound_keys,
+    std::vector<std::string> &lines
+)
 {
-    const auto next_key = [&r] {
-        const std::uint8_t b = r.byte();
-        const std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r.string(8);
-        return fuzz::avoid_reserved_key(k, RESERVED_KEYS);
-    };
+    std::set<std::string> used = bound_keys;
+    const auto next_key = [&r, &used] { return unused_key(r, used); };
     const std::string k0 = next_key();
     const std::string k1 = next_key();
     const std::string k2 = next_key();
@@ -461,12 +508,11 @@ void check_braced_list(fuzz::reader &r, const jspdlog::json_logger &logger, std:
     FUZZ_CHECK(!letters || lines[0] == lines[3]);
 }
 
-// The line of an exception call: the bound fields, with the values that fields of the call give them, the new fields
-// of the call, then the exception.
+// The line of an exception call: the bound fields, the fields of the call, then the exception.
 ojson exception_line(const model &bound, const model &call, const ojson &exception)
 {
     model merged = bound;
-    merged.merge(call);
+    merged.items.insert(merged.items.end(), call.items.begin(), call.items.end());
     merged.items.emplace_back(ERROR_KEY, exception);
     ojson object = ojson::object();
     object["logger"] = "t";
@@ -488,7 +534,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
 
     const built a = b.build(0, 12); // bound to a child logger
     const built c = b.build(0, 6);  // bound to a grandchild
-    const built d = b.build(0, 6);  // passed per call
+    model bound = a.m;
+    bound.merge(c.m);
+    std::set<std::string> bound_keys;
+    for (const auto &item : bound.items)
+    {
+        bound_keys.insert(item.first);
+    }
+    b.exclude(bound_keys);
+    const built d = b.build(0, 6); // passed per call, with no bound key
+    b.exclude({});
     const bool with_message = (r.byte() & 1U) != 0;
     const std::string message = r.string(24);
 
@@ -514,15 +569,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const jspdlog::json_logger child = h.logger.with(a.f);
     const jspdlog::json_logger grandchild = child.with(c.f);
     FUZZ_CHECK(h.logger.context().empty());
-    model bound = a.m;
-    FUZZ_CHECK(child.context().size() == bound.items.size());
-    bound.merge(c.m);
+    FUZZ_CHECK(child.context().size() == a.m.items.size());
     FUZZ_CHECK(grandchild.context().size() == bound.items.size());
 
-    // 3. The line: header, then bound fields, then per-call fields, then the message. A per-call key that is bound
-    // replaces the value at the bound position; a new key goes last.
+    // 3. The line: header, then bound fields, then per-call fields, then the message. Keys are not merged; the
+    // per-call set has no bound key, so the line has every key once.
     model line = bound;
-    line.merge(d.m);
+    line.items.insert(line.items.end(), d.m.items.begin(), d.m.items.end());
     if (with_message)
     {
         grandchild.info(d.f, message);
@@ -533,8 +586,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     }
     FUZZ_CHECK(h.sink->lines.size() == 1);
     const std::string text = h.sink->lines.front();
-    check_braced_list(r, grandchild, h.sink->lines);
-    check_throwing_values(r, grandchild, h.sink->lines);
+    check_braced_list(r, grandchild, bound_keys, h.sink->lines);
+    check_throwing_values(r, grandchild, bound_keys, h.sink->lines);
     ojson expected = ojson::object();
     expected["logger"] = "t";
     expected["level"] = "info";

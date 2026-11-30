@@ -357,23 +357,10 @@ TEST_CASE("fields: keys that are written alike are one key", "[fields]")
         const test_support::fixture f;
         const std::string line = R"({"logger":"t","level":"info",)" + one.substr(1);
 
-        f.logger.info({first, 1, second, 2});
+        f.logger.info(fields{first, 1, second, 2});
         CHECK(f.last() == line);
-        f.logger.info({first, 1, replacement, 2});
+        f.logger.with({first, 1}).with({replacement, 2}).info(fields{});
         CHECK(f.last() == line);
-
-        // Bound fields, and a braced list or a fields object of the call.
-        const auto bound = f.logger.with({first, 1});
-        bound.info({second, 2});
-        CHECK(f.last() == line);
-        bound.info(fields{second, 2});
-        CHECK(f.last() == line);
-        bound.with({replacement, 2}).info(fields{});
-        CHECK(f.last() == line);
-
-        // Another bound field, so that the call's own fields are told apart too.
-        f.logger.with({"b", 0}).info({first, 1, second, 2});
-        CHECK(f.last() == R"({"logger":"t","level":"info","b":0,)" + one.substr(1));
     }
 }
 

@@ -55,6 +55,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as `"<jspdlog: serializer threw: what()>"`, with at most 256 bytes of `what()`, and the error handler is not called.
   An exception call whose exception cannot be written keeps its line too, with the type
   `<jspdlog: exception writer threw>`. `std::bad_alloc` still drops the line, and `fields::insert` and `with` still throw.
+- **Breaking:** a field of a call no longer replaces a bound field with the same key, and a braced list no longer folds
+  a repeated key. Both are written as they are, and debug builds report the duplicate through `JSPDLOG_ASSERT`, as for a
+  reserved key. A `JSPDLOG_ASSERT` of your own that evaluates its condition in every build now compares every field of a
+  line with every earlier one. `with` still merges.
 - What `json_logger::at` returns holds a copy of the logger instead of referring to it, so it may be kept past the
   logger it came from.
 - `json_logger::flush` is `const`.
@@ -67,9 +71,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `fields` and braced lists compare keys as they are written, so two keys that differ only in invalid UTF-8, such as
-  `"a\xFF"` and `"a\xFE"`, are one key instead of two that the line writes alike. `fields::contains` is no longer
-  `noexcept`, since it escapes a key that needs it.
+- `fields` compares keys as they are written, so two keys that differ only in invalid UTF-8, such as `"a\xFF"` and
+  `"a\xFE"`, are one key instead of two that the line writes alike. `fields::contains` is no longer `noexcept`, since it
+  escapes a key that needs it.
 - A key that is a `char` array without a null character is read to its end and not past it: in a braced list, in the
   constructor of `fields`, in `fields::insert` and `fields::contains`, and in `json_writer::key` and
   `json_writer::member`.
@@ -78,8 +82,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A floating-point number and the name of an enum are formatted into a buffer on the stack instead of a new
   `std::string`.
-- A logged line costs more than with 0.7.0: in a benchmark with MSVC about 5 to 15 percent, some 40 to 90 ns. Much of
-  it is the payload, which holds the exception apart from the fields. `with` costs the same.
+- Compared with 0.7.0 in a benchmark, a line without fields of a call, with a `fields` object and nothing bound, or
+  with a braced list of one or two fields costs up to 16 percent more with MSVC, some 35 to 65 ns, and up to 8 percent
+  more with GCC and Clang. Much of it is the payload, which holds the exception apart from the fields. A line with six
+  fields in a braced list, or with fields of a call after bound fields, costs less, up to about 35 percent, since keys
+  are no longer compared. `with` costs the same.
 
 ### Internal
 
