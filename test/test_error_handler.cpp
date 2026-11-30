@@ -211,19 +211,7 @@ TEST_CASE("error handler: the number of dropped reports goes under dropped_key",
     options.format = deterministic_options();
     options.sink = report;
     options.min_interval = std::chrono::milliseconds{0};
-    std::string expected;
-
-    SECTION("a renamed key")
-    {
-        options.dropped_key = "skipped_reports";
-        expected = R"({"logger":"app","level":"error","skipped_reports":1,"message":"b"})";
-    }
-    SECTION("a key that needs escaping")
-    {
-        options.dropped_key = "dropped \"reports\"\n\xFF";
-        expected = "{\"logger\":\"app\",\"level\":\"error\",\"dropped \\\"reports\\\"\\n\xEF\xBF\xBD\":1,"
-                   "\"message\":\"b\"}";
-    }
+    options.dropped_key = "skipped_reports";
 
     const auto handler = jspdlog::make_error_handler("app", options);
     report->fail = true;
@@ -231,11 +219,11 @@ TEST_CASE("error handler: the number of dropped reports goes under dropped_key",
     report->fail = false;
     handler("b");
     REQUIRE(report->lines.size() == 1);
-    CHECK(report->last() == expected);
+    CHECK(report->last() == R"({"logger":"app","level":"error","skipped_reports":1,"message":"b"})");
     CHECK(test_support::is_single_json_object(report->last()));
 }
 
-TEST_CASE("error handler: a dropped key that the report already has is rejected", "[error_handler]")
+TEST_CASE("error handler: a dropped key that the report cannot have is rejected", "[error_handler]")
 {
     jspdlog::error_report_options options;
     options.format = deterministic_options();
@@ -252,11 +240,13 @@ TEST_CASE("error handler: a dropped key that the report already has is rejected"
     {
         options.format.static_fields = {"dropped", 0};
     }
-    SECTION("a key that is equal once it is written")
+    SECTION("a key with invalid UTF-8")
     {
-        // Two different invalid bytes are replaced by the same text.
-        options.format.static_fields = {"dropped\xFF", 0};
         options.dropped_key = "dropped\xFE";
+    }
+    SECTION("a key with a quote")
+    {
+        options.dropped_key = "dropped \"reports\"";
     }
 
     CHECK_THROWS_AS(jspdlog::make_error_handler("app", options), std::invalid_argument);

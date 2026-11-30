@@ -63,7 +63,14 @@ public:
             const std::scoped_lock lock(gate_mutex_);
             open_ = true;
         }
-        opened_.notify_all();
+        changed_.notify_all();
+    }
+
+    // Blocks until the worker holds a line at the gate, so the queue is empty and nothing leaves it until open.
+    void wait_until_held()
+    {
+        std::unique_lock lock(gate_mutex_);
+        changed_.wait(lock, [this] { return held_; });
     }
 
 protected:
@@ -71,14 +78,17 @@ protected:
     {
         {
             std::unique_lock lock(gate_mutex_);
-            opened_.wait(lock, [this] { return open_; });
+            held_ = true;
+            changed_.notify_all();
+            changed_.wait(lock, [this] { return open_; });
         }
         capture_sink::sink_it_(msg);
     }
 
 private:
     std::mutex gate_mutex_;
-    std::condition_variable opened_;
+    std::condition_variable changed_;
+    bool held_ = false;
     bool open_ = false;
 };
 
@@ -239,7 +249,7 @@ std::string numbered_line(int n)
     return R"({"logger":"app","level":"info","n":)" + std::to_string(n) + R"(,"message":"line"})";
 }
 
-// Logs 100 numbered lines into a queue of four while the worker is held, then returns what reached the sink.
+// Logs 100 numbered lines into a queue of four while the worker holds the first, then returns what reached the sink.
 std::vector<std::string> overflow(jspdlog::overflow_policy policy)
 {
     const auto sink = std::make_shared<gated_sink>();
@@ -248,7 +258,10 @@ std::vector<std::string> overflow(jspdlog::overflow_policy policy)
         async.queue_size = 4;
         async.overflow = policy;
         const auto logger = jspdlog::make_async_logger("app", {sink}, async, deterministic_options());
-        for (int i = 0; i < 100; ++i)
+        logger.info({"n", 0}, "line");
+        // Once the worker holds line 0, the queue fills from line 1 and no slot frees up before the gate opens.
+        sink->wait_until_held();
+        for (int i = 1; i < 100; ++i)
         {
             logger.info({"n", i}, "line");
         }

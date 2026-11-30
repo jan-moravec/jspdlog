@@ -317,37 +317,34 @@ TEST_CASE("assert: the keys of the static fields are reserved", "[assert]")
 {
     failures().clear();
     auto opts = test_support::deterministic_options();
-    opts.static_fields = {"service.name", "checkout", "a\"b", 1};
+    opts.static_fields = {"service.name", "checkout", "region", "eu"};
     const fixture f("t", opts);
 
     f.logger.info({"service", 1}, "x");
     CHECK(failures().empty());
     f.logger.with({"service.name", "other"}).info("x");
     CHECK(failures().size() == 1);
-    f.logger.info({"a\"b", 2});
+    f.logger.info({"region", "us"});
     CHECK(failures().size() == 2);
     f.logger.info(jspdlog::fields{"service.name", "other"});
     CHECK(failures().size() == 3);
 }
 
-TEST_CASE("assert: a field that clashes with a key that needs escaping is reported", "[assert]")
+TEST_CASE("assert: a field with a reserved key outside ASCII is reported", "[assert]")
 {
     failures().clear();
     auto opts = test_support::deterministic_options();
-    opts.level_key = "le\"vel";
-    opts.message_key = "msg\xFF";
+    opts.message_key = "zpr\xC3\xA1va";
     opts.static_fields = {"s\xFE", 1};
     const fixture f("t", opts);
 
-    f.logger.info({"level", 1, "msg", 2, "s", 3}, "x");
+    f.logger.info({"zprava", 1, "s", 2}, "x");
     CHECK(failures().empty());
-    f.logger.info({"le\"vel", 1});
+    f.logger.info({"zpr\xC3\xA1va", 1}, "x");
     CHECK(failures().size() == 1);
-    // Another invalid byte is written as the same key.
-    f.logger.info({"msg\xFE", 2}, "x");
+    // Another invalid byte is written as the same key as the static field's.
+    f.logger.info({"s\xFF", 3});
     CHECK(failures().size() == 2);
-    f.logger.info(jspdlog::fields{"s\xFF", 3});
-    CHECK(failures().size() == 3);
 }
 
 TEST_CASE("assert: a payload with another token is reported and escaped", "[assert]")

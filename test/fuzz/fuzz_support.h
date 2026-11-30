@@ -259,6 +259,24 @@ inline std::string written_text(std::string_view s)
 }
 
 /**
+ * The text as an option key, which is written as it is given: invalid UTF-8 is replaced, and quotes, backslashes and
+ * control characters become underscores, so json_options accept it.
+ */
+inline std::string plain_key(std::string_view text)
+{
+    std::string key = written_text(text);
+    for (char &c : key)
+    {
+        const auto u = static_cast<unsigned char>(c);
+        if (u < 0x20U || c == '"' || c == '\\')
+        {
+            c = '_';
+        }
+    }
+    return key;
+}
+
+/**
  * Decodes a JSON string literal byte by byte, independently of nlohmann/json.
  * Returns nothing unless the literal is exactly one string: an opening quote, no raw control bytes, only the escapes
  * JSON allows, a closing quote and nothing after it. Bytes other than escapes are copied unchanged.

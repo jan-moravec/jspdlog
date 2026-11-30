@@ -368,15 +368,14 @@ TEST_CASE("json_options: header fields can be renamed and omitted", "[json_optio
         f.logger.info("hi");
         CHECK(f.last() == R"({"svc":"t","severity":"info","message":"hi"})");
     }
-    SECTION("keys are escaped for JSON and for spdlog")
+    SECTION("keys are neither spdlog patterns nor format strings")
     {
         auto opts = test_support::deterministic_options();
-        opts.logger_key = "a\"b";
+        opts.logger_key = "{}";
         opts.level_key = "%v";
         fixture f("t", opts);
         f.logger.info("hi");
-        const std::string expected = R"({"a\"b":"t","%v":"info","message":"hi"})";
-        CHECK(f.last() == expected);
+        CHECK(f.last() == R"({"{}":"t","%v":"info","message":"hi"})");
     }
     SECTION("all fields omitted")
     {

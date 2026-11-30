@@ -9,7 +9,7 @@
  * json_options. make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of one thread with
  * spdlog v1 and an async_sink with spdlog v2. The last copy of that logger writes what is queued and stops the thread.
  * Like the constructors of json_logger, every factory throws std::invalid_argument when its json_options would write a
- * key twice.
+ * key twice or hold a key that escaping would change.
  *
  * @code
  * #include <jspdlog/factories.h>
@@ -89,7 +89,8 @@ namespace detail
 
 /**
  * @brief The error handler of a factory's logger: JSON lines on standard error with the keys of the logger's options.
- * Empty when json_errors is off. Throws std::invalid_argument when the options would write a key twice.
+ * Empty when json_errors is off. Throws std::invalid_argument when the options would write a key twice or hold a key
+ * that escaping would change.
  */
 inline spdlog::err_handler
 factory_error_handler(const std::string &logger_name, const json_options &options, bool json_errors)
