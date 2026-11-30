@@ -1,10 +1,11 @@
 // Target 3: logger_line. Fuzzes everything a user configures: the logger name, every header key, the message key, the
 // time type, the line terminator and the message, on top of the defaults or of one of the schema presets, which add
 // their level names, timestamp style and flat call site. With the top bit of the preset byte set, static fields are
-// fuzzed too, which every line must have. Keys and names containing percent signs, quotes and control bytes must never
-// change the shape of the line. The message is also read as a traceparent header: one that parses
-// must be written back by trace_fields with the same hex. The logger name is too short to hold one. With the top flag
-// bit set, a time anywhere in the range of the clock is formatted too, and its timestamp compared with the model.
+// fuzzed too, which every line must have. The option keys are made plain, as the options require, and one with a quote
+// must be rejected. Percent signs in keys and names, and quotes and control bytes in names, must never change the shape
+// of the line. The message is also read as a traceparent header: one that parses must be written back by trace_fields
+// with the same hex. The logger name is too short to hold one. With the top flag bit set, a time anywhere in the range
+// of the clock is formatted too, and its timestamp compared with the model.
 #include "fuzz_support.h"
 
 #include <algorithm>
@@ -198,8 +199,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const auto eol_choice = static_cast<std::uint8_t>(r.byte() % 3U);
     const std::string name = r.string(16);
 
-    // The formatter rejects two equal keys, and two different invalid keys can be written as the same text, which the
-    // check does not see. So make the keys of the line distinct as written.
+    // The formatter rejects a key that escaping would change and two equal keys. So make the keys of the line plain and
+    // distinct.
     std::set<std::string> used{options.error_key};
     if (options.source_flat)
     {
@@ -208,7 +209,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         used.insert(options.source_function_key);
     }
     const auto next_key = [&](bool enabled) {
-        std::string key = r.string(8);
+        std::string key = fuzz::plain_key(r.string(8));
         if (enabled)
         {
             while (!used.insert(fuzz::written_text(key)).second)
@@ -225,7 +226,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const header_key thread = next_key((flags & 0x10U) != 0);
     const header_key source = next_key((flags & 0x20U) != 0);
     const header_key message_key = next_key(true);
-    options.error_cause_key = r.string(8);
+    options.error_cause_key = fuzz::plain_key(r.string(8));
     // Read only when asked for, so the other inputs keep their meaning.
     std::vector<static_field> sink_fields;
     if (preset >= 128U)
@@ -371,5 +372,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     FUZZ_CHECK(h.sink->lines.size() == 1);
     check_static_fields(fuzz::parse_line(h.sink->lines.front(), eol), sink_fields);
     check_exception(h, options, sink_fields, eol);
+    // A key with a quote is rejected.
+    {
+        jspdlog::json_options bad = fuzz::deterministic_options();
+        bad.message_key = message_key.key + "\"";
+        bool threw = false;
+        try
+        {
+            jspdlog::detail::validate(bad);
+        }
+        catch (const std::invalid_argument &)
+        {
+            threw = true;
+        }
+        FUZZ_CHECK(threw);
+    }
     return 0;
 }

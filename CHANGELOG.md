@@ -24,9 +24,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   header fields that change from run to run. Example `15_testing.cpp`.
 - `json_options::static_fields`, fields that the formatter of a sink writes in every line, after the header fields: in
   lines of a `json_logger`, of loggers that jspdlog does not wrap and in error reports. Their keys are reserved keys.
-- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, as they
-  are written, so a test or a start-up check can find a clash with `fields::contains_written`, which takes keys in
-  that form.
+- `jspdlog::reserved_keys` returns the keys a field must not have in a line of a sink with the given options, so a
+  test or a start-up check can find a clash with `fields::contains`.
 - The `JSPDLOG_*` macros take what `json_logger::at` returns: `JSPDLOG_INFO(log.at(where), "x")` records the given call
   site and evaluates nothing when the level is off.
 - `error_report_options::dropped_key`, which renames the `dropped` field of an error report. `make_error_handler` throws
@@ -60,6 +59,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What `json_logger::at` returns holds a copy of the logger instead of referring to it, so it may be kept past the
   logger it came from.
 - `json_logger::flush` is `const`.
+- **Breaking:** a key of `json_options`, of its static fields or `error_report_options::dropped_key` that escaping would
+  change (a quote, a backslash, a control character or invalid UTF-8) makes the formatter or `make_error_handler` throw
+  `std::invalid_argument`.
 
 ### Removed
 

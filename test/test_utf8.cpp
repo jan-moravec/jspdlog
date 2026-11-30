@@ -167,11 +167,18 @@ TEST_CASE("utf8: invalid bytes are replaced on every path", "[utf8]")
         {
             auto opts = deterministic_options();
             opts.logger_key = input;
-            const fixture keyed("t", opts);
-            keyed.logger.info("m");
-            const std::string expected = "{\"" + text + "\":\"t\",\"level\":\"info\",\"message\":\"m\"}";
-            CHECK(keyed.last() == expected);
-            check_line(keyed.last(), text, "option key");
+            if (input == text)
+            {
+                const fixture keyed("t", opts);
+                keyed.logger.info("m");
+                const std::string expected = "{\"" + text + "\":\"t\",\"level\":\"info\",\"message\":\"m\"}";
+                CHECK(keyed.last() == expected);
+                check_line(keyed.last(), text, "option key");
+            }
+            else
+            {
+                CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+            }
         }
         // "a level name"
         {

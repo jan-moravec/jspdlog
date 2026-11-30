@@ -119,7 +119,7 @@ struct capture
 /**
  * @brief A logger at level trace, which writes every call, with a new capture_sink.
  *
- * Throws std::invalid_argument when the options would write a key twice.
+ * Throws std::invalid_argument when the options would write a key twice or hold a key that escaping would change.
  */
 [[nodiscard]] inline capture
 make_capture_logger(std::string name = "test", const json_options &options = stable_options())

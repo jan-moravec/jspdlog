@@ -144,16 +144,13 @@ TEST_CASE("formatter: every header key off, with fields and message", "[formatte
 TEST_CASE("formatter: message_key renames the message for jspdlog and foreign calls", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.message_key = "msg\"";
+    opts.message_key = "msg";
     const fixture f("t", opts);
 
     f.logger.info({"k", 1}, "x");
-    // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
-    const std::string expected_fields = R"({"logger":"t","level":"info","k":1,"msg\"":"x"})";
-    const std::string expected_plain = R"({"logger":"t","level":"info","msg\"":"y"})";
-    CHECK(f.last() == expected_fields);
+    CHECK(f.last() == R"({"logger":"t","level":"info","k":1,"msg":"x"})");
     f.logger.spdlog_logger()->info("y");
-    CHECK(f.last() == expected_plain);
+    CHECK(f.last() == R"({"logger":"t","level":"info","msg":"y"})");
 }
 
 TEST_CASE("formatter: the header keys can be renamed", "[formatter]")
@@ -413,7 +410,7 @@ jspdlog::json_options renamed_exception_keys()
 {
     jspdlog::json_options opts = no_header_options();
     opts.error_key = "E";
-    opts.error_type_key = "T\"";
+    opts.error_type_key = "T";
     opts.error_message_key = "M";
     opts.error_cause_key = "C";
     return opts;
@@ -445,8 +442,7 @@ TEST_CASE("formatter: the exception goes after the fields, under the keys of the
     jspdlog::json_formatter formatter(renamed_exception_keys());
     const std::string fields = R"(,"a":1,"b":2)";
     const std::string exception = R"("x""1""y""2""z"null)";
-    // MSVC 19.44 mis-stringifies raw strings with backslashes inside Catch2 macros.
-    const std::string object = R"("E":{"T\"":"x","M":"1","C":{"T\"":"y","M":"2","C":{"T\"":"z"}}})";
+    const std::string object = R"("E":{"T":"x","M":"1","C":{"T":"y","M":"2","C":{"T":"z"}}})";
 
     SECTION("after the fields, before the message")
     {
@@ -557,56 +553,44 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
         opts.thread_key = std::nullopt;
         CHECK(reserved_keys(opts) == keys{"message"});
     }
-    SECTION("keys are given as they are written, without quotes")
+    SECTION("keys outside ASCII are written, and listed, as they are given")
     {
-        opts.logger_key = "a\"b";
-        opts.level_key = "back\\slash";
-        opts.severity_key = "new\nline";
-        opts.process_key = "bad\xFF";
-        opts.thread_key = "gr\xC3\xB6\xC3\x9F"
-                          "e";
-        opts.message_key = "tab\t";
         const std::string thread = "gr\xC3\xB6\xC3\x9F"
                                    "e";
-        // The severity comes after the level, before the process.
-        const keys expected{
-            "timestamp",
-            "a\\\"b",
-            "back\\\\slash",
-            "new\\nline",
-            "bad\xEF\xBF\xBD",
-            thread,
-            "tab\\t",
-        };
-        CHECK(reserved_keys(opts) == expected);
+        opts.thread_key = thread;
+        CHECK(reserved_keys(opts) == keys{"timestamp", "logger", "level", "process", thread, "message"});
+        const jspdlog::fields clashing{thread, 1};
+        CHECK(clashing.contains(reserved_keys(opts)[4]));
+    }
+}
 
-        // The check that reserved_keys documents finds a field with each of them, however it is written.
-        const jspdlog::fields clashing{"a\"b", 1, "bad\xFE", 2, "tab\t", 3};
-        const jspdlog::fields clean{"ab", 1};
-        std::size_t found = 0;
-        for (const std::string &key : reserved_keys(opts))
-        {
-            if (clashing.contains_written(key))
-            {
-                ++found;
-            }
-            CHECK_FALSE(clean.contains_written(key));
-        }
-        CHECK(found == 3U);
-    }
-    SECTION("the keys of the flat call site and the source key too")
-    {
-        opts.source_key = "s\"rc";
-        CHECK(reserved_keys(opts)[5] == "s\\\"rc");
-        opts.source_flat = true;
-        opts.source_file_key = "f\"";
-        opts.source_line_key = "l\"";
-        opts.source_function_key = "n\"";
-        const std::vector<std::string> reserved = reserved_keys(opts);
-        CHECK(reserved[5] == "f\\\"");
-        CHECK(reserved[6] == "l\\\"");
-        CHECK(reserved[7] == "n\\\"");
-    }
+TEST_CASE("formatter: a key of the options that escaping would change is rejected", "[formatter]")
+{
+    const auto rejected = [](const jspdlog::json_options &o) {
+        CHECK_THROWS_AS(jspdlog::json_formatter(o), std::invalid_argument);
+    };
+    auto o = deterministic_options();
+    o.level_key = "le\"vel";
+    rejected(o);
+    o = deterministic_options();
+    o.message_key = "msg\xFF";
+    rejected(o);
+    o = deterministic_options();
+    o.error_type_key = "t\\";
+    rejected(o);
+    o = deterministic_options();
+    o.source_file_key = "f\n";
+    rejected(o);
+    o = deterministic_options();
+    o.static_fields = {"s\"", 1};
+    rejected(o);
+
+    // Valid UTF-8 outside ASCII is written as it is, and invalid UTF-8 in a static field key is replaced when the
+    // field is inserted.
+    o = deterministic_options();
+    o.message_key = "zpr\xC3\xA1va";
+    o.static_fields = {"s\xFE", 1};
+    CHECK_NOTHROW(jspdlog::json_formatter(o));
 }
 
 TEST_CASE("formatter: static fields are in every line, after the header fields", "[formatter]")
@@ -687,12 +671,12 @@ TEST_CASE("formatter: an exception as a static value has the fixed keys", "[form
     auto opts = deterministic_options();
     opts.error_type_key = "kind";
     opts.error_message_key = "text";
-    opts.static_fields = {"started_after", std::runtime_error("crash"), "keys\"", fields{"e", std::runtime_error("x")}};
+    opts.static_fields = {"started_after", std::runtime_error("crash"), "nested", fields{"e", std::runtime_error("x")}};
     const fixture f("t", opts);
     f.logger.info("x");
     const std::string expected = std::string(R"({"logger":"t","level":"info",)") +
                                  R"("started_after":{"type":"std::runtime_error","message":"crash"},)"
-                                 R"("keys\"":{"e":{"type":"std::runtime_error","message":"x"}},"message":"x"})";
+                                 R"("nested":{"e":{"type":"std::runtime_error","message":"x"}},"message":"x"})";
     CHECK(f.last() == expected);
 }
 
@@ -720,8 +704,8 @@ TEST_CASE("formatter: a static field with a key of the line throws", "[formatter
 TEST_CASE("formatter: reserved_keys lists the keys of the static fields", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.static_fields = {"ecs.version", "8.11.0", "a\"b", 1};
-    const std::vector<std::string> expected{"logger", "level", "ecs.version", "a\\\"b", "message"};
+    opts.static_fields = {"ecs.version", "8.11.0", "service.name", "checkout"};
+    const std::vector<std::string> expected{"logger", "level", "ecs.version", "service.name", "message"};
     CHECK(jspdlog::reserved_keys(opts) == expected);
     CHECK(jspdlog::presets::ecs().static_fields.empty());
     CHECK(jspdlog::presets::gcp().static_fields.empty());

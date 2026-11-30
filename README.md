@@ -220,8 +220,8 @@ const auto daily = jspdlog::make_daily_file_logger("app", "app.log", {2, 30});  
 
 Each takes `json_options` and then `factory_options`, and returns an ordinary `json_logger`. The sinks are spdlog's
 thread-safe `stdout_sink_mt`, `stderr_sink_mt`, `rotating_file_sink_mt` and `daily_file_sink_mt`, without colors, which
-a JSON line has no use for. Nothing is registered with spdlog. Like the constructors, every factory throws `std::invalid_argument` for
-options that would [write a key twice](#configuring-the-line).
+a JSON line has no use for. Nothing is registered with spdlog. Like the constructors, every factory throws
+`std::invalid_argument` for [options that a formatter rejects](#configuring-the-line).
 
 | `factory_options` | Default | Meaning                                                                                                                                                     |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -338,16 +338,13 @@ before including jspdlog to use your own handler.
 There are two ways to check your keys:
 
 - **In tests and at start-up.** `jspdlog::reserved_keys(options)` returns the keys a field must not have in a line of a
-  sink with these options, in the order of the line, each as it is written between its quotes. Only a key with a quote,
-  a backslash, a control character or invalid UTF-8 differs from the text you gave. Check them with
-  `fields::contains_written`, which takes keys in that form; `fields::contains` takes keys as you give them. The error
-  key is not in the list, because a field may use it in a line without an exception; check `options.error_key` too for
-  fields that go into exception calls.
+  sink with these options, in the order of the line. The error key is not in the list, because a field may use it in
+  a line without an exception; check `options.error_key` too for fields that go into exception calls.
 
   ```cpp
   for (const std::string &key : jspdlog::reserved_keys(options))
   {
-      assert(!request_fields.contains_written(key));
+      assert(!request_fields.contains(key));
   }
   ```
 
@@ -758,10 +755,13 @@ No two keys of one JSON object may be equal. Creating a formatter checks that, s
 - the keys of the line: the enabled header keys, `source_key` (or the three call site keys with `source_flat`) when the
   call site is on, the keys of `static_fields`, `message_key` and `error_key`;
 - the three call site keys, when they are members of the call site object;
-- `error_type_key`, `error_message_key` and `error_cause_key`.
+- `error_type_key`, `error_message_key` and `error_cause_key`;
+- every key is written as it is given: a key with a quote, a backslash, a control character or invalid UTF-8 is
+  rejected. Invalid UTF-8 in a key of `static_fields` is replaced when the field is inserted, as in any `fields`
+  object.
 
-Level names, severity numbers and `eol` may be anything. Keys are compared as given, before escaping. The keys of the
-fields that calls add are not checked here: see [Reserved keys](#reserved-keys).
+Level names, severity numbers and `eol` may be anything. The keys of the fields that calls add are not checked here:
+see [Reserved keys](#reserved-keys).
 
 **Level names and severity.** `level_names` replaces the seven names, from trace to off. Without it the names are
 those of spdlog, including names set with `SPDLOG_LEVEL_NAMES`. `severity_key` adds a number after the level, by
@@ -1212,8 +1212,8 @@ copies, and a mutex of its own serializes the worker threads of an async logger.
 `error_report_options::format` holds the keys and time format of the line written to the stream; a report sink uses the
 options of its own formatter. `dropped_key` renames the `dropped` field in both. Making the handler throws
 `std::invalid_argument` when that key is a [reserved key](#reserved-keys) of `format`, such as a static field named
-`dropped`. The handler cannot see the options of a report sink: there a debug build reports a clash when the line is
-written.
+`dropped`, or one that escaping would change. The handler cannot see the options of a report sink: there a debug build
+reports a clash when the line is written.
 
 - The handler belongs to the `spdlog::logger`, so it applies to every copy and child of the json_logger.
 - **spdlog v2 async:** errors on the worker thread go to the `async_sink`'s own handler, set through
@@ -1285,7 +1285,7 @@ public:
     // A null logger, which writes nothing; a moved-from logger is one too.
     json_logger() noexcept = default;
 
-    // Throw std::invalid_argument on a null sink, and on options that write a key twice.
+    // Throw std::invalid_argument on a null sink, and on options that json_formatter rejects.
     json_logger(std::string name, spdlog::sink_ptr sink, const json_options &options = {});
     json_logger(std::string name, spdlog::sinks_init_list sinks, const json_options &options = {});
     template <typename It> json_logger(std::string name, It first, It last, const json_options &options = {});
@@ -1366,8 +1366,8 @@ struct json_options {  // applied by the json_formatter of a sink
     fields static_fields;            // written in every line, after the header fields; their keys are reserved
 };
 
-// The keys a field must not have in a line of a sink with these options, as written, in the order of the line. The
-// error key, reserved only in a line with the exception of an exception call, is not in the list.
+// The keys a field must not have in a line of a sink with these options, in the order of the line. The error key,
+// reserved only in a line with the exception of an exception call, is not in the list.
 std::vector<std::string> reserved_keys(const json_options &options);
 
 // Filled json_options for common schemas: change any member afterwards.
@@ -1407,7 +1407,6 @@ public:
     bool empty() const;
     std::size_t size() const;
     bool contains(std::string_view key) const;  // keys are compared as they are written
-    bool contains_written(std::string_view written) const;  // a key already in written form, as reserved_keys gives it
     void clear();
     std::string to_json() const;  // {"key":value,...} in insertion order
 };
@@ -1463,7 +1462,8 @@ template <typename T, typename Enable = void> struct serializer {};
 // Renders every spdlog message as one JSON object. One instance per sink.
 class json_formatter final : public spdlog::formatter {
 public:
-    explicit json_formatter(json_options options = {});  // throws std::invalid_argument on a key used twice
+    // Throws std::invalid_argument on a key used twice, and on a key that escaping would change.
+    explicit json_formatter(json_options options = {});
     void format(const spdlog::details::log_msg &msg, spdlog::memory_buf_t &dest) override;
     std::unique_ptr<spdlog::formatter> clone() const override;
 };
@@ -1525,8 +1525,8 @@ Every line written by a `json_formatter` is one valid JSON object and valid UTF-
   call that repeat a bound key or another key of the call, which are duplicate keys. Release builds do not check this;
   debug builds report it through `JSPDLOG_ASSERT` when the line is written;
 - bytes that are not valid UTF-8 in `raw_json`, which is never checked (see [Text encoding](#text-encoding));
-- two different invalid keys that are replaced by the same text and written by a serializer or a map, or given as two
-  `json_options` keys, which are compared before they are replaced: they then appear twice;
+- two different invalid keys that are replaced by the same text and written by a serializer or a map: they then appear
+  twice;
 - a serializer that writes more or less than one value, or leaves an object or array open: release builds do not check;
 - a discarded nlohmann/json value nested inside another one, logged through `jspdlog/nlohmann.h`;
 - time points and header timestamps outside the years 0000 to 9999, which are `null`, and maps, which are written in

@@ -300,10 +300,6 @@ TEST_CASE("fields: non-ASCII keys and keys with quotes", "[fields]")
     CHECK(p.contains("\xE5\x90\x8D\xE5\x89\x8D"));
     // The written text of a key is not the key.
     CHECK_FALSE(p.contains("say \\\"hi\\\""));
-    // contains_written takes that text, and does not escape it again.
-    CHECK(p.contains_written("say \\\"hi\\\""));
-    CHECK_FALSE(p.contains_written("say \"hi\""));
-    CHECK(p.contains_written("plain"));
 
     p.insert("\xE5\x90\x8D\xE5\x89\x8D", 30);
     p.insert("say \"hi\"", "twice as long as before");
