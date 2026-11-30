@@ -97,20 +97,6 @@ endif()
 jspdlog_set_warnings(jspdlog_nortti_tests)
 add_test(NAME exceptions_nortti COMMAND jspdlog_nortti_tests)
 
-# test_utf8.cpp again, with line separator escaping. The target does not link jspdlog::jspdlog, whose interface
-# definition would clash with the setting defined here when the build turns it on.
-add_executable(jspdlog_utf8_separator_tests test_utf8.cpp)
-target_include_directories(jspdlog_utf8_separator_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
-target_compile_features(jspdlog_utf8_separator_tests PRIVATE cxx_std_17)
-target_link_libraries(jspdlog_utf8_separator_tests PRIVATE spdlog::spdlog Catch2::Catch2WithMain)
-target_compile_definitions(jspdlog_utf8_separator_tests PRIVATE JSPDLOG_ESCAPE_LINE_SEPARATORS=1)
-if(JSPDLOG_TEST_WITH_NLOHMANN)
-    target_link_libraries(jspdlog_utf8_separator_tests PRIVATE nlohmann_json::nlohmann_json)
-    target_compile_definitions(jspdlog_utf8_separator_tests PRIVATE JSPDLOG_TEST_NLOHMANN=1)
-endif()
-jspdlog_set_warnings(jspdlog_utf8_separator_tests)
-catch_discover_tests(jspdlog_utf8_separator_tests TEST_PREFIX "jspdlog_utf8_separator_tests: ")
-
 # fork after a module that logged was unloaded with dlclose, which the cached process id must survive.
 if(UNIX)
     add_library(jspdlog_test_module MODULE dlclose_fork/module.cpp)
@@ -187,7 +173,7 @@ foreach(
     lazy_returns_callable
     lazy_mutable
     removed_call_typechecked
-    utf8_policy_name
+    no_exceptions
 )
     foreach(kind fail control)
         add_executable(compile_${kind}_${case} EXCLUDE_FROM_ALL compile_fail/${case}.cpp)
@@ -202,39 +188,16 @@ foreach(
     jspdlog_set_warnings(compile_control_${case})
     set_tests_properties(compile_fail.${case} PROPERTIES WILL_FAIL TRUE)
 endforeach()
-# This failure must be the #error of the header, which the output shows, and not just any.
-set_tests_properties(
-    compile_fail.utf8_policy_name
-    PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "JSPDLOG_UTF8_POLICY was removed"
-)
-
-# Translation units with different text settings must not link, which the linker of MSVC checks, also under clang-cl.
-# As above, a control target with the same settings in both units must link. These targets do not link jspdlog::jspdlog,
-# whose interface definitions would clash with the settings defined here.
-function(jspdlog_add_link_check case setting fail_value control_value)
-    foreach(kind fail control)
-        set(target link_${kind}_${case})
-        add_library(${target}_other OBJECT EXCLUDE_FROM_ALL link_fail/other.cpp)
-        add_executable(${target} EXCLUDE_FROM_ALL link_fail/main.cpp $<TARGET_OBJECTS:${target}_other>)
-        foreach(part ${target} ${target}_other)
-            target_include_directories(${part} PRIVATE ${PROJECT_SOURCE_DIR}/include)
-            target_compile_features(${part} PRIVATE cxx_std_17)
-            target_link_libraries(${part} PRIVATE spdlog::spdlog)
-        endforeach()
-        target_compile_definitions(${target}_other PRIVATE ${setting}=${${kind}_value})
-        add_test(
-            NAME link_${kind}.${case}
-            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${target} --config $<CONFIG>
-        )
-        set_tests_properties(link_${kind}.${case} PROPERTIES RESOURCE_LOCK jspdlog_build_dir)
-    endforeach()
-    # The linker's report of a mismatch, so a build that fails for another reason does not pass.
-    set_tests_properties(link_fail.${case} PROPERTIES PASS_REGULAR_EXPRESSION "LNK2038")
-endfunction()
-
+# Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
 if(MSVC)
-    jspdlog_add_link_check(line_separators JSPDLOG_ESCAPE_LINE_SEPARATORS 1 0)
+    target_compile_options(compile_fail_no_exceptions PRIVATE /EHs-c-)
+else()
+    target_compile_options(compile_fail_no_exceptions PRIVATE -fno-exceptions)
 endif()
+set_tests_properties(
+    compile_fail.no_exceptions
+    PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "jspdlog needs C\\+\\+ exceptions"
+)
 
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     # nlohmann.cpp only includes jspdlog/nlohmann.h, so the header is also compiled on its own.

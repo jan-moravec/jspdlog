@@ -98,22 +98,21 @@ Pick one:
 With CMake, an installed spdlog of either major version is used if `find_package(spdlog CONFIG)` finds one. Otherwise
 spdlog is fetched at `JSPDLOG_SPDLOG_GIT_TAG` (default: a pinned v2.x commit; set for example `v1.17.0` for v1).
 
-| CMake option                     | Default            | Description                                                              |
-| -------------------------------- | ------------------ | ------------------------------------------------------------------------ |
-| `JSPDLOG_SPDLOG_GIT_TAG`         | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.                    |
-| `JSPDLOG_BUILD_TESTS`            | top-level only     | Build the Catch2 tests.                                                  |
-| `JSPDLOG_BUILD_EXAMPLES`         | top-level only     | Build the programs in [example/](example).                               |
-| `JSPDLOG_INSTALL`                | top-level only     | Generate install rules for the headers and the CMake package.            |
-| `JSPDLOG_TEST_WITH_NLOHMANN`     | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay.        |
-| `JSPDLOG_BUILD_FUZZERS`          | `OFF`              | Build the libFuzzer targets (Clang only).                                |
-| `JSPDLOG_BUILD_BENCH`            | `OFF`              | Build the benchmark program.                                             |
-| `JSPDLOG_ESCAPE_LINE_SEPARATORS` | `OFF`              | Write U+2028 and U+2029 as escapes. See [Text encoding](#text-encoding). |
+| CMake option                 | Default            | Description                                                       |
+| ---------------------------- | ------------------ | ----------------------------------------------------------------- |
+| `JSPDLOG_SPDLOG_GIT_TAG`     | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.             |
+| `JSPDLOG_BUILD_TESTS`        | top-level only     | Build the Catch2 tests.                                           |
+| `JSPDLOG_BUILD_EXAMPLES`     | top-level only     | Build the programs in [example/](example).                        |
+| `JSPDLOG_INSTALL`            | top-level only     | Generate install rules for the headers and the CMake package.     |
+| `JSPDLOG_TEST_WITH_NLOHMANN` | `ON`               | Build the tests that need nlohmann/json: interop and fuzz replay. |
+| `JSPDLOG_BUILD_FUZZERS`      | `OFF`              | Build the libFuzzer targets (Clang only).                         |
+| `JSPDLOG_BUILD_BENCH`        | `OFF`              | Build the benchmark program.                                      |
 
 ### vcpkg and Conan
 
 jspdlog is not in the vcpkg registry or in ConanCenter yet. This repository holds a vcpkg port and a Conan recipe, and
-CI tests both on Linux and Windows. Each uses its package manager's spdlog, which is v1, installs the headers with the
-default [text encoding](#text-encoding) settings, and gives you the target `jspdlog::jspdlog`:
+CI tests both on Linux and Windows. Each uses its package manager's spdlog, which is v1, installs the headers and gives
+you the target `jspdlog::jspdlog`:
 
 ```cmake
 find_package(jspdlog CONFIG REQUIRED)
@@ -597,9 +596,9 @@ The type name is the dynamic type, demangled, and the same on GCC, Clang and MSV
 types in a named namespace: `std::runtime_error`, `std::system_error`, `shop::payment_error`. If writing the exception
 of a call throws, which a `what()` of your own can do with MSVC, the line is still written, with the type
 `<jspdlog: exception writer threw>` and no message. For the type that
-`std::throw_with_nested` throws it is the type you passed. Without RTTI the type is `std::exception`, and without
-RTTI or exceptions the causes are not inspected. A type with its own `jspdlog_serialize` or `serializer` is written by
-that, in the value form. Example: [11_presets.cpp](example/11_presets.cpp).
+`std::throw_with_nested` throws it is the type you passed. Without RTTI the type is `std::exception` and the causes are
+not inspected. A type with its own `jspdlog_serialize` or `serializer` is written by that, in the value form. Example:
+[11_presets.cpp](example/11_presets.cpp).
 
 ### Context: child loggers
 
@@ -677,7 +676,6 @@ logger.info({"items", items}, "loaded {} items", items.size());
 
 - The value is dumped to compact text and not escaped again. An `ordered_json` keeps its order.
 - Invalid UTF-8 in its strings is replaced by U+FFFD, as [everywhere](#text-encoding).
-  `JSPDLOG_ESCAPE_LINE_SEPARATORS` does not apply to the value.
 - A discarded value (a failed `parse` without exceptions) is `null`. A discarded value nested inside another one is not
   looked for and makes the line invalid.
 - Include the header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
@@ -755,7 +753,7 @@ which creating the formatter checks. The text is serialized once, when the field
 
 No two keys of one JSON object may be equal. Creating a formatter checks that, so the `json_logger` constructors,
 `adopt`, `install_json_formatter`, the factories and `make_error_handler` all throw `std::invalid_argument`, such as
-`jspdlog: json_options key "logger" is used twice`. Without exceptions they abort. Checked are:
+`jspdlog: json_options key "logger" is used twice`. Checked are:
 
 - the keys of the line: the enabled header keys, `source_key` (or the three call site keys with `source_flat`) when the
   call site is on, the keys of `static_fields`, `message_key` and `error_key`;
@@ -920,12 +918,7 @@ U+FFFD for each maximal invalid subsequence, as the Unicode standard recommends;
 do the same. Invalid are the bytes C0, C1 and F5 to FF, overlong forms, surrogates, code points above U+10FFFF,
 truncated sequences and lone continuation bytes. To keep bytes that are not text, encode them before logging.
 
-U+2028 and U+2029 are valid in JSON but end a line in JavaScript source before ES2019. Set
-`JSPDLOG_ESCAPE_LINE_SEPARATORS` (`ON` in CMake, or define it to 1) to write them as the JSON escapes `\u2028` and
-`\u2029`. Use the same value in every translation unit: inline functions of the header read it, so a mismatch breaks
-the one-definition rule. This differs from `JSPDLOG_ACTIVE_LEVEL`, which only the level macros read. MSVC and clang-cl
-enforce it: the linker rejects object files with different values (`LNK2038`), at no cost at run time. GCC and Clang
-have no such check.
+U+2028 and U+2029 are written as they are; JSON allows them.
 
 `raw_json` is not checked: it is your JSON by contract, UTF-8 included. The payload protocol is ASCII.
 
@@ -1266,7 +1259,7 @@ json_logger, the options of the last call apply to that sink.
 | `SPDLOG_NO_THREAD_ID`   | `thread` is always 0.                                                              |
 | `SPDLOG_EOL`            | Used when `json_options::eol` is not set.                                          |
 | `SPDLOG_USE_STD_FORMAT` | Supported with spdlog v1 and C++20 (spdlog v2 has no such mode). See below.        |
-| `SPDLOG_NO_EXCEPTIONS`  | Not supported; jspdlog's constructors throw on a null sink or logger.              |
+| `SPDLOG_NO_EXCEPTIONS`  | Not supported: the header stops with an `#error`. jspdlog needs C++ exceptions.    |
 
 With `SPDLOG_USE_STD_FORMAT`, which needs spdlog v1 built with `-DSPDLOG_USE_STD_FORMAT=ON` and C++20, jspdlog uses
 `std::format` where it otherwise uses {fmt}: a format string is checked at compile time where the standard library has

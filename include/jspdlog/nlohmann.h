@@ -9,7 +9,7 @@
  * line invalid.
  *
  * Invalid UTF-8 inside the strings of the value is replaced by U+FFFD when it is dumped, as in every string jspdlog
- * writes. JSPDLOG_ESCAPE_LINE_SEPARATORS does not apply to these values.
+ * writes.
  *
  * Include this header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
  * and the logging call does not compile.
