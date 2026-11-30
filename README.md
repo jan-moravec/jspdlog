@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
 JSON-lines logging on top of [spdlog](https://github.com/gabime/spdlog), in a single C++17 header, with small optional
-headers for [factories](#factories), [tests](#testing-your-logging) and
+headers for [factories](#factories), [trace context](#trace-context), [tests](#testing-your-logging) and
 [nlohmann/json](#arrays-and-objects-from-a-json-library).
 
 jspdlog wraps an `spdlog::logger` so that every call made through it writes one JSON object per line, with typed
@@ -73,6 +73,7 @@ optional headers next to it include it and add to it:
 | Header                                               | Adds                                                       | Needs besides the core header                  |
 | ---------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
 | [`jspdlog/factories.h`](include/jspdlog/factories.h) | [Factories](#factories) for common loggers                 | spdlog's stdout, file and async parts          |
+| [`jspdlog/trace.h`](include/jspdlog/trace.h)         | W3C [trace context](#trace-context) as fields              | nothing                                        |
 | [`jspdlog/testing.h`](include/jspdlog/testing.h)     | A sink that [keeps lines for tests](#testing-your-logging) | spdlog's `base_sink`                           |
 | [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)   | `nlohmann::json` values as field values                    | nlohmann/json 3.10 or newer, which you provide |
 
@@ -218,10 +219,11 @@ const auto file = jspdlog::make_rotating_file_logger("app", "app.log", {10 * 102
 const auto daily = jspdlog::make_daily_file_logger("app", "app.log", {2, 30});  // app_<date>.log, a new one at 02:30
 ```
 
-Each takes `json_options` and then `factory_options`, and returns an ordinary `json_logger`. The sinks are spdlog's
-thread-safe `stdout_sink_mt`, `stderr_sink_mt`, `rotating_file_sink_mt` and `daily_file_sink_mt`, without colors, which
-a JSON line has no use for. Nothing is registered with spdlog. Like the constructors, every factory throws
-`std::invalid_argument` for [options that a formatter rejects](#configuring-the-line).
+Each takes the `json_options` right after the arguments of its sink, and its `factory_options` last (`async_options`
+for `make_async_logger`), and returns an ordinary `json_logger`. The sinks are spdlog's thread-safe `stdout_sink_mt`, `stderr_sink_mt`, `rotating_file_sink_mt` and
+`daily_file_sink_mt`, without colors, which a JSON line has no use for. Nothing is registered with spdlog. Like the
+constructors, every factory throws `std::invalid_argument` for
+[options that a formatter rejects](#configuring-the-line).
 
 | `factory_options` | Default | Meaning                                                                                                                                                     |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -248,14 +250,15 @@ auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("app.log", 10
 jspdlog::async_options async;
 async.queue_size = 16384;
 async.overflow = jspdlog::overflow_policy::overrun_oldest;
-const auto logger = jspdlog::make_async_logger("app", {sink}, async);  // json_options go last
+const auto logger = jspdlog::make_async_logger("app", {sink}, {}, async);
 ```
 
-| `async_options` | Default | Meaning                                                                                                                                                     |
-| --------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queue_size`    | 8192    | Lines the queue holds, at least 1. spdlog v2 accepts at most 250000.                                                                                        |
-| `overflow`      | `block` | What a call does when the queue is full: `block`, `overrun_oldest` or `discard_new`.                                                                        |
-| `json_errors`   | `true`  | Report the logger's errors as JSON lines on stderr, with [`make_error_handler`](#errors-and-the-error-handler) and the keys of the logger's `json_options`. |
+| `async_options` | Default | Meaning                                                                              |
+| --------------- | ------- | ------------------------------------------------------------------------------------ |
+| `queue_size`    | 8192    | Lines the queue holds, at least 1. spdlog v2 accepts at most 250000.                 |
+| `overflow`      | `block` | What a call does when the queue is full: `block`, `overrun_oldest` or `discard_new`. |
+
+`async_options` also has the members of `factory_options`.
 
 - The worker and its queue live as long as the last copy of the logger, counting children, `clone()`s and the pointers
   returned by `spdlog_logger()`. When the last one goes away, the queued lines are written to the sinks and the thread
@@ -849,9 +852,9 @@ Things to know about each:
 
 ### Trace context
 
-Bind the trace and span id of a request to a child logger, and every line of the request can be found from its trace.
-jspdlog reads the W3C [`traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header) header itself and needs
-no tracing library:
+`#include <jspdlog/trace.h>`. Bind the trace and span id of a request to a child logger, and every line of the request
+can be found from its trace. jspdlog reads the W3C
+[`traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header) header itself and needs no tracing library:
 
 ```cpp
 void handle(const jspdlog::json_logger &logger, const request &req)
@@ -888,10 +891,10 @@ lowercase hex: 32 digits for the trace id, 16 for the span id. A context that is
   states for logs of such a context. Datadog's own SDKs log `dd.trace_id` and `dd.span_id`; use `trace_fields` with
   your own `trace_keys` if your pipeline expects other names.
 
-With the OpenTelemetry C++ SDK, convert its span context. No header of jspdlog's is needed for it:
+With the OpenTelemetry C++ SDK, convert its span context. jspdlog needs no header for OpenTelemetry itself:
 
 ```cpp
-#include <jspdlog/jspdlog.h>
+#include <jspdlog/trace.h>
 
 #include <opentelemetry/trace/span_context.h>
 
@@ -1376,27 +1379,7 @@ json_options ecs();      // Elastic Common Schema
 json_options gcp();      // Google Cloud Logging
 json_options datadog();  // Datadog
 json_options otel();     // OpenTelemetry log data model
-
-// The trace context under the names of a schema; OpenTelemetry's are those of trace_fields.
-fields ecs_trace_fields(const trace_context &ctx);
-fields gcp_trace_fields(const trace_context &ctx, std::string_view project_id = {});
-fields datadog_trace_fields(const trace_context &ctx);
 }  // namespace presets
-
-// W3C Trace Context.
-struct trace_context {
-    std::array<std::uint8_t, 16> trace_id{};
-    std::array<std::uint8_t, 8> span_id{};
-    std::uint8_t trace_flags = 0;
-    bool valid() const noexcept;  // both ids non-zero
-};
-std::optional<trace_context> parse_traceparent(std::string_view header) noexcept;  // version 00
-struct trace_keys {
-    std::string trace_id = "trace_id";
-    std::string span_id = "span_id";
-    std::optional<std::string> trace_flags = "trace_flags";  // nullopt leaves them out
-};
-fields trace_fields(const trace_context &ctx, const trace_keys &keys = {});  // empty when not valid
 
 class fields {
 public:
@@ -1494,14 +1477,36 @@ struct daily_options {
 json_logger make_daily_file_logger(std::string name, const spdlog::filename_t &path, const daily_options &daily = {},
                                    const json_options &options = {}, const factory_options &factory = {});
 enum class overflow_policy { block, overrun_oldest, discard_new };
-struct async_options {
+struct async_options : factory_options {
     std::size_t queue_size = 8192;
     overflow_policy overflow = overflow_policy::block;
-    bool json_errors = true;
 };
 // Owns its worker thread. Throws on a null sink, a queue size that spdlog cannot take or a policy it does not have.
-json_logger make_async_logger(std::string name, std::vector<spdlog::sink_ptr> sinks, const async_options &async = {},
-                              const json_options &options = {});
+json_logger make_async_logger(std::string name, std::vector<spdlog::sink_ptr> sinks, const json_options &options = {},
+                              const async_options &async = {});
+
+// <jspdlog/trace.h>
+// W3C Trace Context.
+struct trace_context {
+    std::array<std::uint8_t, 16> trace_id{};
+    std::array<std::uint8_t, 8> span_id{};
+    std::uint8_t trace_flags = 0;
+    bool valid() const noexcept;  // both ids non-zero
+};
+std::optional<trace_context> parse_traceparent(std::string_view header) noexcept;  // version 00
+struct trace_keys {
+    std::string trace_id = "trace_id";
+    std::string span_id = "span_id";
+    std::optional<std::string> trace_flags = "trace_flags";  // nullopt leaves them out
+};
+fields trace_fields(const trace_context &ctx, const trace_keys &keys = {});  // empty when not valid
+
+namespace presets {
+// The trace context under the names of a schema; OpenTelemetry's are those of trace_fields.
+fields ecs_trace_fields(const trace_context &ctx);
+fields gcp_trace_fields(const trace_context &ctx, std::string_view project_id = {});
+fields datadog_trace_fields(const trace_context &ctx);
+}  // namespace presets
 
 }  // namespace jspdlog
 

@@ -257,7 +257,7 @@ std::vector<std::string> overflow(jspdlog::overflow_policy policy)
         jspdlog::async_options async;
         async.queue_size = 4;
         async.overflow = policy;
-        const auto logger = jspdlog::make_async_logger("app", {sink}, async, deterministic_options());
+        const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options(), async);
         logger.info({"n", 0}, "line");
         // Once the worker holds line 0, the queue fills from line 1 and no slot frees up before the gate opens.
         sink->wait_until_held();
@@ -488,7 +488,16 @@ TEST_CASE("factories: every factory rejects options that write a key twice", "[f
     CHECK_THROWS_AS(jspdlog::make_stdout_logger("app", options), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_stderr_logger("app", options, silent), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options), std::invalid_argument);
-    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, {}, options), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, options), std::invalid_argument);
+}
+
+TEST_CASE("factories: async_options carries the settings of every factory", "[factories][async]")
+{
+    jspdlog::async_options async;
+    async.json_errors = false;
+    const jspdlog::factory_options &common = async;
+    CHECK_FALSE(common.json_errors);
+    CHECK(async.queue_size == 8192U);
 }
 
 TEST_CASE("factories: an async logger writes every queued line before its worker stops", "[factories][async]")
@@ -497,7 +506,7 @@ TEST_CASE("factories: an async logger writes every queued line before its worker
     const auto sink = std::make_shared<gated_sink>();
     std::thread opener;
     {
-        const auto logger = jspdlog::make_async_logger("app", {sink}, {}, deterministic_options());
+        const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options());
         for (int i = 0; i < LINES; ++i)
         {
             logger.info({"n", i}, "line");
@@ -525,7 +534,7 @@ TEST_CASE("factories: an async logger keeps the order when calls wait for space"
     {
         jspdlog::async_options async;
         async.queue_size = 8;
-        const auto logger = jspdlog::make_async_logger("app", {sink}, async, deterministic_options());
+        const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options(), async);
         for (int i = 0; i < LINES; ++i)
         {
             logger.info({"n", i}, "line");
@@ -567,7 +576,7 @@ TEST_CASE("factories: children and spdlog_logger pointers keep the worker alive"
     {
         std::optional<jspdlog::json_logger> child;
         {
-            const auto root = jspdlog::make_async_logger("app", {sink}, {}, deterministic_options());
+            const auto root = jspdlog::make_async_logger("app", {sink}, deterministic_options());
             child.emplace(root.with({"child", true}));
         }
         child->info("from the child");
@@ -588,7 +597,7 @@ TEST_CASE("factories: an async logger reports a failing sink as JSON on standard
     {
         stderr_capture capture;
         {
-            const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, {}, options);
+            const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, options);
             CHECK_NOTHROW(logger.info("line"));
         }
         reported = capture.finish();
@@ -604,7 +613,7 @@ TEST_CASE("factories: an async logger reports errors of the calling thread as JS
     {
         stderr_capture capture;
         {
-            const auto logger = jspdlog::make_async_logger("app", {sink}, {}, deterministic_options());
+            const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options());
             CHECK_NOTHROW(logger.info("{}", test_support::throws_when_formatted{}));
         }
         reported = capture.finish();
@@ -621,7 +630,7 @@ TEST_CASE("factories: json_errors off keeps spdlog's error handler", "[factories
         {
             jspdlog::async_options async;
             async.json_errors = false;
-            const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, async);
+            const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, {}, async);
             CHECK_NOTHROW(logger.info("line"));
         }
         reported = capture.finish();
@@ -652,7 +661,7 @@ TEST_CASE("factories: discard_new keeps the oldest lines, where spdlog has it", 
     {
         jspdlog::async_options async;
         async.overflow = jspdlog::overflow_policy::discard_new;
-        CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, async), std::invalid_argument);
+        CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, {}, async), std::invalid_argument);
     }
 }
 
@@ -662,12 +671,12 @@ TEST_CASE("factories: make_async_logger rejects a null sink and a queue size spd
     CHECK_THROWS_AS(jspdlog::make_async_logger("app", {sink, nullptr}), std::invalid_argument);
     jspdlog::async_options async;
     async.queue_size = 0;
-    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {sink}, async), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {sink}, {}, async), std::invalid_argument);
 #if JSPDLOG_SPDLOG_V2
     async.queue_size = spdlog::sinks::async_sink::max_queue_size;
-    CHECK_NOTHROW(jspdlog::make_async_logger("app", {sink}, async));
+    CHECK_NOTHROW(jspdlog::make_async_logger("app", {sink}, {}, async));
     async.queue_size = spdlog::sinks::async_sink::max_queue_size + 1;
-    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {sink}, async), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_async_logger("app", {sink}, {}, async), std::invalid_argument);
 #endif
 }
 
@@ -680,7 +689,7 @@ TEST_CASE("factories: the last copy of an async logger may go away on any thread
     {
         jspdlog::async_options async;
         async.queue_size = 16;
-        const auto root = jspdlog::make_async_logger("app", {sink}, async, deterministic_options());
+        const auto root = jspdlog::make_async_logger("app", {sink}, deterministic_options(), async);
         for (int t = 0; t < THREADS; ++t)
         {
             // Each thread holds the only copies but this one, which goes away first, so a logging thread joins the
@@ -725,7 +734,7 @@ TEST_CASE("factories: a clone of an async logger's spdlog::logger", "[factories]
     {
         stderr_capture capture;
         {
-            const auto logger = jspdlog::make_async_logger("app", {sink}, {}, deterministic_options());
+            const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options());
             clone = logger.spdlog_logger()->clone("clone");
         }
         CHECK_NOTHROW(clone->info("after the logger"));

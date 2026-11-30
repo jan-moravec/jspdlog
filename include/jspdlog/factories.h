@@ -5,11 +5,12 @@
  *
  * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog and
  * no default logger or global thread pool is used, so everything lives exactly as long as the logger and its copies.
- * Unless told otherwise, a factory's logger reports its errors as JSON lines on standard error, with the keys of its
- * json_options. make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of one thread with
- * spdlog v1 and an async_sink with spdlog v2. The last copy of that logger writes what is queued and stops the thread.
- * Like the constructors of json_logger, every factory throws std::invalid_argument when its json_options would write a
- * key twice or hold a key that escaping would change.
+ * Each takes the json_options right after the arguments of its sink, and its factory_options last, as async_options for
+ * make_async_logger. Unless told otherwise, a factory's logger reports its errors as JSON lines on standard error, with
+ * the keys of its json_options. make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of
+ * one thread with spdlog v1 and an async_sink with spdlog v2. The last copy of that logger writes what is queued and
+ * stops the thread. Like the constructors of json_logger, every factory throws std::invalid_argument when its
+ * json_options would write a key twice or hold a key that escaping would change.
  *
  * @code
  * #include <jspdlog/factories.h>
@@ -46,12 +47,13 @@
 namespace jspdlog
 {
 
-/** @brief Settings of the loggers made by the factories that write on the calling thread. */
+/** @brief Settings that every factory takes. */
 struct factory_options
 {
     /**
      * @brief Report the logger's errors, such as a failed write, as JSON lines on standard error through
-     * make_error_handler, with the keys of the logger's json_options. Otherwise spdlog's plain-text handler stays.
+     * make_error_handler, with the keys of the logger's json_options. For make_async_logger that covers the errors of
+     * the worker thread too. Otherwise spdlog's plain-text handler stays.
      */
     bool json_errors = true;
 };
@@ -216,19 +218,13 @@ namespace detail
 inline constexpr std::size_t DEFAULT_QUEUE_SIZE = 8192;
 } // namespace detail
 
-/** @brief Settings of the logger made by make_async_logger. */
-struct async_options
+/** @brief Settings of the logger made by make_async_logger: those of every factory, and its queue. */
+struct async_options : factory_options
 {
     /** @brief The number of lines the queue holds, at least 1. With spdlog v2 at most 250000, its limit. */
     std::size_t queue_size = detail::DEFAULT_QUEUE_SIZE;
     /** @brief What a call does when the queue is full. */
     overflow_policy overflow = overflow_policy::block;
-    /**
-     * @brief Report the logger's errors, from the worker thread and the calling thread, as JSON lines on standard error
-     * through make_error_handler, with the keys of the logger's json_options. Otherwise spdlog's plain-text handler
-     * stays.
-     */
-    bool json_errors = true;
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -300,14 +296,14 @@ struct owned_async_logger
  * auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("app.log", 10 * 1024 * 1024, 5);
  * jspdlog::async_options async;
  * async.overflow = jspdlog::overflow_policy::overrun_oldest;
- * const auto logger = jspdlog::make_async_logger("app", {sink}, async);
+ * const auto logger = jspdlog::make_async_logger("app", {sink}, {}, async);
  * @endcode
  */
 [[nodiscard]] inline json_logger make_async_logger(
     std::string name,
     std::vector<spdlog::sink_ptr> sinks,
-    const async_options &async = {},
-    const json_options &options = {}
+    const json_options &options = {},
+    const async_options &async = {}
 )
 {
     for (const spdlog::sink_ptr &sink : sinks)

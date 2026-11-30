@@ -28,7 +28,7 @@ int main()
     jspdlog::async_options async;
     async.overflow = jspdlog::overflow_policy::block;
     const auto background =
-        jspdlog::make_async_logger("worker", {std::make_shared<spdlog::sinks::stdout_sink_mt>()}, async);
+        jspdlog::make_async_logger("worker", {std::make_shared<spdlog::sinks::stdout_sink_mt>()}, {}, async);
     background.info({"queued", true}, "hello from the async path");
     return 0;
 }
