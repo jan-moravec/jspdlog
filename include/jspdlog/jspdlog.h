@@ -157,6 +157,15 @@
 #define JSPDLOG_HAS_RTTI 0
 #endif
 
+/** @brief Marks a function of a rare path, which is not inlined, so that it does not slow down its caller. */
+#ifdef __GNUC__
+#define JSPDLOG_DETAIL_COLD __attribute__((cold, noinline))
+#elif defined(_MSC_VER)
+#define JSPDLOG_DETAIL_COLD __declspec(noinline)
+#else
+#define JSPDLOG_DETAIL_COLD
+#endif
+
 #ifdef __cpp_consteval
 /** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
  */
@@ -859,6 +868,53 @@ inline std::size_t skip_string(std::string_view text, std::size_t at) noexcept
         }
     }
     return std::string_view::npos;
+}
+
+/**
+ * @brief The longest start of a quoted JSON string that, closed with a quote, takes at most limit bytes, without
+ * splitting an escape sequence or a UTF-8 sequence. It includes the opening quote and not the closing one. The string
+ * is one that jspdlog escaped, so it is valid UTF-8 and every backslash starts an escape. limit is at least 2.
+ */
+inline std::string_view json_string_prefix(std::string_view quoted, std::size_t limit) noexcept
+{
+    static constexpr std::size_t UNICODE_ESCAPE_SIZE = 6; // a backslash, u and four hex digits
+    static constexpr unsigned TWO_BYTE_LEAD = 0xC0U;
+    static constexpr unsigned THREE_BYTE_LEAD = 0xE0U;
+    static constexpr unsigned FOUR_BYTE_LEAD = 0xF0U;
+    const std::size_t end = quoted.size() - 1; // the closing quote
+    if (quoted.size() <= limit)
+    {
+        return quoted.substr(0, end);
+    }
+    // The string is longer than limit, so the loop stops before the closing quote, and at + 1 is always in it.
+    std::size_t at = 1;
+    for (;;)
+    {
+        const unsigned c = static_cast<unsigned char>(quoted[at]);
+        std::size_t step = 1;
+        if (c == '\\')
+        {
+            step = quoted[at + 1] == 'u' ? UNICODE_ESCAPE_SIZE : 2;
+        }
+        else if (c >= FOUR_BYTE_LEAD)
+        {
+            step = 4;
+        }
+        else if (c >= THREE_BYTE_LEAD)
+        {
+            step = 3;
+        }
+        else if (c >= TWO_BYTE_LEAD)
+        {
+            step = 2;
+        }
+        if (at + step + 1 > limit)
+        {
+            break;
+        }
+        at += step;
+    }
+    return quoted.substr(0, at);
 }
 
 /**
@@ -3020,10 +3076,11 @@ void json_writer::value(const T &v)
  * duplicates when the formatter is created.
  *
  * The key members control the header fields, which always appear in this order: timestamp, logger, level, severity,
- * process, thread, source. They are followed by the static_fields, the fields and then the message. A string renames a
- * field and an empty optional leaves it out. A key is written as it is given, so it must not hold a quote, a backslash,
- * a control character or invalid UTF-8; the formatter rejects such a key. With every optional field left out and no
- * static fields, a line holds only the fields and the message.
+ * process, thread, source. They are followed by the static_fields, the fields and then the message. With max_line_size,
+ * a line that is too long also has truncated_key after the static fields. A string renames a field and an empty
+ * optional leaves it out. A key is written as it is given, so it must not hold a quote, a backslash, a control
+ * character or invalid UTF-8; the formatter rejects such a key. With every optional field left out and no static
+ * fields, a line that is not cut holds only the fields and the message.
  */
 struct json_options
 {
@@ -3106,12 +3163,27 @@ struct json_options
     std::optional<std::string> eol;
 
     /**
+     * @brief The longest line in bytes, without the line terminator. An empty optional, the default, sets no limit.
+     *
+     * A longer line is written again in short form: the header fields, the static fields, truncated_key with the size
+     * the line would have had, and then what still fits. The message comes first, whole or cut at a character boundary,
+     * then the exception of the call and then each field in its order, each of them whole or not at all; they are
+     * written in the usual order. A limit below the size of the header fields, the static fields and that marker gives
+     * a line with just those. Set it below what the log pipeline accepts, such as the 16 KiB at which Docker splits
+     * lines.
+     */
+    std::optional<std::size_t> max_line_size;
+
+    /** @brief Key of the size that a line cut by max_line_size would have had. A reserved key when the limit is set. */
+    std::string truncated_key = "truncated";
+
+    /**
      * @brief Fields that the formatter writes in every line, after the header fields: also in lines of loggers that
      * jspdlog does not wrap and in error reports made with these options.
      *
      * Use them for what belongs to the deployment and not to a request, such as ecs.version, service.name or host.name.
      * Their keys are reserved keys, so a field of a line must not repeat one, and none may be a header, source, message
-     * or error key.
+     * or error key, or the truncated key when max_line_size is set.
      *
      * @code
      * auto options = jspdlog::presets::ecs();
@@ -3180,6 +3252,7 @@ inline void validate(const json_options &o)
         flat ? &o.source_function_key : nullptr,
         &o.message_key,
         &o.error_key,
+        o.max_line_size ? &o.truncated_key : nullptr,
     };
     const auto require_plain = [](const std::string *key) {
         if (key != nullptr && !is_plain_key(*key))
@@ -3231,8 +3304,8 @@ inline void validate(const json_options &o)
 
 /**
  * @brief The keys a field must not have in a line of a sink with these options, in the order of the line: the enabled
- * header keys, the source key or the three call site keys with source_flat, the keys of the static fields and the
- * message key. It does not validate the options; a json_formatter does.
+ * header keys, the source key or the three call site keys with source_flat, the keys of the static fields, the
+ * truncated key when max_line_size is set and the message key. It does not validate the options; a json_formatter does.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
@@ -3272,6 +3345,10 @@ inline void validate(const json_options &o)
         add_enabled(options.source_key);
     }
     detail::writer_access::append_keys(options.static_fields, keys);
+    if (options.max_line_size)
+    {
+        keys.push_back(options.truncated_key);
+    }
     keys.push_back(options.message_key);
     return keys;
 }
@@ -3284,7 +3361,8 @@ inline void validate(const json_options &o)
  * payload written by a json_logger is split into fields, the exception of an exception call and the message. The
  * exception becomes an object under the error key of these options, with their names for its members, after the
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
- * into the message field, so the line is valid JSON whoever logged it.
+ * into the message field, so the line is valid JSON whoever logged it. A line longer than max_line_size is written in
+ * short form, as json_options::max_line_size describes, and is valid JSON too.
  *
  * Debug builds check through JSPDLOG_ASSERT that no key appears twice in a line: no field repeats another field, one of
  * the reserved_keys of these options, or the error key in a line with the exception of an exception call.
@@ -3306,9 +3384,9 @@ class json_formatter final : public spdlog::formatter
 public:
     /**
      * @brief Creates a formatter for the given options. Throws std::invalid_argument when they would write a key twice,
-     * among the header, source, message and error keys and those of the static fields, among the call site object's
-     * keys, or among the exception object's keys, or hold a key that is not written as it is given: one with a quote, a
-     * backslash, a control character or invalid UTF-8.
+     * among the header, source, message and error keys, the truncated key when max_line_size is set and those of the
+     * static fields, among the call site object's keys, or among the exception object's keys, or hold a key that is not
+     * written as it is given: one with a quote, a backslash, a control character or invalid UTF-8.
      */
     explicit json_formatter(json_options options = {})
         : json_formatter(std::move(options), detail::process_token())
@@ -3318,6 +3396,7 @@ public:
     /** @brief Appends one line, ending in the configured line terminator, to dest. */
     void format(const spdlog::details::log_msg &msg, spdlog::memory_buf_t &dest) override
     {
+        const std::size_t line_start = dest.size();
         bool first = true;
         const auto key = [&](const std::string &quoted_key_colon) {
             if (!first)
@@ -3385,6 +3464,8 @@ public:
             detail::append(dest, fields);
         };
         append_fields(detail::writer_access::text(opts_.static_fields));
+        const std::size_t header_end = dest.size();
+        const bool header_empty = first;
 
         const std::string_view payload = detail::view(msg.payload);
         const detail::parsed_payload parsed = detail::parse_payload(payload, token_);
@@ -3426,6 +3507,10 @@ public:
             detail::append_json_quoted(dest, payload);
         }
         dest.push_back('}');
+        if (dest.size() - line_start > max_line_size_)
+        {
+            shrink_line_(dest, line_start, header_end, header_empty, parsed, payload);
+        }
         detail::append(dest, eol_);
     }
 
@@ -3443,6 +3528,7 @@ private:
         : opts_(std::move(options)),
           token_(token),
           eol_(opts_.eol.value_or(spdlog::details::os::default_eol)),
+          max_line_size_(opts_.max_line_size.value_or(std::numeric_limits<std::size_t>::max())),
           message_key_(quote_key_(opts_.message_key))
     {
         detail::validate(opts_);
@@ -3463,6 +3549,7 @@ private:
         error_type_key_ = quote_key_(opts_.error_type_key);
         error_message_key_ = quote_key_(opts_.error_message_key);
         error_cause_key_ = quote_key_(opts_.error_cause_key);
+        truncated_key_ = quote_key_(opts_.truncated_key);
         for (const std::string &key : reserved_keys(opts_))
         {
             reserved_.push_back('"' + key + '"');
@@ -3546,6 +3633,87 @@ private:
         {
             dest.push_back('}');
         }
+    }
+
+    /**
+     * @brief Writes again, in short form, a line longer than max_line_size, as json_options::max_line_size describes.
+     * dest holds the line from line_start on; its header and static fields end at header_end, and header_empty says
+     * that they wrote nothing.
+     */
+    JSPDLOG_DETAIL_COLD void shrink_line_(
+        spdlog::memory_buf_t &dest,
+        std::size_t line_start,
+        std::size_t header_end,
+        bool header_empty,
+        const detail::parsed_payload &parsed,
+        std::string_view payload
+    ) const
+    {
+        const std::size_t original = dest.size() - line_start;
+        dest.resize(header_end);
+        if (!header_empty)
+        {
+            dest.push_back(',');
+        }
+        detail::append(dest, truncated_key_);
+        detail::append_int(dest, original);
+        // What is left for the message, the exception and the fields, the closing brace counted.
+        const std::size_t used = dest.size() - line_start + 1;
+        std::size_t room = used < max_line_size_ ? max_line_size_ - used : 0;
+
+        // The message is chosen first: whole, or as much of it as fits. A foreign payload is the message.
+        spdlog::memory_buf_t foreign;
+        std::string_view message = parsed.message;
+        if (!parsed.ours)
+        {
+            detail::append_json_quoted(foreign, payload);
+            message = std::string_view{foreign.data(), foreign.size()};
+        }
+        const std::size_t message_key_size = 1 + message_key_.size(); // the comma, the quoted key and the colon
+        std::string_view message_start;                               // the quoted message without its closing quote
+        if (!message.empty() && room >= message_key_size + 2)
+        {
+            message_start = detail::json_string_prefix(message, room - message_key_size);
+            room -= message_key_size + message_start.size() + 1;
+        }
+
+        // Then the exception of the call, whole or not at all.
+        spdlog::memory_buf_t exception;
+        if (!parsed.exception.empty())
+        {
+            exception.push_back(',');
+            detail::append(exception, error_key_);
+            append_exception_(exception, parsed.exception);
+            if (exception.size() <= room)
+            {
+                room -= exception.size();
+            }
+            else
+            {
+                exception.clear();
+            }
+        }
+
+        // Then each field that still fits, in its order.
+        std::string_view rest = parsed.fields;
+        detail::field_entry entry;
+        while (detail::next_field(rest, entry))
+        {
+            if (entry.text.size() <= room)
+            {
+                detail::append(dest, entry.text);
+                room -= entry.text.size();
+            }
+        }
+        detail::append(dest, std::string_view{exception.data(), exception.size()});
+        if (!message_start.empty())
+        {
+            dest.push_back(',');
+            detail::append(dest, message_key_);
+            detail::append(dest, message_start);
+            dest.push_back('"');
+        }
+        dest.push_back('}');
     }
 
     /**
@@ -3666,6 +3834,8 @@ private:
     detail::payload_token token_;
     /** @brief The line terminator. */
     std::string eol_;
+    /** @brief The longest line, without the terminator; the largest size_t when there is no limit. */
+    std::size_t max_line_size_;
     /** @brief The message key, quoted and followed by a colon. */
     std::string message_key_;
     /** @brief The header keys, quoted and followed by a colon. Empty for keys that are left out. */
@@ -3674,6 +3844,8 @@ private:
     std::string source_file_key_, source_line_key_, source_function_key_;
     /** @brief The keys of the exception of a call, quoted and followed by a colon. */
     std::string error_key_, error_type_key_, error_message_key_, error_cause_key_;
+    /** @brief The truncated key, quoted and followed by a colon. */
+    std::string truncated_key_;
     /**
      * @brief The keys of reserved_keys in quotes, which debug builds look for in the fields of a line. Stored in every
      * build, so the layout does not depend on NDEBUG.
@@ -5179,7 +5351,8 @@ struct error_report_options
      * make_error_handler throws std::invalid_argument when it is one of the reserved_keys of format, or when it is not
      * written as it is given, which keeps the line written to stream free of duplicates. It cannot see the options of a
      * sink. A debug build reports a key that is reserved there through the check that a json_formatter makes of every
-     * line.
+     * line. A report that a max_line_size cuts keeps its message before this field, so a long one can leave the number
+     * out.
      */
     std::string dropped_key = "dropped";
 };

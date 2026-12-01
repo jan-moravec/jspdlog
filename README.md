@@ -331,12 +331,12 @@ logger.info({"card", jspdlog::masked(card, 4)}, "charged");      // "card":"****
 #### Reserved keys
 
 A line has reserved keys: the enabled header keys, the source key (or the three call site keys with `source_flat`), the
-keys of the sink's [static fields](#configuring-the-line), the message key and, in a line with the exception of an
-[exception call](#exceptions), the error key. A field with a reserved key writes the key twice. Avoiding that is up to
-you: release builds write the line as it is, and debug builds report it through `JSPDLOG_ASSERT` when the line is
-written, against the keys of each sink that writes it, so `with()` itself reports nothing. The same check reports a
-key that a line repeats, such as a field of a call with a bound key. `JSPDLOG_ASSERT` defaults to `assert`; define it
-before including jspdlog to use your own handler.
+keys of the sink's [static fields](#configuring-the-line), the truncated key when [`max_line_size`](#long-lines) is set,
+the message key and, in a line with the exception of an [exception call](#exceptions), the error key. A field with a
+reserved key writes the key twice. Avoiding that is up to you: release builds write the line as it is, and debug builds
+report it through `JSPDLOG_ASSERT` when the line is written, against the keys of each sink that writes it, so `with()`
+itself reports nothing. The same check reports a key that a line repeats, such as a field of a call with a bound key.
+`JSPDLOG_ASSERT` defaults to `assert`; define it before including jspdlog to use your own handler.
 
 There are two ways to check your keys:
 
@@ -721,7 +721,7 @@ jspdlog::json_logger logger("app", sink, opts);
 The header fields always come in the order timestamp, logger, level, severity, process, thread, source. A line reads:
 header fields, the call site included, then the static fields, the bound fields, the fields of the call, the exception
 of an exception call and the message. With all header fields removed and no static fields, a line holds only the fields,
-the exception and the message, or `{}`.
+the exception and the message, or `{}`; a [line that was cut](#long-lines) has its size before them.
 
 **Static fields.** `static_fields` is a `jspdlog::fields` object that the formatter of a sink writes in every line:
 lines of a json_logger, lines of loggers that jspdlog does not wrap, and error reports made with these options. Use it
@@ -735,8 +735,9 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 // {"@timestamp":"...","log.logger":"app",...,"ecs.version":"8.11.0","service.name":"checkout","message":"..."}
 ```
 
-Their keys are [reserved keys](#reserved-keys), and they must differ from the header, source, message and error keys,
-which creating the formatter checks. The text is serialized once, when the fields are built, so a line only copies it.
+Their keys are [reserved keys](#reserved-keys), and they must differ from the header, source, message and error keys
+and, with a line size limit, the truncated key, which creating the formatter checks. The text is serialized once, when
+the fields are built, so a line only copies it.
 
 **Keys.** These options name things in a line. They all belong to the [sink](#options-belong-to-sinks) that writes it.
 
@@ -750,13 +751,17 @@ which creating the formatter checks. The text is serialized once, when the field
 | `message_key`                                               | `message`                      | the message                                           |
 | `error_key`                                                 | `error`                        | the exception of an [exception call](#exceptions)     |
 | `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of that exception's object                |
+| `truncated_key`                                             | `truncated`                    | the size of a [line that was cut](#long-lines)        |
+
+`max_line_size`, off by default, is the longest line in bytes without the line ending: see [Long lines](#long-lines).
 
 No two keys of one JSON object may be equal. Creating a formatter checks that, so the `json_logger` constructors,
 `adopt`, `install_json_formatter`, the factories and `make_error_handler` all throw `std::invalid_argument`, such as
 `jspdlog: json_options key "logger" is used twice`. Checked are:
 
 - the keys of the line: the enabled header keys, `source_key` (or the three call site keys with `source_flat`) when the
-  call site is on, the keys of `static_fields`, `message_key` and `error_key`;
+  call site is on, the keys of `static_fields`, `message_key`, `error_key` and, when `max_line_size` is set,
+  `truncated_key`;
 - the three call site keys, when they are members of the call site object;
 - `error_type_key`, `error_message_key` and `error_cause_key`;
 - every key is written as it is given: a key with a quote, a backslash, a control character or invalid UTF-8 is
@@ -794,6 +799,29 @@ has no zone.
 An RFC 3339 timestamp outside the years 0000 to 9999 is `null`; only a time that the caller passes to spdlog can be
 that far away. If the C library cannot give the local time of a line, as on Windows before 1970, it is written in UTC
 with `Z`.
+
+#### Long lines
+
+Log pipelines split or reject long lines: Docker splits lines longer than 16 KiB, journald at 48 KiB by default, and
+Cloud Logging and CloudWatch reject entries over 256 KB and 1 MB. A split line is not JSON. Set `max_line_size` below
+the limit of yours:
+
+```cpp
+auto options = jspdlog::presets::gcp();
+options.max_line_size = 16 * 1024 - 1;  // Docker: 16 KiB with the line feed
+```
+
+A longer line keeps its header and static fields, gets `"truncated":<size it would have had>`, and then keeps what
+fits: the message first (cut at a character boundary), then the exception, then each field in order. The exception and
+each field are kept whole or left out, and what is kept stands in the usual order:
+
+```cpp
+// a logger named app, with max_line_size = 80 and no timestamp, process or thread
+logger.info({"a", 1, "big", std::string(200, 'x')}, "m");
+// {"logger":"app","level":"info","truncated":260,"a":1,"message":"m"}
+```
+
+A long error report keeps its message first too, so it can lose its `dropped` count.
 
 ### Schema presets
 
@@ -1366,6 +1394,8 @@ struct json_options {  // applied by the json_formatter of a sink
     timestamp_format timestamp_style = timestamp_format::rfc3339_millis;  // or _micros, _nanos, epoch_millis
     spdlog::pattern_time_type time_type = spdlog::pattern_time_type::local;
     std::optional<std::string> eol;  // nullopt: spdlog's default
+    std::optional<std::size_t> max_line_size;  // longest line in bytes without the terminator; nullopt: no limit
+    std::string truncated_key = "truncated";   // the size a cut line would have had; reserved when the limit is set
     fields static_fields;            // written in every line, after the header fields; their keys are reserved
 };
 
@@ -1539,6 +1569,9 @@ Every line written by a `json_formatter` is one valid JSON object and valid UTF-
 - a `long double` beyond the range of `double`: it is a valid JSON number, but many parsers cannot read it;
 - a `json_logger` and a formatter of another module on one sink, where each module has its own copy of the header: the
   line stays valid JSON, but the fields appear inside the message (see [Libraries and modules](#libraries-and-modules)).
+
+With [`max_line_size`](#long-lines), every line is at most that long, unless the header and static fields alone, with
+the truncated size, are longer.
 
 The message is a single formatted string, and the call site is written only when `source_key` is set and the message
 has one: `json_logger` calls always record it, and for other loggers spdlog's macros and `logger->log(source_loc, ...)`

@@ -1,7 +1,8 @@
 // Target 3: logger_line. Fuzzes everything a user configures: the logger name, every header key, the message key, the
 // time type, the line terminator and the message, on top of the defaults or of one of the schema presets, which add
 // their level names, timestamp style and flat call site. With the top bit of the preset byte set, static fields are
-// fuzzed too, which every line must have. The option keys are made plain, as the options require, and one with a quote
+// fuzzed too, which every line must have. With bit 0x40 of the preset byte set, the lines have a size limit, and a line
+// that is cut must say so and keep to it. The option keys are made plain, as the options require, and one with a quote
 // must be rejected. Percent signs in keys and names, and quotes and control bytes in names, must never change the shape
 // of the line. The message is also read as a traceparent header: one that parses must be written back by trace_fields
 // with the same hex. The logger name is too short to hold one. With the top flag bit set, a time anywhere in the range
@@ -83,10 +84,46 @@ void check_traceparent(std::string_view text)
     FUZZ_CHECK(jspdlog::trace_fields(*ctx).to_json() == expected);
 }
 
+// Whether the line was cut. A line that was not is within the limit, if there is one. A cut line gives a size larger
+// than the limit, and is within it unless it holds nothing but the header keys, the static fields and that size.
+bool check_limit(
+    const ojson &parsed,
+    std::string_view line,
+    std::string_view eol,
+    const jspdlog::json_options &options,
+    const std::set<std::string> &header_keys
+)
+{
+    if (!options.max_line_size)
+    {
+        return false;
+    }
+    const std::size_t size = fuzz::strip_eol(line, eol).size();
+    if (!parsed.contains(options.truncated_key))
+    {
+        FUZZ_CHECK(size <= *options.max_line_size);
+        return false;
+    }
+    const ojson &original = parsed.at(options.truncated_key);
+    FUZZ_CHECK(original.is_number_unsigned() && original.get<std::size_t>() > *options.max_line_size);
+    if (size > *options.max_line_size)
+    {
+        for (const std::string &key : fuzz::keys_of(parsed))
+        {
+            FUZZ_CHECK(key == options.truncated_key || header_keys.count(key) != 0);
+        }
+    }
+    return true;
+}
+
 // A message logged with a time of the caller's choosing, as spdlog allows, has a valid timestamp: epoch milliseconds,
 // or the RFC 3339 string of the model, or null for a year that RFC 3339 cannot write.
 void check_time(
-    const jspdlog::json_options &options, std::string_view timestamp_key, std::string_view eol, std::int64_t wanted
+    const jspdlog::json_options &options,
+    const std::set<std::string> &header_keys,
+    std::string_view timestamp_key,
+    std::string_view eol,
+    std::int64_t wanted
 )
 {
     using clock = spdlog::log_clock;
@@ -102,6 +139,7 @@ void check_time(
     formatter.format(msg, buf);
     const std::string_view line{buf.data(), buf.size()};
     const ojson parsed = fuzz::parse_line(line, eol);
+    check_limit(parsed, line, eol, options, header_keys);
     const ojson &ts = parsed.at(fuzz::written_text(timestamp_key));
 
     if (options.timestamp_style == jspdlog::timestamp_format::epoch_millis)
@@ -156,6 +194,7 @@ void check_exception(
     const fuzz::harness &h,
     const jspdlog::json_options &options,
     const std::vector<static_field> &sink_fields,
+    const std::set<std::string> &header_keys,
     std::string_view eol
 )
 {
@@ -178,6 +217,12 @@ void check_exception(
     FUZZ_CHECK(h.sink->lines.size() == 1);
     const ojson parsed = fuzz::parse_line(h.sink->lines.front(), eol);
     check_static_fields(parsed, sink_fields);
+    // A cut line has the whole exception or none of it.
+    if (check_limit(parsed, h.sink->lines.front(), eol, options, header_keys) &&
+        !parsed.contains(fuzz::written_text(options.error_key)))
+    {
+        return;
+    }
     const ojson &error = parsed.at(fuzz::written_text(options.error_key));
     const std::string type = fuzz::written_text(options.error_type_key);
     const std::string message = fuzz::written_text(options.error_message_key);
@@ -204,6 +249,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     // The formatter rejects a key that escaping would change and two equal keys. So make the keys of the line plain and
     // distinct.
     std::set<std::string> used{options.error_key};
+    const bool limited = (preset & 0x40U) != 0;
+    if (limited)
+    {
+        used.insert(options.truncated_key);
+    }
     if (options.source_flat)
     {
         used.insert(options.source_file_key);
@@ -251,6 +301,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
             sink_fields.push_back(std::move(field));
         }
     }
+    if (limited)
+    {
+        options.max_line_size = 32U + (r.byte() * 4U);
+    }
     const bool utc = (flags & 0x40U) != 0;
     const std::string_view eol = eol_for(eol_choice);
     const bool timed = (flags & 0x80U) != 0;
@@ -280,20 +334,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     {
         return 0;
     }
-    if (timed && timestamp.enabled)
-    {
-        check_time(options, timestamp.key, eol, seconds);
-    }
-
-    const fuzz::harness h(name, options);
-    h.logger.info(message);
-
-    FUZZ_CHECK(h.sink->lines.size() == 1);
-    const std::string &line = h.sink->lines.front();
-
-    const ojson parsed = fuzz::parse_line(line, eol);
-
-    // Every enabled key is present, in the documented order, and nothing else is.
+    // The keys of the header, in the documented order, and then those of the static fields.
     std::vector<std::string> expected_keys;
     for (const header_key *k : {&timestamp, &logger, &level, &process, &thread, &source})
     {
@@ -314,7 +355,32 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     {
         expected_keys.push_back(fuzz::written_text(field.key));
     }
-    expected_keys.push_back(fuzz::written_text(message_key.key));
+    const std::set<std::string> header_keys(expected_keys.begin(), expected_keys.end());
+    if (timed && timestamp.enabled)
+    {
+        check_time(options, header_keys, timestamp.key, eol, seconds);
+    }
+
+    const fuzz::harness h(name, options);
+    h.logger.info(message);
+
+    FUZZ_CHECK(h.sink->lines.size() == 1);
+    const std::string &line = h.sink->lines.front();
+
+    const ojson parsed = fuzz::parse_line(line, eol);
+
+    // Every enabled key is present, in the documented order, and nothing else is. A cut line has the size it would have
+    // had after the static fields, and its message only if some of it fits.
+    const bool cut = check_limit(parsed, line, eol, options, header_keys);
+    const bool has_message = !cut || parsed.contains(fuzz::written_text(message_key.key));
+    if (cut)
+    {
+        expected_keys.push_back(options.truncated_key);
+    }
+    if (has_message)
+    {
+        expected_keys.push_back(fuzz::written_text(message_key.key));
+    }
     FUZZ_CHECK(fuzz::keys_of(parsed) == expected_keys);
     check_static_fields(parsed, sink_fields);
 
@@ -367,13 +433,21 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         FUZZ_CHECK(src.at(file_key).get<std::string>().find_first_of("/\\") == std::string::npos);
         FUZZ_CHECK(src.at(line_key).is_number_integer());
     }
-    FUZZ_CHECK(parsed.at(fuzz::written_text(message_key.key)) == ojson(fuzz::written_text(message)));
+    if (has_message)
+    {
+        // A cut message is the start of the whole one.
+        const std::string whole = fuzz::written_text(message);
+        const std::string written = parsed.at(fuzz::written_text(message_key.key)).get<std::string>();
+        FUZZ_CHECK(cut ? whole.compare(0, written.size(), written) == 0 : written == whole);
+    }
     // A line of a logger that jspdlog does not wrap has them too.
     h.sink->lines.clear();
     h.logger.spdlog_logger()->info("plain");
     FUZZ_CHECK(h.sink->lines.size() == 1);
-    check_static_fields(fuzz::parse_line(h.sink->lines.front(), eol), sink_fields);
-    check_exception(h, options, sink_fields, eol);
+    const ojson plain = fuzz::parse_line(h.sink->lines.front(), eol);
+    check_static_fields(plain, sink_fields);
+    check_limit(plain, h.sink->lines.front(), eol, options, header_keys);
+    check_exception(h, options, sink_fields, header_keys, eol);
     // A key with a quote is rejected.
     {
         jspdlog::json_options bad = fuzz::deterministic_options();

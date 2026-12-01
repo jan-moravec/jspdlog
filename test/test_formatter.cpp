@@ -564,6 +564,205 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
     }
 }
 
+TEST_CASE("formatter: a line longer than max_line_size is written in short form", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.max_line_size = 80;
+    const fixture f("t", opts);
+
+    SECTION("a short line is untouched")
+    {
+        f.logger.info({"a", 1}, "short");
+        CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"message":"short"})");
+    }
+    SECTION("a line of exactly the limit is untouched, and one byte more is not")
+    {
+        // The line without its message text is 42 bytes, and the terminator does not count.
+        f.logger.info(std::string(38, 'x'));
+        const std::string whole = R"({"logger":"t","level":"info","message":")" + std::string(38, 'x') + R"("})";
+        CHECK(f.last() == whole);
+        CHECK(f.last().size() == 80U);
+        f.logger.info(std::string(39, 'x'));
+        const std::string cut =
+            R"({"logger":"t","level":"info","truncated":81,"message":")" + std::string(23, 'x') + R"("})";
+        CHECK(f.last() == cut);
+    }
+    SECTION("a field that does not fit goes, the others stay")
+    {
+        f.logger.info({"a", 1, "big", std::string(200, 'x')}, "m");
+        CHECK(f.last() == R"({"logger":"t","level":"info","truncated":258,"a":1,"message":"m"})");
+    }
+    SECTION("a field after one that did not fit is kept")
+    {
+        f.logger.info({"big", std::string(200, 'x'), "b", 2}, "m");
+        CHECK(f.last() == R"({"logger":"t","level":"info","truncated":258,"b":2,"message":"m"})");
+    }
+    SECTION("a long message is cut to fit exactly")
+    {
+        f.logger.info(std::string(100, 'x'));
+        const std::string expected =
+            R"({"logger":"t","level":"info","truncated":142,"message":")" + std::string(22, 'x') + R"("})";
+        CHECK(f.last() == expected);
+        CHECK(f.last().size() == 80U);
+    }
+    SECTION("a message is cut at a character boundary")
+    {
+        std::string text = "a";
+        for (int i = 0; i < 50; ++i)
+        {
+            text += "\xC3\xA9";
+        }
+        f.logger.info(text);
+        std::string kept = "a";
+        for (int i = 0; i < 10; ++i)
+        {
+            kept += "\xC3\xA9";
+        }
+        CHECK(f.last() == R"({"logger":"t","level":"info","truncated":143,"message":")" + kept + R"("})");
+    }
+    SECTION("a character of three or four bytes is not split")
+    {
+        for (const std::string character : {"\xE2\x82\xAC", "\xF0\x9F\x98\x80"})
+        {
+            std::string text;
+            for (int i = 0; i < 40; ++i)
+            {
+                text += character;
+            }
+            f.logger.info(text);
+            // 22 bytes are left between the quotes of the message.
+            std::string kept;
+            while (kept.size() + character.size() <= 22U)
+            {
+                kept += character;
+            }
+            const std::string end = R"(,"message":")" + kept + R"("})";
+            REQUIRE(f.last().size() >= end.size());
+            CHECK(f.last().substr(f.last().size() - end.size()) == end);
+        }
+    }
+    SECTION("a message is cut between escape sequences")
+    {
+        f.logger.info(std::string(30, '\n'));
+        std::string kept;
+        for (int i = 0; i < 11; ++i)
+        {
+            kept += "\\n";
+        }
+        CHECK(f.last() == R"({"logger":"t","level":"info","truncated":102,"message":")" + kept + R"("})");
+    }
+    SECTION("an escape sequence of six bytes is not split")
+    {
+        f.logger.info(std::string(20, '\x01'));
+        std::string kept;
+        for (int i = 0; i < 3; ++i)
+        {
+            kept += "\\u0001";
+        }
+        CHECK(f.last() == R"({"logger":"t","level":"info","truncated":162,"message":")" + kept + R"("})");
+    }
+    SECTION("a payload from outside jspdlog is cut like a message")
+    {
+        f.logger.spdlog_logger()->info(std::string(100, 'y'));
+        CHECK(f.last().size() == 80U);
+        CHECK(f.last().rfind(R"({"logger":"t","level":"info","truncated":142,"message":"yyy)", 0) == 0);
+    }
+}
+
+TEST_CASE("formatter: only the line is cut, not what the buffer already holds", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.max_line_size = 60;
+    jspdlog::json_formatter formatter(opts);
+    const std::string text(100, 'x');
+    const spdlog::details::log_msg msg("t", jspdlog::level::info, text);
+    spdlog::memory_buf_t buf;
+    formatter.format(msg, buf);
+    const std::string line(buf.data(), buf.size());
+    CHECK(line.size() == 61U); // the limit and the line feed
+    formatter.format(msg, buf);
+    CHECK(std::string(buf.data(), buf.size()) == line + line);
+}
+
+TEST_CASE("formatter: a cut line without header fields starts with the marker", "[formatter]")
+{
+    jspdlog::json_options opts = deterministic_options();
+    opts.logger_key = std::nullopt;
+    opts.level_key = std::nullopt;
+    opts.max_line_size = 40;
+    const fixture f("t", opts);
+    f.logger.info({"a", 1, "big", std::string(200, 'x')}, "m");
+    CHECK(f.last() == R"({"truncated":230,"a":1,"message":"m"})");
+}
+
+TEST_CASE("formatter: a cut line without a message keeps the fields that fit", "[formatter]")
+{
+    auto opts = no_header_options();
+    opts.max_line_size = 30;
+    jspdlog::json_formatter formatter(opts);
+    const std::string fields = R"(,"a":1,"big":")" + std::string(50, 'x') + "\"";
+    CHECK(format_payload(formatter, payload_of(fields)) == "{\"truncated\":66,\"a\":1}\n");
+}
+
+TEST_CASE("formatter: a cut line is valid and within every limit that holds the header", "[formatter]")
+{
+    const std::string header_only = R"({"logger":"t","level":"error","truncated":)";
+    for (std::size_t limit = 0; limit <= 260; ++limit)
+    {
+        auto opts = deterministic_options();
+        opts.max_line_size = limit;
+        const fixture f("t", opts);
+        f.logger.error(
+            std::runtime_error("bo\"om"),
+            {"n", 1, "s", "a\nb\xC3\xA9", "list", std::vector<int>{1, 2, 3}},
+            "tab\t quote\" euro \xE2\x82\xAC control \x01 and some more text to cut"
+        );
+        const std::string line = f.last();
+        INFO("limit " << limit << ": " << line);
+        CHECK(test_support::is_single_json_object(line));
+        // Without room for anything else, the line is the header and the marker, with a size of three digits.
+        CHECK((line.size() <= limit || (line.rfind(header_only, 0) == 0 && line.size() == header_only.size() + 4)));
+    }
+}
+
+TEST_CASE("formatter: the exception of a call is kept before the fields when the line is cut", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.max_line_size = 120;
+    const fixture f("t", opts);
+    f.logger.error(std::runtime_error("boom"), {"big", std::string(200, 'x')}, "failed");
+    CHECK(
+        f.last() == R"({"logger":"t","level":"error","truncated":313,)"
+                    R"("error":{"type":"std::runtime_error","message":"boom"},"message":"failed"})"
+    );
+}
+
+TEST_CASE("formatter: a limit below the header keeps the header and the marker", "[formatter]")
+{
+    auto opts = deterministic_options();
+    opts.max_line_size = 10;
+    const fixture f("t", opts);
+    f.logger.info({"a", 1}, "message");
+    CHECK(f.last() == R"({"logger":"t","level":"info","truncated":55})");
+}
+
+TEST_CASE("formatter: the truncated key is reserved and checked when a limit is set", "[formatter]")
+{
+    auto opts = deterministic_options();
+    CHECK(jspdlog::reserved_keys(opts) == std::vector<std::string>{"logger", "level", "message"});
+    opts.max_line_size = 100;
+    CHECK(jspdlog::reserved_keys(opts) == std::vector<std::string>{"logger", "level", "truncated", "message"});
+    opts.truncated_key = "message";
+    CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    opts.truncated_key = "cut\"";
+    CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    opts.truncated_key = "version";
+    opts.static_fields = {"version", 1};
+    CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
+    opts.max_line_size = std::nullopt; // without a limit the key is not used
+    CHECK_NOTHROW(jspdlog::json_formatter(opts));
+}
+
 TEST_CASE("formatter: a key of the options that escaping would change is rejected", "[formatter]")
 {
     const auto rejected = [](const jspdlog::json_options &o) {

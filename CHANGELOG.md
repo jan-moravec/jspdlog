@@ -8,6 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `json_options::max_line_size` and `truncated_key`: a line longer than the limit is written in short form, with the
+  size it would have had, so it stays one valid JSON object below the limit of a log pipeline.
 - `json_logger::clone(name)`, a logger with another name and a level of its own that shares the sinks and bound fields,
   through `spdlog::logger::clone`. It is how another module, such as a DLL, gets a logger of its own.
 - A debug build reports through `JSPDLOG_ASSERT` a payload that matches the protocol in everything but its token, which
