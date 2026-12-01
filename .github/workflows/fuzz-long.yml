@@ -18,7 +18,7 @@ jobs:
   fuzz:
     uses: ./.github/workflows/fuzz.yml
     with:
-      seconds: ${{ inputs.seconds || 1800 }}
+      seconds: ${{ fromJSON(inputs.seconds || 1800) }}
 
   report:
     # One issue per failed weekly run. The crashing input is in the run's artifacts; add it to
