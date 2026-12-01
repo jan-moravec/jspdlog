@@ -158,7 +158,7 @@
 #endif
 
 /** @brief Marks a function of a rare path, which is not inlined, so that it does not slow down its caller. */
-#if defined(__GNUC__)
+#ifdef __GNUC__
 #define JSPDLOG_DETAIL_COLD __attribute__((cold, noinline))
 #elif defined(_MSC_VER)
 #define JSPDLOG_DETAIL_COLD __declspec(noinline)
