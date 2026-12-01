@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+A smaller and faster core: lines with per-call fields are 9 to 36 percent faster, the payload carries a version
+byte, json_writer writes straight into spdlog's buffer, and settings that bought little are gone. New: a line size
+limit for log pipelines that split or reject long lines.
+
 ### Added
 
 - `json_options::max_line_size`: a longer line is cut to fit, stays valid JSON and carries the size it would have had.
@@ -97,4 +103,5 @@ First release.
 [0.6.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.6.0
 [0.6.1]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.6.1
 [0.7.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.7.0
-[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.7.0...HEAD
+[0.8.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.8.0
+[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.8.0...HEAD
