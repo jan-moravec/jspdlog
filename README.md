@@ -52,7 +52,7 @@ Fetch jspdlog with CMake (see [Install](#install) for the other ways), make a lo
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.7.0)
+FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.8.0)
 FetchContent_MakeAvailable(jspdlog)
 target_link_libraries(my_app PRIVATE jspdlog::jspdlog)
 ```
