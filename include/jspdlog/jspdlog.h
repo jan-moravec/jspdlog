@@ -886,14 +886,15 @@ inline std::string_view json_string_prefix(std::string_view quoted, std::size_t 
     {
         return quoted.substr(0, end);
     }
+    // The string is longer than limit, so the loop stops before the closing quote, and at + 1 is always in it.
     std::size_t at = 1;
-    while (at < end)
+    for (;;)
     {
         const unsigned c = static_cast<unsigned char>(quoted[at]);
         std::size_t step = 1;
         if (c == '\\')
         {
-            step = at + 1 < end && quoted[at + 1] == 'u' ? UNICODE_ESCAPE_SIZE : 2;
+            step = quoted[at + 1] == 'u' ? UNICODE_ESCAPE_SIZE : 2;
         }
         else if (c >= FOUR_BYTE_LEAD)
         {

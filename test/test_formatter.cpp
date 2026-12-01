@@ -695,6 +695,15 @@ TEST_CASE("formatter: a cut line without header fields starts with the marker", 
     CHECK(f.last() == R"({"truncated":230,"a":1,"message":"m"})");
 }
 
+TEST_CASE("formatter: a cut line without a message keeps the fields that fit", "[formatter]")
+{
+    auto opts = no_header_options();
+    opts.max_line_size = 30;
+    jspdlog::json_formatter formatter(opts);
+    const std::string fields = R"(,"a":1,"big":")" + std::string(50, 'x') + "\"";
+    CHECK(format_payload(formatter, payload_of(fields)) == "{\"truncated\":66,\"a\":1}\n");
+}
+
 TEST_CASE("formatter: a cut line is valid and within every limit that holds the header", "[formatter]")
 {
     const std::string header_only = R"({"logger":"t","level":"error","truncated":)";
