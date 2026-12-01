@@ -36,20 +36,20 @@ endif()
 
 # --- Find spdlog --------------------------------------------------------------
 # The only dependency ({fmt} comes with it). Both spdlog v1.x (>= 1.12) and
-# v2.x are supported. An installed spdlog is preferred; otherwise
-# JSPDLOG_SPDLOG_GIT_TAG is fetched. The default pins a commit on spdlog's
-# untagged v2.x branch; pass e.g. -DJSPDLOG_SPDLOG_GIT_TAG=v1.17.0 for v1.
-set(JSPDLOG_SPDLOG_GIT_TAG
-    "d24088deaa441a79267df8ae3dbc567fbe2a5e03"
-    CACHE STRING
-    "spdlog tag/commit to fetch when no installed spdlog is found"
-)
-find_package(spdlog CONFIG QUIET)
-if(spdlog_FOUND)
-    if(spdlog_VERSION VERSION_LESS 1.12)
-        message(FATAL_ERROR "jspdlog requires spdlog >= 1.12, found ${spdlog_VERSION}")
-    endif()
-else()
+# v2.x are supported. In this order, jspdlog uses an spdlog::spdlog target that
+# the including project already has, an installed spdlog, or it fetches
+# JSPDLOG_SPDLOG_GIT_TAG. The default is the latest v1 release. spdlog v2 has
+# no release yet: the README names the v2.x commit that CI tests.
+set(JSPDLOG_SPDLOG_GIT_TAG "v1.17.0" CACHE STRING "spdlog tag/commit to fetch when the project has no spdlog")
+# A target of the including project, added with add_subdirectory or FetchContent, has no version here; the header
+# checks it at compile time.
+if(NOT TARGET spdlog::spdlog)
+    find_package(spdlog CONFIG QUIET)
+endif()
+if(spdlog_FOUND AND spdlog_VERSION VERSION_LESS 1.12)
+    message(FATAL_ERROR "jspdlog requires spdlog >= 1.12, found ${spdlog_VERSION}")
+endif()
+if(NOT TARGET spdlog::spdlog)
     include(FetchContent)
     FetchContent_Declare(
         spdlog

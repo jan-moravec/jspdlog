@@ -4939,7 +4939,11 @@ public:
 #endif
     }
 
-    /** @brief Sets the level below which calls are dropped, for every copy. */
+    /**
+     * @brief Sets the level below which calls are dropped, for every logger that shares this spdlog::logger: the
+     * copies, the children made with with() and the logger that this one was made from with with(). A logger made with
+     * clone has a level of its own.
+     */
     void set_level(level lvl)
     {
         if (logger_ != nullptr)
@@ -4969,7 +4973,10 @@ public:
         }
     }
 
-    /** @brief Flushes automatically after every line at this level or above. */
+    /**
+     * @brief Flushes automatically after every line at this level or above. Like set_level, it applies to every logger
+     * that shares the spdlog::logger.
+     */
     void flush_on(level lvl)
     {
         if (logger_ != nullptr)

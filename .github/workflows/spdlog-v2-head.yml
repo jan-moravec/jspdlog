@@ -1,7 +1,7 @@
 name: spdlog-v2-head
 
-# spdlog v2 has no tagged release, and the default build pins one commit of its v2.x branch. This builds and tests
-# against the head of that branch, weekly and on demand, so a change that breaks jspdlog is seen early.
+# spdlog v2 has no tagged release, and ci.yml tests one commit of its v2.x branch (SPDLOG_V2_COMMIT). This builds and
+# tests against the head of that branch, weekly and on demand, so a change that breaks jspdlog is seen early.
 on:
   schedule:
     - cron: "17 4 * * 1"

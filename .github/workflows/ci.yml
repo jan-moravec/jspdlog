@@ -19,6 +19,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # spdlog v2 has no release. The build-and-test rows with "spdlog: v2" use this commit of its v2.x branch, which the
+  # README names too; the spdlog-v2-head workflow tests the head of the branch.
+  SPDLOG_V2_COMMIT: d24088deaa441a79267df8ae3dbc567fbe2a5e03
+
 jobs:
   pre-commit:
     # Runs first so formatting and lint problems fail before the builds.
@@ -216,7 +221,7 @@ jobs:
     needs: pre-commit
     name: >-
       ${{ matrix.os }} / ${{ matrix.cxx }} / C++${{ matrix.std }} /
-      spdlog ${{ matrix.spdlog || 'v2.x' }}${{ matrix.std_format && ' + std::format' || '' }}
+      spdlog ${{ matrix.spdlog || 'default' }}${{ matrix.std_format && ' + std::format' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -234,10 +239,13 @@ jobs:
           # MSVC comes from the developer environment; cc/cxx are labels for the job name.
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 17}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 20}
-          # spdlog v1.x: the oldest supported release and the current one.
+          # The oldest supported spdlog release; the rows above use the default of CMakeLists.txt.
           - {os: ubuntu-22.04, cc: gcc-11, cxx: g++-11, std: 17, spdlog: v1.12.0}
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 20, spdlog: v1.17.0}
-          - {os: windows-latest, cc: msvc, cxx: msvc, std: 17, spdlog: v1.17.0}
+          # spdlog v2 at SPDLOG_V2_COMMIT, on each platform.
+          - {os: ubuntu-22.04, cc: gcc-11, cxx: g++-11, std: 17, spdlog: v2}
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 20, spdlog: v2}
+          - {os: macos-latest, cc: clang, cxx: clang++, std: 17, spdlog: v2}
+          - {os: windows-latest, cc: msvc, cxx: msvc, std: 17, spdlog: v2}
           # spdlog v1 with std::format instead of {fmt}, which needs C++20. spdlog v2 has no such mode.
           - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, spdlog: v1.17.0, std_format: true}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, spdlog: v1.17.0, std_format: true}
@@ -274,9 +282,10 @@ jobs:
         env:
           CC: ${{ runner.os != 'Windows' && matrix.cc || 'cl' }}
           CXX: ${{ runner.os != 'Windows' && matrix.cxx || 'cl' }}
-        run: >-
-          cmake --preset release -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG}
-          ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON}
+        run: |
+          if [ "$SPDLOG_TAG" = v2 ]; then SPDLOG_TAG="$SPDLOG_V2_COMMIT"; fi
+          cmake --preset release -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG} \
+            ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON}
 
       - name: Build
         run: cmake --build --preset release
@@ -338,6 +347,12 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/jspdlog-prefix"
           cmake --build build-smoke
           ./build-smoke/jspdlog_install_smoke
+
+      - name: Build and run the add_subdirectory consumer
+        run: |-
+          cmake -S test/subdirectory_smoke -B build-subdirectory -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-subdirectory
+          ./build-subdirectory/jspdlog_subdirectory_smoke
 
   vcpkg:
     # The overlay port, changed to build this checkout instead of downloading a tag, and install_smoke against it.

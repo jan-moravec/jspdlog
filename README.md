@@ -12,7 +12,7 @@ headers for [factories](#factories), [tests](#testing-your-logging), [trace cont
 
 jspdlog wraps an `spdlog::logger` so that every call made through it writes one JSON object per line, with typed
 fields that you add per call or bind to a child logger. You keep spdlog's sinks, levels and async support. It works
-with spdlog **v1.x (1.12 or newer)** and **v2.x**.
+with spdlog **v1.x (1.12 or newer)** and **v2.x**, which spdlog has not released yet.
 
 ```json
 {"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"user_id":42,"message":"hello world"}
@@ -27,7 +27,8 @@ with spdlog **v1.x (1.12 or newer)** and **v2.x**.
   call gives the field names of Elastic ECS, OpenTelemetry, Google Cloud Logging or Datadog.
 - **Long lines** are cut to a size you set, so a log pipeline never splits one into invalid JSON.
 - **Always valid JSON and valid UTF-8** for lines written through jspdlog: messages, keys, values and logger names are
-  escaped, and invalid UTF-8 is replaced.
+  escaped, and invalid UTF-8 is replaced. Keys are unique unless you repeat one yourself: see
+  [duplicate keys](#reserved-keys-and-duplicate-keys).
 
 ## Contents
 
@@ -99,15 +100,19 @@ Pick one:
 - **vcpkg or Conan**, from a checkout of this repository, below.
 - **Copy the directory** [include/jspdlog](include/jspdlog) into your project.
 
-With CMake, an installed spdlog of either major version is used if `find_package(spdlog CONFIG)` finds one. Otherwise
-spdlog is fetched at `JSPDLOG_SPDLOG_GIT_TAG` (default: a pinned v2.x commit; set for example `v1.17.0` for v1).
+With CMake, jspdlog uses the spdlog of your project: an `spdlog::spdlog` target that you added before jspdlog, with
+`add_subdirectory` or FetchContent, or else an installed spdlog of either major version that `find_package` finds.
+Otherwise it fetches spdlog at `JSPDLOG_SPDLOG_GIT_TAG`, by default the latest v1 release.
 
-| CMake option             | Default            | Description                                                   |
-| ------------------------ | ------------------ | ------------------------------------------------------------- |
-| `JSPDLOG_SPDLOG_GIT_TAG` | pinned v2.x commit | spdlog tag or commit to fetch when none is installed.         |
-| `JSPDLOG_BUILD_TESTS`    | top-level only     | Build the Catch2 tests.                                       |
-| `JSPDLOG_BUILD_EXAMPLES` | top-level only     | Build the programs in [example/](example).                    |
-| `JSPDLOG_INSTALL`        | top-level only     | Generate install rules for the headers and the CMake package. |
+spdlog v2 has no release yet. To use it, add it yourself or set `JSPDLOG_SPDLOG_GIT_TAG` to a commit of its `v2.x`
+branch. CI tests `d24088deaa441a79267df8ae3dbc567fbe2a5e03`.
+
+| CMake option             | Default        | Description                                                   |
+| ------------------------ | -------------- | ------------------------------------------------------------- |
+| `JSPDLOG_SPDLOG_GIT_TAG` | `v1.17.0`      | spdlog tag or commit to fetch when your project has none.     |
+| `JSPDLOG_BUILD_TESTS`    | top-level only | Build the Catch2 tests.                                       |
+| `JSPDLOG_BUILD_EXAMPLES` | top-level only | Build the programs in [example/](example).                    |
+| `JSPDLOG_INSTALL`        | top-level only | Generate install rules for the headers and the CMake package. |
 
 The options for fuzzing and benchmarks are in [CONTRIBUTING.md](CONTRIBUTING.md#build-options).
 
@@ -182,7 +187,9 @@ void handle(const jspdlog::json_logger &log, const request &req)
 }
 ```
 
-- Copies are cheap (two pointers) and share the `spdlog::logger`, so the level, sinks and error handler are shared.
+- Copies and children are cheap (two pointers) and share the `spdlog::logger`, so the level, sinks and error handler
+  are shared: `set_level` on a child changes its parent too. Use [`clone()`](#libraries-and-modules) for a level of
+  its own.
   The bound fields are immutable, which makes logging through copies and children from several threads safe. The
   logging calls are `const`: pass loggers as `const jspdlog::json_logger &`.
 - A line reads: header, [static fields](#static-fields), fields of outer loggers, fields of inner loggers, fields of
@@ -741,7 +748,8 @@ void handle(const jspdlog::json_logger &logger, const request &req)
 }
 ```
 
-`parse_traceparent` accepts version `00` only, exactly as the standard writes it. A `trace_context` is a plain struct
+`parse_traceparent` accepts version `00` exactly as the standard writes it, and reads the version `00` parts of a header
+of a later version, as the standard asks of a receiver. A `trace_context` is a plain struct
 (`trace_id`, `span_id` and `trace_flags` as bytes), so you can fill it from any tracing library. Each schema has its
 own function; all ids are lowercase hex, and a context that is not `valid()` gives no fields.
 
