@@ -126,6 +126,22 @@ TEST_CASE("error handler: the message is escaped", "[error_handler]")
     CHECK(report->last() == expected);
 }
 
+TEST_CASE("error handler: a report through a formatter with a limit stays valid", "[error_handler]")
+{
+    const auto report = std::make_shared<capture_sink>();
+    jspdlog::error_report_options options;
+    options.format = deterministic_options();
+    options.format.max_line_size = 60;
+    options.sink = report;
+    options.min_interval = std::chrono::milliseconds{0};
+    jspdlog::install_json_formatter(*report, options.format);
+    const auto handler = jspdlog::make_error_handler("app", options);
+    handler(std::string(500, 'x'));
+    REQUIRE(report->lines.size() == 1);
+    CHECK(test_support::is_single_json_object(report->last()));
+    CHECK(report->last().size() <= 60U);
+}
+
 TEST_CASE("error handler: reports closer together than min_interval are counted", "[error_handler]")
 {
     SECTION("within the interval, one line")

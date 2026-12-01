@@ -136,6 +136,13 @@ int main(int argc, char **argv)
         run("jspdlog, message only", [&] { logger.info("request {} handled in {} ms", 42, 7); });
     }
     {
+        // A limit that no line reaches costs one comparison per line.
+        jspdlog::json_options options = options_with(true, false);
+        options.max_line_size = 16384;
+        jspdlog::json_logger logger("bench", make_sink(), options);
+        run("jspdlog, message only, max_line_size set", [&] { logger.info("request {} handled in {} ms", 42, 7); });
+    }
+    {
         jspdlog::json_logger logger("bench", make_sink(), options_with(false, false));
         run("jspdlog, message only, process_key off", [&] { logger.info("request {} handled in {} ms", 42, 7); });
     }
