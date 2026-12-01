@@ -1510,62 +1510,6 @@ JSPDLOG_CONSTEVAL key operator""_key(const char *s, std::size_t n)
 }
 } // namespace literals
 
-namespace detail
-{
-/**
- * @brief Where a json_writer appends: a std::string, or spdlog's own memory buffer when json_logger writes a line.
- *
- * json_logger writes per-call values straight into spdlog's buffer, with no intermediate string and one copy fewer per
- * value. Each append branches on which target is set; both are written the same way, so the output is identical.
- */
-class output_ref
-{
-public:
-    /** @brief Appends to a string. */
-    explicit output_ref(std::string &s) noexcept
-        : string_(&s)
-    {
-    }
-    /** @brief Appends to a buffer. */
-    explicit output_ref(
-        spdlog::memory_buf_t &b, int /*tag: tells the buffer from the string when they are one type*/
-    ) noexcept
-        : buffer_(&b)
-    {
-    }
-    /** @brief Appends one character. */
-    void push_back(char c)
-    {
-        if (buffer_ != nullptr)
-        {
-            buffer_->push_back(c);
-        }
-        else
-        {
-            string_->push_back(c);
-        }
-    }
-    /** @brief Appends the characters in [first, last). */
-    void append(const char *first, const char *last)
-    {
-        if (buffer_ != nullptr)
-        {
-            buffer_->append(first, last);
-        }
-        else
-        {
-            string_->append(first, last);
-        }
-    }
-
-private:
-    /** @brief The string, or null when writing to a buffer. */
-    std::string *string_ = nullptr;
-    /** @brief The buffer, or null when writing to a string. */
-    spdlog::memory_buf_t *buffer_ = nullptr;
-};
-} // namespace detail
-
 /**
  * @brief Specialize to give a type you do not own a JSON form. The primary template has no write member.
  *
@@ -1586,7 +1530,8 @@ struct serializer
 };
 
 /**
- * @brief Writes one JSON value into a buffer. Used by fields for every value and passed to user serializers.
+ * @brief Writes one JSON value into spdlog's memory buffer. Used by fields for every value and passed to user
+ * serializers.
  *
  * value writes anything that has a JSON form:
  *
@@ -1637,8 +1582,8 @@ class json_writer
 {
 public:
     /** @brief Creates a writer that appends to out. The buffer must outlive the writer. */
-    explicit json_writer(std::string &out) noexcept
-        : out_(out)
+    explicit json_writer(spdlog::memory_buf_t &out) noexcept
+        : out_(&out)
     {
     }
 
@@ -1656,8 +1601,8 @@ public:
     {
         JSPDLOG_ASSERT(depth_ > 0 && !after_key_, "jspdlog: key outside a container, or two keys in a row");
         separate_();
-        detail::append_json_quoted(out_, k);
-        out_.push_back(':');
+        detail::append_json_quoted(*out_, k);
+        out_->push_back(':');
         after_key_ = true;
     }
     /** @brief Writes a char array key, which ends at its first null character or at its end. */
@@ -1693,19 +1638,13 @@ private:
     friend struct detail::writer_access;
     friend class fields;
 
-    /** @brief Creates a writer that appends to spdlog's buffer. Used by json_logger through writer_access. */
-    json_writer(spdlog::memory_buf_t &out, int tag) noexcept
-        : out_(out, tag)
-    {
-    }
-
     /** @brief Writes a comma when a value precedes this one in the same container. */
     void separate_()
     {
         JSPDLOG_ASSERT(!need_comma_ || depth_ > 0, "jspdlog: a serializer wrote more than one value");
         if (need_comma_)
         {
-            out_.push_back(',');
+            out_->push_back(',');
         }
         need_comma_ = false;
     }
@@ -1721,7 +1660,7 @@ private:
     void scalar_(std::string_view text)
     {
         separate_();
-        detail::append(out_, text);
+        detail::append(*out_, text);
         done_();
     }
 
@@ -1729,7 +1668,7 @@ private:
     void string_(std::string_view text)
     {
         separate_();
-        detail::append_json_quoted(out_, text);
+        detail::append_json_quoted(*out_, text);
         done_();
     }
 
@@ -1738,7 +1677,7 @@ private:
     void integer_(T number)
     {
         separate_();
-        detail::append_int(out_, number);
+        detail::append_int(*out_, number);
         done_();
     }
 
@@ -1768,12 +1707,12 @@ private:
     void utc_time_(const detail::broken_down &parts, long long milliseconds)
     {
         separate_();
-        out_.push_back('"');
-        detail::append_date_time(out_, parts);
-        out_.push_back('.');
-        detail::append_digits(out_, milliseconds, 3);
-        out_.push_back('Z');
-        out_.push_back('"');
+        out_->push_back('"');
+        detail::append_date_time(*out_, parts);
+        out_->push_back('.');
+        detail::append_digits(*out_, milliseconds, 3);
+        out_->push_back('Z');
+        out_->push_back('"');
         done_();
     }
 
@@ -1781,7 +1720,7 @@ private:
     void open_(char bracket)
     {
         separate_();
-        out_.push_back(bracket);
+        out_->push_back(bracket);
         ++depth_;
         need_comma_ = false;
         after_key_ = false;
@@ -1792,15 +1731,15 @@ private:
     {
         JSPDLOG_ASSERT(depth_ > 0 && !after_key_, "jspdlog: closing without an open container, or after a key");
         --depth_;
-        out_.push_back(bracket);
+        out_->push_back(bracket);
         done_();
     }
 
     /** @brief Whether exactly one value was written and nothing is left open. */
     [[nodiscard]] bool complete_() const noexcept { return depth_ == 0 && !after_key_ && need_comma_; }
 
-    /** @brief The string or buffer written to. */
-    detail::output_ref out_;
+    /** @brief The buffer written to. */
+    spdlog::memory_buf_t *out_;
     /** @brief Whether the next value or key needs a comma before it. */
     bool need_comma_ = false;
     /** @brief The number of open objects and arrays. Stored in every build, so the layout does not depend on NDEBUG. */
@@ -2045,48 +1984,39 @@ private:
     }
 
 #ifdef _MSC_VER
-// A serializer that always throws makes the code after the call unreachable in this function, which C4702 reports.
+// A serializer that always throws makes the code after the call unreachable in these functions, which C4702 reports.
 #pragma warning(push)
 #pragma warning(disable : 4702)
 #endif
     /**
-     * @brief Writes a comma, the quoted key, a colon and the value to a string. The key is given as it is written, so
+     * @brief Writes a comma, the quoted key, a colon and the value to a buffer. The key is given as it is written, so
      * it is copied unscanned.
      */
     template <typename T>
-    static void write_field_(std::string &out, std::string_view written, const T &value)
+    static void write_field_(spdlog::memory_buf_t &out, std::string_view written, const T &value)
     {
         out.push_back(',');
         out.push_back('"');
-        out.append(written.data(), written.size());
+        out.append(written.data(), written.data() + written.size());
         out.push_back('"');
         out.push_back(':');
         json_writer w(out);
         w.value(value);
         JSPDLOG_ASSERT(w.complete_(), "jspdlog: a serializer left an object or array open, or wrote no value");
     }
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 
     /** @brief Stores a field from a value under a written key. A key that exists keeps its position. */
     template <typename T>
     void put_value_(std::string_view written, const T &value)
     {
-        const std::size_t i = index_of_(written);
-        if (i != entries_.size())
-        {
-            std::string text;
-            write_field_(text, written, value);
-            replace_(i, text);
-            return;
-        }
-        truncate_guard guard(text_);
-        const std::size_t begin = text_.size();
-        write_field_(text_, written, value);
-        add_entry_(begin, written.size());
-        guard.release();
+        // The value is written to a buffer first: it may be this object, whose text must not change while it is read.
+        spdlog::memory_buf_t field;
+        write_field_(field, written, value);
+        put_text_(written, {field.data(), field.size()});
     }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
     /** @brief Stores a field whose text is ready. A key that exists keeps its position. */
     void put_text_(std::string_view written, std::string_view text)
@@ -2298,12 +2228,15 @@ struct writer_access
     /** @brief Writes fields as an object. */
     static void object(json_writer &w, const fields &f)
     {
-        w.scalar_(f.to_json()); // a copy: the writer may append to the string that holds the text of f
+        const std::string_view text = f.text_;
+        w.separate_();
+        w.out_->push_back('{');
+        detail::append(*w.out_, text.empty() ? text : text.substr(1));
+        w.out_->push_back('}');
+        w.done_();
     }
     /** @brief Whether exactly one value was written and nothing is left open. */
     static bool complete(const json_writer &w) noexcept { return w.complete_(); }
-    /** @brief Creates a writer that appends to spdlog's buffer. */
-    static json_writer to_buffer(spdlog::memory_buf_t &out) noexcept { return {out, 0}; }
     /** @brief Appends the keys of fields as they are written, in their order. */
     static void append_keys(const fields &f, std::vector<std::string> &keys)
     {
@@ -4361,7 +4294,7 @@ public:
         }
         out.push_back(':');
         // The writer, with its record of open objects and arrays, is of this value only.
-        json_writer w = writer_access::to_buffer(out);
+        json_writer w(out);
         const std::size_t value_at = out.size();
         try
         {

@@ -624,9 +624,10 @@ struct prebuilt_report
 
 void jspdlog_serialize(jspdlog::json_writer &w, const prebuilt_report &r)
 {
-    std::string text;
-    jspdlog::json_writer own(text);
+    spdlog::memory_buf_t buffer;
+    jspdlog::json_writer own(buffer);
     own.value(r.error);
+    const std::string text(buffer.data(), buffer.size());
     w.raw(text);
 }
 
@@ -667,9 +668,10 @@ TEST_CASE("exceptions: a writer of your own and to_json write the default keys",
     const std::runtime_error ex("boom");
     const std::string object = R"({"type":"std::runtime_error","message":"boom"})";
 
-    std::string text;
-    jspdlog::json_writer w(text);
+    spdlog::memory_buf_t buffer;
+    jspdlog::json_writer w(buffer);
     w.value(ex);
+    const std::string text(buffer.data(), buffer.size());
     CHECK(text == object);
 
     const fields inner{"e", ex};
@@ -677,9 +679,10 @@ TEST_CASE("exceptions: a writer of your own and to_json write the default keys",
     const fields outer{"inner", inner, "n", 1};
     CHECK(outer.to_json() == R"({"inner":{"e":)" + object + R"(},"n":1})");
 
-    std::string nested;
-    jspdlog::json_writer n(nested);
+    spdlog::memory_buf_t nested_buffer;
+    jspdlog::json_writer n(nested_buffer);
     n.value(outer);
+    const std::string nested(nested_buffer.data(), nested_buffer.size());
     CHECK(nested == outer.to_json());
 
     fields cleared = inner;

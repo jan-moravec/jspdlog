@@ -1457,7 +1457,7 @@ spdlog::err_handler make_error_handler(std::string logger_name, error_report_opt
 // Writes one JSON value. Passed to your serializers; fields uses it for every value.
 class json_writer {
 public:
-    explicit json_writer(std::string &out) noexcept;
+    explicit json_writer(spdlog::memory_buf_t &out) noexcept;
     template <typename T> void value(const T &v);  // any type with a JSON form, recursively
     void raw(std::string_view json);               // pre-serialized JSON; empty is null
     void begin_object();

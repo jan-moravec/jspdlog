@@ -447,8 +447,8 @@ TEST_CASE("value types: insert replaces a key and keeps its position", "[value_t
 
 TEST_CASE("value types: the writer can be used directly", "[value_types]")
 {
-    std::string out;
-    jspdlog::json_writer w(out);
+    spdlog::memory_buf_t buffer;
+    jspdlog::json_writer w(buffer);
     w.begin_object();
     w.key("a");
     w.value(1);
@@ -463,6 +463,7 @@ TEST_CASE("value types: the writer can be used directly", "[value_types]")
     w.key("d");
     w.raw("");
     w.end_object();
+    const std::string out(buffer.data(), buffer.size());
     CHECK(out == R"({"a":1,"b":[1,"x",{}],"c":null,"d":null})");
 }
 

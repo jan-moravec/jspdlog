@@ -120,13 +120,14 @@ TEST_CASE("fields: a char array key ends at its first null character or at its e
     }
     SECTION("in a serializer")
     {
-        std::string out;
-        jspdlog::json_writer w(out);
+        spdlog::memory_buf_t buffer;
+        jspdlog::json_writer w(buffer);
         w.begin_object();
         w.key(unterminated);
         w.value(1);
         w.member(early, 2);
         w.end_object();
+        const std::string out(buffer.data(), buffer.size());
         CHECK(out == R"({"abcd":1,"ab":2})");
     }
     SECTION("a literal is its text")
