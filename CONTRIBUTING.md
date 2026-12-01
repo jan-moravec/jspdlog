@@ -202,6 +202,11 @@ The program prints a Markdown table with the cost of one log call per case, sing
 and discards. The `bench` job of the CI workflow prints it in the job summary for GCC 13 and Clang 23. It never fails
 on numbers, because CI machines are too noisy for thresholds: compare cases within one run, not across runs.
 
+To decide between two variants of the code, build a binary of each and run them 30 times, interleaved, keeping the
+best time per case, since a single run is about 10 percent noisy. Measure MSVC, Clang and GCC, the last two pinned to
+one CPU. Build GCC with `-falign-functions=64 -falign-loops=32`: without them, code layout alone moved its results by
+up to 18 percent. Keep a change for speed only if it gains on more than one compiler.
+
 ## Packaging
 
 The repository holds a vcpkg port ([packaging/vcpkg/ports/jspdlog](packaging/vcpkg/ports/jspdlog)) and a Conan recipe
@@ -252,8 +257,7 @@ spdlog v2 has no tagged release, so `JSPDLOG_SPDLOG_GIT_TAG` defaults to a commi
 [spdlog-v2-head workflow](.github/workflows/spdlog-v2-head.yml) builds and tests against the head of that branch and, on
 failure, opens an issue with the `spdlog-v2` label or comments on the open one. The next passing run on `main` closes
 that issue; runs on other branches only open or comment on it. When spdlog tags v2.0.0, move the
-default in [CMakeLists.txt](CMakeLists.txt) and its comment to the tag, and update the README, this file and the
-ROADMAP.
+default in [CMakeLists.txt](CMakeLists.txt) and its comment to the tag, and update the README and this file.
 
 ### Submitting the packages upstream
 
@@ -297,8 +301,7 @@ Once a registry has merged the package, add its install instructions to the READ
 - **Formatting** is [.clang-format](.clang-format) (Allman braces, 120 columns). Don't format by hand; let the hook do it.
 - **Comments** in `include/` follow the Doxygen rules in [AGENTS.md](AGENTS.md): a `@brief` file comment above
   `#pragma once`, `/** */` on every public declaration, no backticks, no history. `scripts/check-docs.py` checks this.
-- **One JSON object per line.** The spdlog pattern is built by `jspdlog::detail::make_json_pattern` and there is no
-  public API to override it.
+- **One JSON object per line.** `json_formatter` renders every line; a sink without it shows the payload protocol.
 - **No new runtime dependencies.** spdlog, and {fmt} through it, is the only one of the core header. What needs more
   goes into an optional header next to it: `jspdlog/nlohmann.h` includes nlohmann/json, which the build fetches only
   for the tests and examples.
@@ -344,6 +347,12 @@ jspdlog is header-only; a release is a tag and a GitHub Release.
    hash of the release archive, which exists only once the tag does:
    `curl -sSL https://github.com/jan-moravec/jspdlog/archive/vX.Y.Z.tar.gz | sha512sum`. Check it with
    `vcpkg install jspdlog --overlay-ports=packaging/vcpkg/ports --enforce-port-checks`.
+
+### Toward 1.0
+
+Until 1.0.0 a minor version may break the API, and the CHANGELOG says how. 1.0.0 freezes the API and follows semantic
+versioning from then on. Before it: long fuzzing runs on a schedule and, if the project is accepted, OSS-Fuzz, and
+published benchmarks, multi-threaded and async included.
 
 ## Repository security (maintainers)
 
