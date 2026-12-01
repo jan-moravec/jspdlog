@@ -38,6 +38,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `json_writer` writes to an `spdlog::memory_buf_t`, not a `std::string`. A serializer, which receives a
+  writer, needs no change. A `fields` value inside another `fields` or a braced list is written without an extra copy,
+  13 to 20 percent faster, and a `fields` object with a string that needs escaping is built up to 38 percent faster.
 - **Breaking:** `make_rotating_file_logger` takes a `rotating_options` in place of the two numbers: write
   `make_rotating_file_logger(name, path, {max_size, max_files}, options)`.
 - **Behavior:** the stdout, stderr and rotating file factories report their logger's errors as JSON lines on standard
