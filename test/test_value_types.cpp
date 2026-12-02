@@ -176,7 +176,7 @@ std::string line_of(const fields &f)
 
 } // namespace
 
-#if JSPDLOG_STD_FORMAT
+#ifdef SPDLOG_USE_STD_FORMAT
 template <>
 struct std::formatter<named, char> : std::formatter<std::string_view, char>
 {

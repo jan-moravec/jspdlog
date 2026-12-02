@@ -60,7 +60,7 @@
 #include <spdlog/version.h>
 
 #if SPDLOG_VER_MAJOR >= 2
-#define JSPDLOG_STD_FORMAT 0
+#define JSPDLOG_DETAIL_STD_FORMAT 0
 #include <fmt/format.h>
 /** @brief 1 when building against spdlog v2.x, 0 for v1.x. */
 #define JSPDLOG_SPDLOG_V2 1
@@ -73,9 +73,9 @@
 #if __cplusplus < 202002L && !(defined(_MSVC_LANG) && _MSVC_LANG >= 202002L)
 #error "jspdlog with SPDLOG_USE_STD_FORMAT needs C++20 for <format>"
 #endif
-#define JSPDLOG_STD_FORMAT 1
+#define JSPDLOG_DETAIL_STD_FORMAT 1
 #else
-#define JSPDLOG_STD_FORMAT 0
+#define JSPDLOG_DETAIL_STD_FORMAT 0
 #endif
 #include <spdlog/fmt/fmt.h>
 #define JSPDLOG_SPDLOG_V2 0
@@ -87,7 +87,7 @@
 #include <spdlog/logger.h>
 #include <spdlog/sinks/sink.h>
 
-#if JSPDLOG_STD_FORMAT && !defined(__cpp_lib_format)
+#if JSPDLOG_DETAIL_STD_FORMAT && !defined(__cpp_lib_format)
 #error "jspdlog with SPDLOG_USE_STD_FORMAT needs a standard library with <format>"
 #endif
 
@@ -150,11 +150,11 @@
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 #endif
 
+// 1 when run-time type information is available, so the dynamic type of an exception can be named.
 #if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)
-/** @brief 1 when run-time type information is available, so the dynamic type of an exception can be named. */
-#define JSPDLOG_HAS_RTTI 1
+#define JSPDLOG_DETAIL_HAS_RTTI 1
 #else
-#define JSPDLOG_HAS_RTTI 0
+#define JSPDLOG_DETAIL_HAS_RTTI 0
 #endif
 
 /** @brief Marks a function of a rare path, which is not inlined, so that it does not slow down its caller. */
@@ -167,18 +167,17 @@
 #endif
 
 #ifdef __cpp_consteval
-/** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
- */
-#define JSPDLOG_CONSTEVAL consteval
+// consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
+#define JSPDLOG_DETAIL_CONSTEVAL consteval
 #else
-#define JSPDLOG_CONSTEVAL constexpr
+#define JSPDLOG_DETAIL_CONSTEVAL constexpr
 #endif
 
-#if JSPDLOG_STD_FORMAT
-/** @brief What a format-string constructor is declared with: {fmt}'s own switch, or consteval for std::format. */
-#define JSPDLOG_FORMAT_CONSTEVAL JSPDLOG_CONSTEVAL
+#if JSPDLOG_DETAIL_STD_FORMAT
+// What a format-string constructor is declared with: {fmt}'s own switch, or consteval for std::format.
+#define JSPDLOG_DETAIL_FORMAT_CONSTEVAL JSPDLOG_DETAIL_CONSTEVAL
 #else
-#define JSPDLOG_FORMAT_CONSTEVAL FMT_CONSTEVAL
+#define JSPDLOG_DETAIL_FORMAT_CONSTEVAL FMT_CONSTEVAL
 #endif
 
 namespace jspdlog
@@ -647,7 +646,7 @@ template <typename Buffer, typename T>
 void append_int(Buffer &out, T value)
 {
     static_assert(std::is_integral_v<T>, "append_int: expected an integer");
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
     std::array<char, 24> digits{}; // enough for the 20 digits and the sign of any 64-bit integer
     const auto written = [&](auto number) {
         const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), number);
@@ -1239,7 +1238,7 @@ struct deferred_payload
 } // namespace detail
 } // namespace jspdlog
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 /** @brief Formats a jspdlog::detail::deferred_payload by running its write function. */
 template <typename Write>
 struct std::formatter<jspdlog::detail::deferred_payload<Write>, char>
@@ -1447,7 +1446,7 @@ class key
 public:
     /** @brief Checks a string literal. Explicit, so that a plain literal stays a std::string_view. */
     template <std::size_t N>
-    explicit JSPDLOG_CONSTEVAL key(const char (&s)[N])
+    explicit JSPDLOG_DETAIL_CONSTEVAL key(const char (&s)[N])
         : text_(s, N - 1)
     {
         check_();
@@ -1472,7 +1471,7 @@ private:
     friend struct detail::key_access;
 
     /** @brief Checks the text of a literal operator. */
-    JSPDLOG_CONSTEVAL key(const char *s, std::size_t n)
+    JSPDLOG_DETAIL_CONSTEVAL key(const char *s, std::size_t n)
         : text_(s, n)
     {
         check_();
@@ -1497,14 +1496,14 @@ namespace detail
 struct key_access
 {
     /** @brief Creates a key from the characters of a user-defined literal. */
-    static JSPDLOG_CONSTEVAL key make(const char *s, std::size_t n) { return {s, n}; }
+    static JSPDLOG_DETAIL_CONSTEVAL key make(const char *s, std::size_t n) { return {s, n}; }
 };
 } // namespace detail
 
 namespace literals
 {
 /** @brief "user_id"_key is a key checked when the program is compiled. */
-JSPDLOG_CONSTEVAL key operator""_key(const char *s, std::size_t n)
+JSPDLOG_DETAIL_CONSTEVAL key operator""_key(const char *s, std::size_t n)
 {
     return detail::key_access::make(s, n);
 }
@@ -2679,7 +2678,7 @@ inline std::string normalize_type_name(std::string name, bool nested)
 // NOLINTNEXTLINE(modernize-use-string-view): only the build without RTTI returns a literal; the others build a name
 inline std::string exception_type_name(const std::exception &ex)
 {
-#if JSPDLOG_HAS_RTTI
+#if JSPDLOG_DETAIL_HAS_RTTI
     const char *raw = typeid(ex).name();
 #if JSPDLOG_DETAIL_HAS_CXXABI
     int status = 0;
@@ -2715,7 +2714,7 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
     const std::string type = exception_type_name(ex);
     const char *what = ex.what();
     visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""});
-#if JSPDLOG_HAS_RTTI
+#if JSPDLOG_DETAIL_HAS_RTTI
     const auto *nested = dynamic_cast<const std::nested_exception *>(&ex);
     if (depth < MAX_EXCEPTION_DEPTH && nested != nullptr && nested->nested_ptr() != nullptr)
     {
@@ -4038,13 +4037,13 @@ struct type_identity
     using type = T;
 };
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 #if defined(__cpp_lib_format) && __cpp_lib_format >= 202311L
-#define JSPDLOG_HAS_RUNTIME_FORMAT 1
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 1
 /** @brief The type of std::runtime_format(...). */
 using runtime_format_string = decltype(std::runtime_format(std::string_view{}));
 #else
-#define JSPDLOG_HAS_RUNTIME_FORMAT 0
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 0
 /** @brief std::format has no runtime format strings before C++26, so no argument has this type. */
 struct runtime_format_string
 {
@@ -4052,12 +4051,12 @@ struct runtime_format_string
 };
 #endif
 #else
-#define JSPDLOG_HAS_RUNTIME_FORMAT 1
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 1
 /** @brief The type of fmt::runtime(...) in the {fmt} version in use. */
 using runtime_format_string = decltype(spdlog::fmt_lib::runtime(""));
 #endif
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 /** @brief The text of a format string: std::format_string, or a plain std::string_view in older standard libraries. */
 template <typename F>
 std::string_view format_text(const F &f) noexcept
@@ -4457,19 +4456,7 @@ inline void write_exception_section(spdlog::memory_buf_t &out, const exception_r
     }
 }
 
-} // namespace detail
-
-/**
- * @brief The message of a logging call, with the place where the call was written.
- *
- * With arguments, the message is a format string for them: a string literal, which is checked at compile time where
- * {fmt} or std::format can, any other compile-time format string they accept, or fmt::runtime(text), which is checked
- * at run time. Without arguments, a string literal, std::string, std::string_view, C string or char array is the
- * message as it is, not a format string, as in spdlog: braces stay as they are. A char array ends at its first null
- * character.
- *
- * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
- */
+/** @brief What message_t names, which documents it. */
 template <typename... Args>
 class basic_message
 {
@@ -4478,7 +4465,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_format_source_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
+    JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
         : fmt_(s), where_(where)
     {
     }
@@ -4492,7 +4479,7 @@ public:
     {
     }
 
-#if JSPDLOG_HAS_RUNTIME_FORMAT
+#if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT
     /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
@@ -4532,9 +4519,24 @@ private:
     call_site where_;
 };
 
-/** @brief The message parameter of a logging function, whose arguments are deduced from the other parameters. */
+} // namespace detail
+
+/**
+ * @brief The message parameter of a logging function: the message of the call, with the place where it was written.
+ *
+ * It is the parameter type for a wrapper of its own that forwards a checked format string. Its arguments are deduced
+ * from the other parameters.
+ *
+ * With arguments, the message is a format string for them: a string literal, which is checked at compile time where
+ * {fmt} or std::format can, any other compile-time format string they accept, or fmt::runtime(text), which is checked
+ * at run time. Without arguments, a string literal, std::string, std::string_view, C string or char array is the
+ * message as it is, not a format string, as in spdlog: braces stay as they are. A char array ends at its first null
+ * character.
+ *
+ * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
+ */
 template <typename... Args>
-using message_t = basic_message<typename detail::type_identity<Args>::type...>;
+using message_t = detail::basic_message<typename detail::type_identity<Args>::type...>;
 
 namespace detail
 {
@@ -4675,7 +4677,7 @@ private:
                 return;
             }
             spdlog::memory_buf_t msg;
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
             std::vformat_to(std::back_inserter(msg), format_text(m.format()), std::make_format_args(args...));
 #else
             spdlog::fmt_lib::format_to(std::back_inserter(msg), m.format(), std::forward<Args>(args)...);
@@ -4700,7 +4702,7 @@ private:
  * is up to the sinks, as in spdlog: use the _mt sinks when logging from several threads.
  *
  * Each level has three call forms, also available through log with the level as the first argument. A message is what
- * basic_message takes: a format string with its arguments, or a string that is written as it is.
+ * message_t takes: a format string with its arguments, or a string that is written as it is.
  *
  * @code
  * logger.info("loaded {} items", n);    // a message
