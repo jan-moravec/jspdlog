@@ -32,6 +32,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exception of the line, instead of going to the error handler.
 - **Breaking:** the class `error_handler`, which has `error_count()`, replaces `make_error_handler`.
 - **Breaking:** `factory_options::error_handler`, an `spdlog::err_handler`, replaces `json_errors`.
+- **Breaking:** `json_options::eol` is a `std::string` that defaults to `"\n"` on every platform, instead of following
+  `SPDLOG_EOL`, which is `"\r\n"` on Windows. The presets and `testing::stable_options()` no longer set it.
+
+### Fixed
+
+- An `error_handler` writing to a stream ends each report in one line feed. On Windows a report to stderr ended in
+  `\r\r\n`.
 
 ### Removed
 

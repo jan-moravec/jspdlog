@@ -404,11 +404,11 @@ TEST_CASE("formatter: eol is appended", "[formatter]")
         jspdlog::json_formatter formatter(opts);
         CHECK(format_payload(formatter, "x") == "{\"message\":\"x\"}");
     }
-    SECTION("platform default")
+    SECTION("a line feed by default, on every platform")
     {
-        opts.eol = std::nullopt;
+        CHECK(jspdlog::json_options{}.eol == "\n");
         jspdlog::json_formatter formatter(opts);
-        CHECK(format_payload(formatter, "x") == std::string("{\"message\":\"x\"}") + spdlog::details::os::default_eol);
+        CHECK(format_payload(formatter, "x") == "{\"message\":\"x\"}\n");
     }
 }
 

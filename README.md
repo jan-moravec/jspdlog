@@ -344,7 +344,6 @@ jspdlog::json_options opts;
 opts.timestamp.key = "ts";                                  // rename
 opts.process_key = std::nullopt;                            // remove
 opts.timestamp.time_type = spdlog::pattern_time_type::utc;  // timestamps end in Z
-opts.eol = "\n";                                            // spdlog's default is "\r\n" on Windows
 const auto logger = jspdlog::make_stdout_logger("app", opts);
 // {"ts":"2026-05-13T07:00:00.000Z","logger":"app","level":"info","thread":5678,"message":"hi"}
 ```
@@ -360,7 +359,7 @@ const auto logger = jspdlog::make_stdout_logger("app", opts);
 | `exception`                      | see below           | the exception of an [exception call](#exceptions)        |
 | `level_names`                    | spdlog's            | the seven level names, trace to off                      |
 | `severity_numbers`               | OpenTelemetry's     | trace 1, debug 5, info 9, warn 13, error 17, critical 21 |
-| `eol`                            | spdlog's            | the line ending                                          |
+| `eol`                            | `"\n"`              | the line ending, the same on every platform              |
 | `static_fields`                  | none                | fields written in every line, below                      |
 | `max_line_size`, `truncated_key` | off, `truncated`    | see [Long lines](#long-lines)                            |
 
@@ -549,7 +548,8 @@ Their message is escaped into the message key, so the line stays valid JSON what
 
 ### FAQ
 
-**Why `\r\n` on Windows?** It is spdlog's default line ending. Set `opts.eol = "\n"`.
+**Which line ending?** `\n` on every platform, as JSON Lines asks, also where spdlog's own lines end in `\r\n`. Set
+`opts.eol = "\r\n"` for CR LF.
 
 **Which C++ standard?** C++17 or newer. CI covers C++17 and C++20 with GCC, Clang, AppleClang and MSVC.
 
@@ -983,7 +983,7 @@ registry, only a global logger.
 | `SPDLOG_ACTIVE_LEVEL`   | No effect on jspdlog's calls and macros; it only strips spdlog's macros.           |
 | `JSPDLOG_ACTIVE_LEVEL`  | jspdlog's own: removes the `JSPDLOG_*` macros below a level. Default: trace.       |
 | `SPDLOG_NO_THREAD_ID`   | `thread` is always 0.                                                              |
-| `SPDLOG_EOL`            | Used when `json_options::eol` is not set.                                          |
+| `SPDLOG_EOL`            | No effect on jspdlog's lines; set `json_options::eol`.                             |
 | `SPDLOG_USE_STD_FORMAT` | Supported with spdlog v1 and C++20. `fmt::runtime` is not available then.          |
 | `SPDLOG_NO_EXCEPTIONS`  | Not supported: the header stops with an `#error`. jspdlog needs C++ exceptions.    |
 
@@ -1022,7 +1022,8 @@ Principles:
 
 1. **No macros required.** Every feature, the call site included, works through ordinary function calls.
 1. **No global state.** jspdlog never uses spdlog's registry, default logger or global thread pool. Everything hangs off
-   a logger object that the application owns. The payload token is a constant, not shared state.
+   a logger object that the application owns. The payload token is chosen at random once per run and never changes;
+   jspdlog has no global setting.
 1. **Context is explicit.** Inner code receives a logger and derives a child with more fields.
 1. **Every line is valid JSON**, whatever is passed in, including messages that bypass jspdlog.
 1. **Nothing happens when a level is off.** Level checks come before any formatting or serialization.

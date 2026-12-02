@@ -18,6 +18,8 @@
  * const auto logger = jspdlog::make_stdout_logger("app");
  * logger.info({"port", 8080}, "listening");
  * @endcode
+ *
+ * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
 
 #pragma once

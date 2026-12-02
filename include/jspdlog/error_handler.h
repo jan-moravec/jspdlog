@@ -40,7 +40,10 @@ struct error_report_options
      * sink writes the line with its own formatter, so install a json_formatter on it with install_json_formatter.
      */
     spdlog::sink_ptr sink;
-    /** @brief Where the line goes when sink is null. When both are null, reports are discarded. */
+    /**
+     * @brief Where the line goes when sink is null. When both are null, reports are discarded. The line ends in one
+     * line feed whatever format.eol says, which a stream in text mode writes as the platform's line ending.
+     */
     std::FILE *stream = stderr;
     /** @brief Reports closer together than this are counted and dropped, as spdlog's default handler does. */
     std::chrono::milliseconds min_interval = std::chrono::seconds{1};
@@ -133,10 +136,13 @@ public:
         }
         spdlog::memory_buf_t line;
         formatter_.format(msg, line);
-        if (line.size() == 0 || line.data()[line.size() - 1] != '\n')
+        // One line feed, whatever eol is: a stream in text mode, such as stderr on Windows, turns it into the
+        // platform's line ending, and would turn a CR LF into CR CR LF.
+        while (line.size() != 0 && (line.data()[line.size() - 1] == '\n' || line.data()[line.size() - 1] == '\r'))
         {
-            line.push_back('\n');
+            line.resize(line.size() - 1);
         }
+        line.push_back('\n');
         // Nothing to do when the stream fails: there is nowhere left to report it.
         static_cast<void>(std::fwrite(line.data(), 1, line.size(), options_.stream));
         static_cast<void>(std::fflush(options_.stream));

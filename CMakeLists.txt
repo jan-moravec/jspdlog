@@ -72,6 +72,9 @@ target_include_directories(
     INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(jspdlog INTERFACE spdlog::spdlog)
+# {fmt} requires /utf-8 on MSVC. fmt and spdlog set it on their own targets, but an installed spdlog package can lose
+# it, so jspdlog adds it too, as its installed package does.
+target_compile_options(jspdlog INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/utf-8>")
 
 # --- Install rules ------------------------------------------------------------
 # jspdlog is a pure INTERFACE (header-only) target. To stay friendly to users
