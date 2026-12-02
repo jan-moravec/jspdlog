@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <exception>
 #include <mutex>
 #include <regex>
 #include <sstream>
@@ -580,7 +581,7 @@ TEST_CASE("json_logger: a clone starts with the same level and has its own from 
     jspdlog::json_logger storage = f.logger.clone("storage");
     CHECK(storage.log_level() == jspdlog::level::err);
     CHECK(storage.spdlog_logger()->flush_level() == jspdlog::level::critical);
-    storage.error("x {}", test_support::throws_when_formatted{});
+    storage.error("x {}", test_support::bad_alloc_when_formatted{});
     CHECK(errors.size() == 1);
 
     storage.set_level(jspdlog::level::warn);
@@ -625,4 +626,61 @@ TEST_CASE("json_logger: a clone of an asynchronous logger writes, also once its 
         R"({"logger":"second","level":"info","a":1,"message":"from the second"})",
     };
     CHECK(sink->lines == expected);
+}
+
+namespace
+{
+
+// Whether every call form of a logger type, at every level, is declared noexcept.
+template <typename Logger>
+constexpr bool calls_are_noexcept()
+{
+    const auto check = []([[maybe_unused]] const Logger &l,
+                          [[maybe_unused]] const jspdlog::fields &f,
+                          [[maybe_unused]] const std::runtime_error &ex,
+                          [[maybe_unused]] const std::exception_ptr &p,
+                          [[maybe_unused]] int n) {
+#define JSPDLOG_TEST_FORMS(call, ...)                                                                                  \
+    static_assert(noexcept(l.call(__VA_ARGS__ "m")));                                                                  \
+    static_assert(noexcept(l.call(__VA_ARGS__ "{}", n)));                                                              \
+    static_assert(noexcept(l.call(__VA_ARGS__{"k", n})));                                                              \
+    static_assert(noexcept(l.call(__VA_ARGS__{"k", n}, "m")));                                                         \
+    static_assert(noexcept(l.call(__VA_ARGS__{"k", n}, "{}", n)));                                                     \
+    static_assert(noexcept(l.call(__VA_ARGS__ f)));                                                                    \
+    static_assert(noexcept(l.call(__VA_ARGS__ f, "{}", n)));                                                           \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex)));                                                                   \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex, {"k", n})));                                                         \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex, f)));                                                                \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex, "{}", n)));                                                          \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex, {"k", n}, "{}", n)));                                                \
+    static_assert(noexcept(l.call(__VA_ARGS__ ex, f, "m")));                                                           \
+    static_assert(noexcept(l.call(__VA_ARGS__ p)));                                                                    \
+    static_assert(noexcept(l.call(__VA_ARGS__ p, {"k", n})));                                                          \
+    static_assert(noexcept(l.call(__VA_ARGS__ p, "m")));                                                               \
+    static_assert(noexcept(l.call(__VA_ARGS__ p, f, "{}", n)))
+        JSPDLOG_TEST_FORMS(trace, );
+        JSPDLOG_TEST_FORMS(debug, );
+        JSPDLOG_TEST_FORMS(info, );
+        JSPDLOG_TEST_FORMS(warn, );
+        JSPDLOG_TEST_FORMS(error, );
+        JSPDLOG_TEST_FORMS(critical, );
+        JSPDLOG_TEST_FORMS(log, jspdlog::level::info, );
+#undef JSPDLOG_TEST_FORMS
+    };
+    static_cast<void>(check);
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("json_logger: the logging calls are noexcept", "[json_logger]")
+{
+    STATIC_CHECK(calls_are_noexcept<jspdlog::json_logger>());
+    STATIC_CHECK(calls_are_noexcept<jspdlog::located_logger>());
+
+    // set_level and flush_on are not const, but nothing here is evaluated.
+    jspdlog::json_logger none; // NOLINT(misc-const-correctness)
+    STATIC_CHECK(noexcept(none.flush()));
+    STATIC_CHECK(noexcept(none.flush_on(jspdlog::level::info)));
+    STATIC_CHECK(noexcept(none.set_level(jspdlog::level::info)));
 }

@@ -33,8 +33,9 @@
  * the formatter writes it under the exception keys of its options. So every line that a json_formatter writes is one
  * valid JSON object, whoever logged it, and valid UTF-8: invalid bytes in any string are replaced by U+FFFD.
  * install_json_formatter gives the same guarantee to loggers and sinks that jspdlog does not wrap. A sink that writes
- * the raw payload instead of the formatted line shows the payload protocol, which is not JSON. Logging calls do not
- * throw: a formatting error goes to the spdlog error handler, as in spdlog.
+ * the raw payload instead of the formatted line shows the payload protocol, which is not JSON. Logging calls are
+ * noexcept: a sink, flush or allocation error goes to the error handler of the spdlog::logger and the line is dropped,
+ * and a value, exception or message that fails becomes a placeholder.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -57,6 +58,13 @@
 #endif
 #ifdef SPDLOG_NO_EXCEPTIONS
 #error "jspdlog does not support SPDLOG_NO_EXCEPTIONS: an error while formatting a line would leave the logging call"
+#endif
+
+/** @brief Keeps a function out of line, so that the level check of a logging call stays small enough to inline. */
+#ifdef _MSC_VER
+#define JSPDLOG_DETAIL_NOINLINE __declspec(noinline)
+#else
+#define JSPDLOG_DETAIL_NOINLINE __attribute__((noinline))
 #endif
 
 #include <spdlog/version.h>
@@ -601,9 +609,11 @@ std::string_view char_array_view(const A &array) noexcept
 /**
  * @brief Views a field key. A char array of a known size ends at its first null character or at its end, so a buffer
  * that holds no null character is not read past.
+ *
+ * It is noexcept because logging calls are, so a key type whose conversion to std::string_view throws ends the program.
  */
 template <typename K>
-std::string_view key_view(K &key)
+std::string_view key_view(K &key) noexcept
 {
     if constexpr (is_char_array_v<std::remove_cv_t<K>> && std::extent_v<K> != 0)
     {
@@ -1205,9 +1215,9 @@ void write_payload(
 /**
  * @brief Hands spdlog the function that writes a line's fields and message.
  *
- * json_logger logs it with the format string "{}", so the user's message is formatted while spdlog formats the line.
- * An exception thrown by a user formatter then reaches the logger's error handler, as it would for a plain spdlog call,
- * and the logging call does not throw.
+ * json_logger logs it with the format string "{}", so the line is serialized while spdlog formats it, inside spdlog's
+ * error handling. A failure of a value, exception or message becomes a placeholder, so only std::bad_alloc and
+ * std::length_error reach the logger's error handler from here.
  */
 template <typename Write>
 struct deferred_payload
@@ -3941,14 +3951,16 @@ inline std::string_view cut_utf8(std::string_view text, std::size_t limit) noexc
 }
 
 /**
- * @brief Cuts the buffer back to size, which drops what a serializer wrote before it threw, and writes the placeholder
- * of the value, with the message of ex if there is one and what() gives it.
+ * @brief Cuts the buffer back to size, which drops what was written before the failure, and writes the placeholder of
+ * the failed part as a JSON string: what_failed, with the message of ex if there is one and what() gives it.
  */
-inline void write_failed_value(spdlog::memory_buf_t &out, std::size_t size, const std::exception *ex)
+inline void
+write_placeholder(spdlog::memory_buf_t &out, std::size_t size, std::string_view what_failed, const std::exception *ex)
 {
     out.resize(size);
     spdlog::memory_buf_t text;
-    append(text, "<jspdlog: serializer threw");
+    append(text, "<jspdlog: ");
+    append(text, what_failed);
     if (ex != nullptr)
     {
         try
@@ -3999,7 +4011,7 @@ public:
     template <typename K, typename V, typename... Rest>
     // Implicit on purpose: a braced list converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    call_fields(const K &key, const V &value, const Rest &...rest)
+    call_fields(const K &key, const V &value, const Rest &...rest) noexcept
     {
         static_assert(sizeof...(Rest) % 2 == 0, "fields: expected key/value pairs");
         static_assert(
@@ -4069,12 +4081,12 @@ public:
         }
         catch (const std::exception &ex)
         {
-            write_failed_value(out, value_at, &ex);
+            write_placeholder(out, value_at, "serializer threw", &ex);
             return;
         }
         catch (...)
         {
-            write_failed_value(out, value_at, nullptr);
+            write_placeholder(out, value_at, "serializer threw", nullptr);
             return;
         }
         JSPDLOG_ASSERT(
@@ -4112,7 +4124,7 @@ private:
 
     /** @brief Records one pair and then the rest. */
     template <typename K, typename V, typename... Rest>
-    void add_(const K &key, const V &value, const Rest &...rest)
+    void add_(const K &key, const V &value, const Rest &...rest) noexcept
     {
         static_assert(
             std::is_convertible_v<const K &, std::string_view>, "fields: key must be convertible to std::string_view"
@@ -4229,7 +4241,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_format_source_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
+    JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site()) noexcept
         : fmt_(s), where_(where)
     {
     }
@@ -4238,7 +4250,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_plain_message_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(const S &s, call_site where = call_site())
+    basic_message(const S &s, call_site where = call_site()) noexcept
         : fmt_(empty_format_()), plain_(detail::message_view(s)), is_plain_(true), where_(where)
     {
     }
@@ -4247,7 +4259,7 @@ public:
     /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(detail::runtime_format_string r, call_site where = call_site())
+    basic_message(detail::runtime_format_string r, call_site where = call_site()) noexcept
         : fmt_(r), where_(where)
     {
     }
@@ -4267,7 +4279,7 @@ private:
      * @brief The empty format string of a plain message. It is copied from a variable, because GCC 13 rejects a
      * consteval constructor called in the member initializer of a constructor that runs at run time.
      */
-    static const spdlog::format_string_t<Args...> &empty_format_()
+    static const spdlog::format_string_t<Args...> &empty_format_() noexcept
     {
         static const spdlog::format_string_t<Args...> EMPTY("");
         return EMPTY;
@@ -4306,7 +4318,7 @@ namespace detail
 {
 
 /** @brief An empty set of fields, shared by the call forms without fields. */
-inline const call_fields &empty_call_fields()
+inline const call_fields &empty_call_fields() noexcept
 {
     static const call_fields EMPTY{};
     return EMPTY;
@@ -4329,17 +4341,20 @@ class call_api
 public:
     /** @brief Writes a message: a format string with its arguments, or a string as it is. */
     template <typename... Args>
-    void log(level lvl, message_t<Args...> m, Args &&...args) const
+    void log(level lvl, message_t<Args...> m, Args &&...args) const noexcept
     {
         log_message_(lvl, {}, empty_call_fields(), m, std::forward<Args>(args)...);
     }
 
     /** @brief Writes a line with fields only, without a message. */
-    void log(level lvl, const call_fields &f, call_site where = call_site()) const { log_fields_(lvl, {}, f, where); }
+    void log(level lvl, const call_fields &f, call_site where = call_site()) const noexcept
+    {
+        log_fields_(lvl, {}, f, where);
+    }
 
     /** @brief Writes fields and a message. */
     template <typename... Args>
-    void log(level lvl, const call_fields &f, message_t<Args...> m, Args &&...args) const
+    void log(level lvl, const call_fields &f, message_t<Args...> m, Args &&...args) const noexcept
     {
         log_message_(lvl, {}, f, m, std::forward<Args>(args)...);
     }
@@ -4349,21 +4364,23 @@ public:
      * fields have a default and are not a separate overload, so a braced list cannot be taken for the call site.
      */
     template <typename E, if_exception<E> = 0>
-    void log(level lvl, const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const
+    void log(
+        level lvl, const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()
+    ) const noexcept
     {
         log_fields_(lvl, make_exception_ref(ex), f, where);
     }
 
     /** @brief Writes an exception and a message. */
     template <typename E, if_exception<E> = 0, typename... Args>
-    void log(level lvl, const E &ex, message_t<Args...> m, Args &&...args) const
+    void log(level lvl, const E &ex, message_t<Args...> m, Args &&...args) const noexcept
     {
         log_message_(lvl, make_exception_ref(ex), empty_call_fields(), m, std::forward<Args>(args)...);
     }
 
     /** @brief Writes an exception, fields and a message. */
     template <typename E, if_exception<E> = 0, typename... Args>
-    void log(level lvl, const E &ex, const call_fields &f, message_t<Args...> m, Args &&...args) const
+    void log(level lvl, const E &ex, const call_fields &f, message_t<Args...> m, Args &&...args) const noexcept
     {
         log_message_(lvl, make_exception_ref(ex), f, m, std::forward<Args>(args)...);
     }
@@ -4375,31 +4392,31 @@ public:
 // Defines the call forms for one level. Undefined right after use.
 #define JSPDLOG_DETAIL_LEVEL_FUNCTIONS(name, lvl)                                                                      \
     template <typename... Args>                                                                                        \
-    void name(message_t<Args...> m, Args &&...args) const                                                              \
+    void name(message_t<Args...> m, Args &&...args) const noexcept                                                     \
     {                                                                                                                  \
         log_message_(lvl, {}, empty_call_fields(), m, std::forward<Args>(args)...);                                    \
     }                                                                                                                  \
-    void name(const call_fields &f, call_site where = call_site()) const                                               \
+    void name(const call_fields &f, call_site where = call_site()) const noexcept                                      \
     {                                                                                                                  \
         log_fields_(lvl, {}, f, where);                                                                                \
     }                                                                                                                  \
     template <typename... Args>                                                                                        \
-    void name(const call_fields &f, message_t<Args...> m, Args &&...args) const                                        \
+    void name(const call_fields &f, message_t<Args...> m, Args &&...args) const noexcept                               \
     {                                                                                                                  \
         log_message_(lvl, {}, f, m, std::forward<Args>(args)...);                                                      \
     }                                                                                                                  \
     template <typename E, if_exception<E> = 0>                                                                         \
-    void name(const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const            \
+    void name(const E &ex, const call_fields &f = empty_call_fields(), call_site where = call_site()) const noexcept   \
     {                                                                                                                  \
         log_fields_(lvl, make_exception_ref(ex), f, where);                                                            \
     }                                                                                                                  \
     template <typename E, if_exception<E> = 0, typename... Args>                                                       \
-    void name(const E &ex, message_t<Args...> m, Args &&...args) const                                                 \
+    void name(const E &ex, message_t<Args...> m, Args &&...args) const noexcept                                        \
     {                                                                                                                  \
         log_message_(lvl, make_exception_ref(ex), empty_call_fields(), m, std::forward<Args>(args)...);                \
     }                                                                                                                  \
     template <typename E, if_exception<E> = 0, typename... Args>                                                       \
-    void name(const E &ex, const call_fields &f, message_t<Args...> m, Args &&...args) const                           \
+    void name(const E &ex, const call_fields &f, message_t<Args...> m, Args &&...args) const noexcept                  \
     {                                                                                                                  \
         log_message_(lvl, make_exception_ref(ex), f, m, std::forward<Args>(args)...);                                  \
     }                                                                                                                  \
@@ -4423,7 +4440,7 @@ private:
     [[nodiscard]] const Derived &self_() const noexcept { return static_cast<const Derived &>(*this); }
 
     /** @brief Writes a line with fields only. */
-    void log_fields_(level lvl, exception_ref ex, const call_fields &f, call_site where) const
+    void log_fields_(level lvl, exception_ref ex, const call_fields &f, call_site where) const noexcept
     {
         self_().dispatch_(lvl, ex, f, where, [](spdlog::memory_buf_t & /*out*/) {});
     }
@@ -4432,7 +4449,7 @@ private:
     template <typename... Args>
     void log_message_(
         level lvl, exception_ref ex, const call_fields &f, const basic_message<Args...> &m, Args &&...args
-    ) const
+    ) const noexcept
     {
         self_().dispatch_(lvl, ex, f, m.where(), [&](spdlog::memory_buf_t &out) {
             if (m.is_plain())
@@ -4440,12 +4457,30 @@ private:
                 append_json_quoted(out, m.plain());
                 return;
             }
+            // The message is formatted into a buffer of its own, so a formatter that throws leaves out as it is.
             spdlog::memory_buf_t msg;
+            try
+            {
 #if JSPDLOG_DETAIL_STD_FORMAT
-            std::vformat_to(std::back_inserter(msg), format_text(m.format()), std::make_format_args(args...));
+                std::vformat_to(std::back_inserter(msg), format_text(m.format()), std::make_format_args(args...));
 #else
-            spdlog::fmt_lib::format_to(std::back_inserter(msg), m.format(), std::forward<Args>(args)...);
+                spdlog::fmt_lib::format_to(std::back_inserter(msg), m.format(), std::forward<Args>(args)...);
 #endif
+            }
+            catch (const std::bad_alloc &)
+            {
+                throw; // writing a placeholder would fail too
+            }
+            catch (const std::exception &error)
+            {
+                write_placeholder(out, out.size(), "message format threw", &error);
+                return;
+            }
+            catch (...)
+            {
+                write_placeholder(out, out.size(), "message format threw", nullptr);
+                return;
+            }
             append_json_quoted(out, std::string_view{msg.data(), msg.size()});
         });
     }
@@ -4518,21 +4553,29 @@ private:
  * twice or hold a key that escaping would change. So on a sink shared with another json_logger the options of the
  * logger created last apply to both, to every part of their lines. wrap installs nothing, for sinks that were set up
  * with install_json_formatter. A sink added to the spdlog::logger later, or shared with a plain spdlog logger, needs
- * install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an exception from a user
- * formatter goes to the spdlog::logger's error handler and the line is dropped.
+ * install_json_formatter to get JSON lines.
+ *
+ * The logging calls, flush, flush_on and set_level are noexcept, so they are safe in destructors, in catch blocks and
+ * while the stack unwinds. A sink, flush or allocation error goes to the error handler of the spdlog::logger and the
+ * line is dropped. A handler must not throw, and must not log through the logger it serves; what a handler throws is
+ * discarded, but on an async logger of spdlog v1 it ends the program unless a factory of jspdlog/factories.h installed
+ * the handler. noexcept does not cover the argument expressions of a call, which run before it: in a destructor, log
+ * with a braced list, and do not build a fields object or call with there. A pthread_cancel that takes effect inside a
+ * logging call ends the process.
  *
  * A serializer that throws, or a lazy value that does, while the line is written does not lose the line: the value is
  * written as the string "<jspdlog: serializer threw: what()>", with at most 256 bytes of what(), or without it for what
  * is not a std::exception. The exception of a call whose writing throws is written with the type
- * "<jspdlog: exception writer threw>" and no message. Only std::bad_alloc is passed on, to the error handler, as an
- * exception from formatting the message is, and the line is dropped. fields::insert and with serialize in the caller's
- * code, so they throw what a serializer throws.
+ * "<jspdlog: exception writer threw>" and no message. A message that fails to format, such as by a user formatter that
+ * throws, is written as "<jspdlog: message format threw: what()>" in the same way, and the line keeps its fields and
+ * exception. Only std::bad_alloc is passed on, to the error handler, and the line is dropped. fields::insert and with
+ * serialize in the caller's code, so they throw what a serializer throws.
  *
  * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
  * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a
  * json_logger and its copies, so the module that owns a sink creates the json_loggers and the error handlers for it,
  * and other modules receive a json_logger, or clone one. They never construct or wrap a json_logger,
- * install_json_formatter or make_error_handler (jspdlog/error_handler.h) with a sink that they do not own. Otherwise
+ * install_json_formatter or error_handler (jspdlog/error_handler.h) with a sink that they do not own. Otherwise
  * the line stays valid JSON, but its fields appear inside the message, and a debug build reports it through
  * JSPDLOG_ASSERT. All modules of a process use the same version of jspdlog.
  */
@@ -4626,7 +4669,7 @@ public:
      *
      * It has a new spdlog::logger, made by spdlog::logger::clone, which starts with the same sinks, level, flush level
      * and error handler; its level is its own from then on, and so is every other setting of the spdlog::logger. An
-     * error handler of make_error_handler (jspdlog/error_handler.h) still reports under the name it was made with. The
+     * error_handler (jspdlog/error_handler.h) still reports under the name it was made with. The
      * formatters of the sinks stay as they are, and the new logger writes payloads they recognize, so this is how
      * another module gets a logger of its own. It keeps this logger's spdlog::logger alive, so a clone of a logger from
      * make_async_logger keeps its worker. The clone of a null logger is a null logger.
@@ -4695,7 +4738,7 @@ public:
      * copies, the children made with with() and the logger that this one was made from with with(). A logger made with
      * clone has a level of its own.
      */
-    void set_level(level lvl)
+    void set_level(level lvl) noexcept
     {
         if (logger_ != nullptr)
         {
@@ -4716,19 +4759,30 @@ public:
      * It changes no setting, so unlike set_level and flush_on it is const, and code that only has a const json_logger
      * can call it.
      */
-    void flush() const
+    void flush() const noexcept
     {
-        if (logger_ != nullptr)
+        if (logger_ == nullptr)
+        {
+            return;
+        }
+#if JSPDLOG_SPDLOG_V2
+        logger_->flush();
+#else
+        try
         {
             logger_->flush();
         }
+        catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
+        {
+        }
+#endif
     }
 
     /**
      * @brief Flushes automatically after every line at this level or above. Like set_level, it applies to every logger
      * that shares the spdlog::logger.
      */
-    void flush_on(level lvl)
+    void flush_on(level lvl) noexcept
     {
         if (logger_ != nullptr)
         {
@@ -4858,7 +4912,7 @@ private:
         const detail::call_fields &f,
         call_site where,
         const WriteMessage &write_message
-    ) const
+    ) const noexcept
     {
         if (processes_(lvl))
         {
@@ -4888,6 +4942,39 @@ private:
     }
 
     /**
+     * @brief Appends the payload of one line to a buffer. spdlog runs it while it formats the line, inside its error
+     * handling. It is not a lambda in emit_, so that what it may throw is not taken to leave that noexcept function.
+     */
+    // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): it lives for one logging call
+    template <typename WriteMessage>
+    struct line_writer
+    {
+        /** @brief The logger of the call. */
+        const json_logger &logger;
+        /** @brief The exception of the call. */
+        detail::exception_ref ex;
+        /** @brief The fields of the call. */
+        const detail::call_fields &props;
+        /** @brief Appends the message. */
+        const WriteMessage &write_message;
+
+        /** @brief Appends the payload. */
+        void operator()(spdlog::memory_buf_t &out) const
+        {
+            // The exception is held by reference and written here, when the line is, so a disabled level computes
+            // nothing.
+            detail::write_payload(
+                out,
+                logger.ctx_().token,
+                [&](spdlog::memory_buf_t &fields) { logger.append_props_(fields, props); },
+                [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex); }
+            );
+            write_message(out);
+        }
+    };
+    // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+
+    /**
      * @brief Logs a payload: the token, the version byte, the sizes, the bound and per-call fields, the exception
      * section and then what write_message appends. spdlog runs the serialization while it formats the line, inside its
      * error handling, so the values of a braced list and the exception are serialized here and only when the line is
@@ -4897,26 +4984,15 @@ private:
      * message is appended as a quoted JSON string, so it is escaped once however many sinks the logger has.
      */
     template <typename WriteMessage>
-    void emit_(
+    JSPDLOG_DETAIL_NOINLINE void emit_(
         level lvl,
         detail::exception_ref ex,
         const detail::call_fields &props,
         call_site where,
         const WriteMessage &write_message
-    ) const
+    ) const noexcept
     {
-        const context_data &ctx = ctx_();
-        const auto write = [&](spdlog::memory_buf_t &out) {
-            // The exception is held by reference and written here, when the line is, so a disabled level computes
-            // nothing and an exception from writing it reaches the error handler.
-            detail::write_payload(
-                out,
-                ctx.token,
-                [&](spdlog::memory_buf_t &fields) { append_props_(fields, props); },
-                [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex); }
-            );
-            write_message(out);
-        };
+        const line_writer<WriteMessage> write{*this, ex, props, write_message};
         // The line type is int in spdlog v1 and unsigned in v2. The constructor of v2 reads the file name, and v2 would
         // turn a negative line into a large one, so a call site without a file or a positive line is passed as no
         // source location.
@@ -4925,7 +5001,17 @@ private:
             where.file() != nullptr && where.line() > 0
                 ? spdlog::source_loc{where.file(), static_cast<line_type>(where.line()), where.function()}
                 : spdlog::source_loc{};
-        logger_->log(source, lvl, "{}", detail::deferred_payload<decltype(write)>{&write});
+#if JSPDLOG_SPDLOG_V2
+        logger_->log(source, lvl, "{}", detail::deferred_payload<line_writer<WriteMessage>>{&write});
+#else
+        try
+        {
+            logger_->log(source, lvl, "{}", detail::deferred_payload<line_writer<WriteMessage>>{&write});
+        }
+        catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
+        {
+        }
+#endif
     }
 
     /** @brief The spdlog::logger shared by every copy, or null for a null logger. */
@@ -4962,7 +5048,7 @@ private:
         const detail::call_fields &f,
         call_site /*where*/,
         const WriteMessage &write_message
-    ) const
+    ) const noexcept
     {
         logger_.dispatch_(lvl, ex, f, where_, write_message);
     }

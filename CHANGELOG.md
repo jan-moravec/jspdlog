@@ -14,7 +14,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fetching a second spdlog that failed on the duplicate target.
 - `parse_traceparent` reads the version 00 parts of a header of a later version, as W3C Trace Context asks.
 - **Breaking:** the level macros are in `jspdlog/macros.h`, the schema presets in `jspdlog/presets.h`, and
-  `make_error_handler` and `error_report_options` in `jspdlog/error_handler.h`.
+  `error_handler` and `error_report_options` in `jspdlog/error_handler.h`.
 - **Breaking:** `json_logger::attach` is `json_logger::wrap`, and `adopt` is gone: call `install_json_formatter`, then
   `wrap`.
 - **Breaking:** the call-site options are `json_options::source`, switched on by `source.enabled`, and the exception
@@ -27,6 +27,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made. A braced list still escapes such a key.
 - **Breaking:** the timestamp settings are the group `json_options::timestamp`: `timestamp_key` is `timestamp.key`,
   `timestamp_style` is `timestamp.format` and `time_type` is `timestamp.time_type`.
+- Logging calls, `flush`, `flush_on` and `set_level` are `noexcept`, on spdlog v1 and v2.
+- A message whose formatting throws is written as `"<jspdlog: message format threw: what()>"`, with the fields and
+  exception of the line, instead of going to the error handler.
+- **Breaking:** the class `error_handler`, which has `error_count()`, replaces `make_error_handler`.
+- **Breaking:** `factory_options::error_handler`, an `spdlog::err_handler`, replaces `json_errors`.
 
 ### Removed
 

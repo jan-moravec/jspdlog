@@ -14,8 +14,10 @@
 
 #include <memory>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace test_support
@@ -55,6 +57,46 @@ inline jspdlog::json_options deterministic_options()
 struct throws_when_formatted
 {
 };
+
+// Types whose formatters throw something else: not a std::exception, std::bad_alloc, and a what() longer than a
+// placeholder keeps, with a two-byte character across the cut.
+struct throws_int_when_formatted
+{
+};
+struct bad_alloc_when_formatted
+{
+};
+struct throws_long_when_formatted
+{
+};
+
+inline std::string long_what()
+{
+    return std::string(255, 'a') + "\xc3\xa9" + std::string(100, 'b');
+}
+
+[[noreturn]] inline void raise_for(const throws_when_formatted & /*value*/)
+{
+    throw std::runtime_error("formatter failed");
+}
+// NOLINTNEXTLINE(bugprone-std-exception-baseclass): something else than a std::exception
+[[noreturn]] inline void raise_for(const throws_int_when_formatted & /*value*/)
+{
+    throw 42;
+}
+[[noreturn]] inline void raise_for(const bad_alloc_when_formatted & /*value*/)
+{
+    throw std::bad_alloc();
+}
+[[noreturn]] inline void raise_for(const throws_long_when_formatted & /*value*/)
+{
+    throw std::runtime_error(long_what());
+}
+
+template <typename T>
+inline constexpr bool is_throwing_format_v =
+    std::is_same_v<T, throws_when_formatted> || std::is_same_v<T, throws_int_when_formatted> ||
+    std::is_same_v<T, bad_alloc_when_formatted> || std::is_same_v<T, throws_long_when_formatted>;
 
 // A plain spdlog logger on a sink, with jspdlog's formatter installed, standing in for third-party code.
 inline std::shared_ptr<spdlog::logger> make_plain_logger(
@@ -114,29 +156,29 @@ struct fixture
 
 } // namespace test_support
 
-// The formatter of throws_when_formatted, for {fmt} or for std::format.
+// The formatter of the types above, for {fmt} or for std::format.
 #ifdef SPDLOG_USE_STD_FORMAT
-template <>
-struct std::formatter<test_support::throws_when_formatted, char>
+template <typename T>
+requires test_support::is_throwing_format_v<T> struct std::formatter<T, char>
 {
     static constexpr auto parse(std::format_parse_context &ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
 
     template <typename Context>
-    auto format(const test_support::throws_when_formatted & /*value*/, Context &ctx) const -> decltype(ctx.out())
+    auto format(const T &value, Context &ctx) const -> decltype(ctx.out())
     {
-        throw std::runtime_error("formatter failed");
+        test_support::raise_for(value);
     }
 };
 #else
-template <>
-struct fmt::formatter<test_support::throws_when_formatted>
+template <typename T>
+struct fmt::formatter<T, char, std::enable_if_t<test_support::is_throwing_format_v<T>>>
 {
     static constexpr auto parse(fmt::format_parse_context &ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
 
     template <typename Context>
-    auto format(const test_support::throws_when_formatted & /*value*/, Context &ctx) const -> decltype(ctx.out())
+    auto format(const T &value, Context &ctx) const -> decltype(ctx.out())
     {
-        throw std::runtime_error("formatter failed");
+        test_support::raise_for(value);
     }
 };
 #endif

@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -461,20 +462,42 @@ TEST_CASE("factories: every sync factory reports a failing sink as JSON on stand
     CHECK(report_of_failing_sink(rotating).find(expected) == 0);
 }
 
-TEST_CASE("factories: json_errors off keeps spdlog's error handler in a sync factory", "[factories]")
+TEST_CASE("factories: a do-nothing error_handler silences a sync factory", "[factories]")
 {
     const temp_directory dir;
     const std::string base = (dir.path() / "app.log").string();
     jspdlog::factory_options factory;
-    factory.json_errors = false;
-    // spdlog's handler writes plain text, and at most once a second for a whole program, so nothing is required of it
-    // but that no JSON report appears.
-    const auto json_report = [](const std::string &text) { return text.find(R"({"logger")") != std::string::npos; };
+    factory.error_handler = [](const std::string &) {};
 
-    CHECK_FALSE(json_report(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); })));
-    CHECK_FALSE(json_report(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", {}, factory); })));
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); }).empty());
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", {}, factory); }).empty());
     const auto rotating = [&] { return jspdlog::make_rotating_file_logger("app", base, {1024, 1}, {}, factory); };
-    CHECK_FALSE(json_report(report_of_failing_sink(rotating)));
+    CHECK(report_of_failing_sink(rotating).empty());
+}
+
+TEST_CASE("factories: an error_handler passed to a sync factory counts sink errors", "[factories]")
+{
+    jspdlog::error_report_options report;
+    report.stream = nullptr;
+    const jspdlog::error_handler errors("app", report);
+    jspdlog::factory_options factory;
+    factory.error_handler = errors;
+
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); }).empty());
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", {}, factory); }).empty());
+    CHECK(errors.error_count() == 2);
+}
+
+TEST_CASE("factories: a handler that throws is called once by a sync factory's logger", "[factories]")
+{
+    int calls = 0;
+    jspdlog::factory_options factory;
+    factory.error_handler = [&calls](const std::string &) {
+        ++calls;
+        throw std::runtime_error("handler failed");
+    };
+    CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); }).empty());
+    CHECK(calls == 1);
 }
 
 TEST_CASE("factories: every factory rejects options that write a key twice", "[factories]")
@@ -484,7 +507,7 @@ TEST_CASE("factories: every factory rejects options that write a key twice", "[f
     auto options = deterministic_options();
     options.message_key = "level";
     jspdlog::factory_options silent;
-    silent.json_errors = false;
+    silent.error_handler = [](const std::string &) {};
     CHECK_THROWS_AS(jspdlog::make_stdout_logger("app", options), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_stderr_logger("app", options, silent), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options), std::invalid_argument);
@@ -494,9 +517,9 @@ TEST_CASE("factories: every factory rejects options that write a key twice", "[f
 TEST_CASE("factories: async_options carries the settings of every factory", "[factories][async]")
 {
     jspdlog::async_options async;
-    async.json_errors = false;
+    async.error_handler = [](const std::string &) {};
     const jspdlog::factory_options &common = async;
-    CHECK_FALSE(common.json_errors);
+    CHECK(common.error_handler);
     CHECK(async.queue_size == 8192U);
 }
 
@@ -614,28 +637,60 @@ TEST_CASE("factories: an async logger reports errors of the calling thread as JS
         stderr_capture capture;
         {
             const auto logger = jspdlog::make_async_logger("app", {sink}, deterministic_options());
-            CHECK_NOTHROW(logger.info("{}", test_support::throws_when_formatted{}));
+            CHECK_NOTHROW(logger.info("{}", test_support::bad_alloc_when_formatted{}));
         }
         reported = capture.finish();
     }
     CHECK(sink->lines.empty());
-    CHECK(reported.find(R"({"logger":"app","level":"error","message":"formatter failed)") == 0);
+    CHECK(reported.find(R"({"logger":"app","level":"error","message":")") == 0);
 }
 
-TEST_CASE("factories: json_errors off keeps spdlog's error handler", "[factories][async]")
+TEST_CASE("factories: a do-nothing error_handler silences an async logger", "[factories][async]")
 {
     std::string reported;
     {
         stderr_capture capture;
         {
             jspdlog::async_options async;
-            async.json_errors = false;
+            async.error_handler = [](const std::string &) {};
             const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, {}, async);
-            CHECK_NOTHROW(logger.info("line"));
+            logger.info("line");
         }
         reported = capture.finish();
     }
-    CHECK(reported.find(R"({"logger")") == std::string::npos);
+    CHECK(reported.empty());
+}
+
+TEST_CASE("factories: an error_handler counts the errors of the worker and the caller", "[factories][async]")
+{
+    jspdlog::error_report_options report;
+    report.stream = nullptr;
+    const jspdlog::error_handler errors("app", report);
+    {
+        jspdlog::async_options async;
+        async.error_handler = errors;
+        const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, {}, async);
+        logger.info("on the worker");
+        logger.info("{}", test_support::bad_alloc_when_formatted{});
+    }
+    CHECK(errors.error_count() == 2);
+}
+
+TEST_CASE("factories: a handler that throws does not end an async logger", "[factories][async]")
+{
+    std::atomic<int> calls{0};
+    {
+        jspdlog::async_options async;
+        async.error_handler = [&calls](const std::string &) {
+            ++calls;
+            throw std::runtime_error("handler failed");
+        };
+        const auto logger = jspdlog::make_async_logger("app", {std::make_shared<failing_sink>()}, {}, async);
+        logger.info("a");
+        logger.flush();
+        logger.info("b");
+    }
+    CHECK(calls == 2);
 }
 
 TEST_CASE("factories: overrun_oldest keeps the newest lines of a full queue", "[factories][async]")

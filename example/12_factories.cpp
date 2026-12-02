@@ -14,7 +14,7 @@ int main()
     const auto errors = jspdlog::make_stderr_logger("app");
     errors.warn("this line goes to standard error");
 
-    // Every factory reports its logger's errors as JSON lines on standard error; factory_options switches that off.
+    // Every factory reports its logger's errors as JSON lines on standard error; factory_options takes another handler.
     constexpr std::size_t BYTES_PER_MEGABYTE = 1024 * 1024;
     jspdlog::rotating_options rotation;
     rotation.max_size = 10 * BYTES_PER_MEGABYTE;

@@ -867,7 +867,7 @@ TEST_CASE("formatter: static fields are in every line, after the header fields",
         jspdlog::install_json_formatter(*sink, opts);
         jspdlog::error_report_options report;
         report.sink = sink;
-        jspdlog::make_error_handler("t", report)("failed");
+        jspdlog::error_handler("t", report)("failed");
         CHECK(sink->last() == R"({"logger":"t","level":"error",)" + static_text + R"(,"message":"failed"})");
     }
     SECTION("a clone of the formatter")
@@ -1519,7 +1519,7 @@ TEST_CASE("formatter: everything that creates a formatter checks the options", "
 
     jspdlog::error_report_options report;
     report.format = o;
-    CHECK_THROWS_AS(jspdlog::make_error_handler("t", report), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::error_handler("t", report), std::invalid_argument);
 }
 
 #ifdef _MSC_VER // 100 ns ticks reach about 29000 years either side of 1970. Nanosecond clocks end in 2262.

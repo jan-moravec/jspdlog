@@ -281,23 +281,22 @@ TEST_CASE("interop: spdlog::set_pattern on a registered logger replaces the form
 }
 #endif
 
-TEST_CASE("interop: formatting errors go to the spdlog error handler", "[interop]")
+TEST_CASE("interop: formatting errors leave a placeholder and do not reach the error handler", "[interop]")
 {
     const test_support::fixture f;
     std::vector<std::string> errors;
     f.logger.spdlog_logger()->set_error_handler([&errors](const std::string &msg) { errors.push_back(msg); });
 
-    CHECK_NOTHROW(f.logger.info("value {}", throws_when_formatted{}));
-    CHECK_NOTHROW(f.logger.info({"k", 1}, "value {}", throws_when_formatted{}));
+    f.logger.info("value {}", throws_when_formatted{});
+    f.logger.info({"k", 1}, "value {}", throws_when_formatted{});
 
-    CHECK(f.sink->lines.empty());
-    REQUIRE(errors.size() == 2);
-    for (const auto &e : errors)
-    {
-        CHECK(e.find("formatter failed") != std::string::npos);
-    }
+    const std::string message = R"("message":"<jspdlog: message format threw: formatter failed>"})";
+    REQUIRE(f.sink->lines.size() == 2);
+    CHECK(f.sink->lines[0] == R"({"logger":"t","level":"info",)" + message);
+    CHECK(f.sink->lines[1] == R"({"logger":"t","level":"info","k":1,)" + message);
+    CHECK(errors.empty());
 
-    // The logger keeps working after an error.
+    // The logger keeps working afterwards.
     f.logger.info("ok");
     CHECK(f.last() == R"({"logger":"t","level":"info","message":"ok"})");
 }

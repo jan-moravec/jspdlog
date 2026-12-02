@@ -794,17 +794,60 @@ TEST_CASE("exceptions: the call exception and a value of it, under every preset"
     }
 }
 
-TEST_CASE("exceptions: a formatter that throws in an exception form goes to the error handler", "[exceptions]")
+TEST_CASE("exceptions: a formatter that throws in an exception form leaves a placeholder", "[exceptions]")
 {
     const fixture f;
-    std::vector<std::string> errors;
-    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string &msg) { errors.push_back(msg); });
+    int errors = 0;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*msg*/) { ++errors; });
     const std::runtime_error ex("boom");
+    const std::string head = R"({"logger":"t","level":"error",)";
+    const std::string tail = error_object("std::runtime_error", "boom") +
+                             R"(,"message":"<jspdlog: message format threw: formatter failed>"})";
 
-    CHECK_NOTHROW(f.logger.error(ex, "value {}", throws_when_formatted{}));
-    CHECK_NOTHROW(f.logger.error(ex, {"k", 1}, "value {}", throws_when_formatted{}));
+    f.logger.error(ex, "value {}", throws_when_formatted{});
+    CHECK(f.last() == head + tail);
+    f.logger.error(ex, {"k", 1}, "value {}", throws_when_formatted{});
+    CHECK(f.last() == head + R"("k":1,)" + tail);
+    CHECK(errors == 0);
+}
+
+TEST_CASE("exceptions: a message that fails to format is replaced by a placeholder", "[exceptions]")
+{
+    const fixture f;
+    int errors = 0;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*msg*/) { ++errors; });
+    const std::string head = R"({"logger":"t","level":"info","k":1,"message":"<jspdlog: message format threw)";
+
+    SECTION("a long what() is cut on a UTF-8 boundary")
+    {
+        f.logger.info({"k", 1}, "{}", test_support::throws_long_when_formatted{});
+        CHECK(f.last() == head + ": " + std::string(255, 'a') + R"(>"})");
+    }
+    SECTION("something else than a std::exception")
+    {
+        f.logger.info({"k", 1}, "{}", test_support::throws_int_when_formatted{});
+        CHECK(f.last() == head + R"(>"})");
+    }
+#if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT && !JSPDLOG_DETAIL_STD_FORMAT
+    SECTION("a malformed runtime format string")
+    {
+        f.logger.info({"k", 1}, spdlog::fmt_lib::runtime("{"), 1);
+        CHECK(f.last().find(head + ": ") == 0);
+    }
+#endif
+    CHECK(f.sink->lines.size() == 1);
+    CHECK(errors == 0);
+}
+
+TEST_CASE("exceptions: memory that runs out while formatting a message goes to the error handler", "[exceptions]")
+{
+    const fixture f;
+    int errors = 0;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*msg*/) { ++errors; });
+
+    f.logger.info({"k", 1}, "{}", test_support::bad_alloc_when_formatted{});
     CHECK(f.sink->lines.empty());
-    CHECK(errors.size() == 2);
+    CHECK(errors == 1);
 }
 
 namespace
