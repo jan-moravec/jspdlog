@@ -23,9 +23,9 @@ int main()
     jspdlog::json_logger logger("async", std::make_shared<spdlog::sinks::async_sink>(cfg));
 #else
     // spdlog v1: async is a logger type. Install the JSON formatter on its sinks, then wrap it.
-    auto async = spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("async");
+    const auto async = spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("async");
     jspdlog::install_json_formatter(*async);
-    auto logger = jspdlog::json_logger::wrap(async);
+    const auto logger = jspdlog::json_logger::wrap(async);
 #endif
 
     logger.info({"queued", true}, "hello from the async path");

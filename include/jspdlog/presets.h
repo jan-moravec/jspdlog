@@ -16,9 +16,6 @@
 
 #include <optional>
 
-namespace jspdlog
-{
-
 /**
  * @brief Ready-made json_options for the field names of common log ingestion schemas.
  *
@@ -34,7 +31,7 @@ namespace jspdlog
  * jspdlog::json_logger logger("app", sink, options);
  * @endcode
  */
-namespace presets
+namespace jspdlog::presets
 {
 
 /**
@@ -129,6 +126,4 @@ inline json_options otel()
     return o;
 }
 
-} // namespace presets
-
-} // namespace jspdlog
+} // namespace jspdlog::presets
