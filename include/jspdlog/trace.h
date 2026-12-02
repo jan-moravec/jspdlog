@@ -182,7 +182,8 @@ struct trace_keys
  * @brief The trace context as fields, to bind with json_logger::with: the ids in lowercase hex and the flags as two hex
  * digits, in this order.
  *
- * A context that is not valid, such as the one a tracing library returns when no span is active, gives no fields.
+ * A context that is not valid, such as the one a tracing library returns when no span is active, gives no fields. Like
+ * fields::insert, it throws std::invalid_argument for a key of keys that is not written as it is given.
  *
  * @code
  * if (const auto ctx = jspdlog::parse_traceparent(request.header("traceparent")))

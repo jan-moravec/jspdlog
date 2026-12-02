@@ -108,7 +108,7 @@ TEST_CASE("testing: stable_options leaves out the timestamp, the process and the
 {
     const jspdlog::json_options defaults;
     const jspdlog::json_options stable = testing::stable_options();
-    CHECK_FALSE(stable.timestamp_key.has_value());
+    CHECK_FALSE(stable.timestamp.key.has_value());
     CHECK_FALSE(stable.process_key.has_value());
     CHECK_FALSE(stable.thread_key.has_value());
     CHECK(stable.eol == "\n");

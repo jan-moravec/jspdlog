@@ -148,13 +148,13 @@ void check_time(
     check_limit(parsed, line, eol, options, header_keys);
     const ojson &ts = parsed.at(fuzz::written_text(timestamp_key));
 
-    if (options.timestamp_style == jspdlog::timestamp_format::epoch_millis)
+    if (options.timestamp.format == jspdlog::timestamp_format::epoch_millis)
     {
         FUZZ_CHECK(ts == ojson(seconds * 1000));
         return;
     }
     const std::optional<std::string> utc = fuzz::rfc3339_utc_ms(seconds * 1000);
-    if (options.time_type == spdlog::pattern_time_type::utc)
+    if (options.timestamp.time_type == spdlog::pattern_time_type::utc)
     {
         if (!utc)
         {
@@ -321,7 +321,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const auto optional_key = [](const header_key &k) {
         return k.enabled ? std::optional<std::string>{k.key} : std::nullopt;
     };
-    options.timestamp_key = optional_key(timestamp);
+    options.timestamp.key = optional_key(timestamp);
     options.logger_key = optional_key(logger);
     options.level_key = optional_key(level);
     options.process_key = optional_key(process);
@@ -333,7 +333,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         options.source.key = *site_key;
     }
     options.message_key = message_key.key;
-    options.time_type = utc ? spdlog::pattern_time_type::utc : spdlog::pattern_time_type::local;
+    options.timestamp.time_type = utc ? spdlog::pattern_time_type::utc : spdlog::pattern_time_type::local;
     options.eol = std::string{eol};
     options.severity_key.reset(); // a preset's severity field is not one of the fuzzed keys
     // The keys that are not made distinct above, such as those of an exception, can still be rejected.
@@ -398,7 +398,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     if (timestamp.enabled)
     {
         const auto &ts = parsed.at(fuzz::written_text(timestamp.key));
-        if (options.timestamp_style == jspdlog::timestamp_format::epoch_millis)
+        if (options.timestamp.format == jspdlog::timestamp_format::epoch_millis)
         {
             FUZZ_CHECK(ts.is_number_integer());
         }

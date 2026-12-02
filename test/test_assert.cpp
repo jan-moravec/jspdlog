@@ -336,14 +336,14 @@ TEST_CASE("assert: a field with a reserved key outside ASCII is reported", "[ass
     failures().clear();
     auto opts = test_support::deterministic_options();
     opts.message_key = "zpr\xC3\xA1va";
-    opts.static_fields = {"s\xFE", 1};
+    opts.static_fields = {"s\xEF\xBF\xBD", 1};
     const fixture f("t", opts);
 
     f.logger.info({"zprava", 1, "s", 2}, "x");
     CHECK(failures().empty());
     f.logger.info({"zpr\xC3\xA1va", 1}, "x");
     CHECK(failures().size() == 1);
-    // Another invalid byte is written as the same key as the static field's.
+    // An invalid byte in a braced list is written as U+FFFD, the same key as the static field's.
     f.logger.info({"s\xFF", 3});
     CHECK(failures().size() == 2);
 }

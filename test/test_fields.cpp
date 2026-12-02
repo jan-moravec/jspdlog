@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 using jspdlog::fields;
 using jspdlog::raw_json;
@@ -69,13 +70,63 @@ TEST_CASE("fields: raw_json and nesting", "[fields]")
     CHECK(fields{"v", fields{"w", fields{"x", 1}}}.to_json() == R"({"v":{"w":{"x":1}}})");
 }
 
-TEST_CASE("fields: keys and strings are escaped", "[fields]")
+TEST_CASE("fields: strings are escaped", "[fields]")
 {
-    const std::string expected = R"({"k\"ey":"va\\l\n"})"; // outside CHECK(): MSVC raw-literal quirk
-    CHECK(fields{"k\"ey", "va\\l\n"}.to_json() == expected);
-    const std::string backslash = R"({"a\\b":1})";
-    CHECK(fields{"a\\b", 1}.to_json() == backslash);
+    const std::string expected = R"({"key":"va\\l\n\"q\""})"; // outside CHECK(): MSVC raw-literal quirk
+    CHECK(fields{"key", "va\\l\n\"q\""}.to_json() == expected);
     CHECK(fields{std::string_view{"sv"}, 1}.to_json() == R"({"sv":1})");
+}
+
+TEST_CASE("fields: a key that would not be written as it is given is rejected at once", "[fields]")
+{
+    // A quote, a backslash, control characters, and invalid UTF-8: a lone byte, a truncated sequence, an overlong form
+    // and a surrogate.
+    const std::vector<std::string> keys = {
+        "k\"ey",
+        "a\\b",
+        "new\nline",
+        std::string(1, '\0'),
+        "\x1F",
+        "a\xFF",
+        "a\xC3",
+        "\xC0\xAF",
+        "\xED\xA0\x80",
+    };
+    const test_support::fixture logged;
+    for (const std::string &key : keys)
+    {
+        INFO(key);
+        // insert leaves the fields as they were.
+        fields f{"a", 1};
+        CHECK_THROWS_AS(f.insert(key, 2), std::invalid_argument);
+        CHECK(f.to_json() == R"({"a":1})");
+        CHECK_FALSE(f.contains(key));
+        CHECK_THROWS_AS((fields{"a", 1, key, 2}), std::invalid_argument);
+        // with and static_fields take a fields object.
+        CHECK_THROWS_AS(logged.logger.with({key, 1}), std::invalid_argument);
+        jspdlog::json_options options;
+        CHECK_THROWS_AS((options.static_fields = {key, 1}), std::invalid_argument);
+        CHECK(options.static_fields.empty());
+    }
+    SECTION("the message shows the key escaped")
+    {
+        try
+        {
+            fields f{"k\"\n\xFF", 1};
+            FAIL("no exception");
+        }
+        catch (const std::invalid_argument &ex)
+        {
+            const std::string expected = R"(jspdlog: field key "k\"\n)"
+                                         "\xEF\xBF\xBD"
+                                         R"(" is not written as it is given)";
+            CHECK(std::string(ex.what()).rfind(expected, 0) == 0);
+        }
+    }
+    SECTION("a valid key outside ASCII is plain")
+    {
+        CHECK(fields{"gr\xC3\xB6\xC3\x9F", 1}.to_json() == "{\"gr\xC3\xB6\xC3\x9F\":1}");
+    }
 }
 
 TEST_CASE("fields: a char array key ends at its first null character or at its end", "[fields]")
@@ -102,8 +153,7 @@ TEST_CASE("fields: a char array key ends at its first null character or at its e
         CHECK(fields{unterminated, 1}.to_json() == R"({"abcd":1})");
         CHECK(fields{early, 1}.to_json() == R"({"ab":1})");
         CHECK(fields{padded, 1, "n", 2}.to_json() == R"({"ab":1,"n":2})");
-        const std::string expected = R"({"a\"b":1})"; // outside CHECK(): MSVC raw-literal quirk
-        CHECK(fields{escaped, 1}.to_json() == expected);
+        CHECK_THROWS_AS((fields{escaped, 1}), std::invalid_argument);
         const fields two{"k", 0, unterminated, 1};
         CHECK(two.contains("abcd"));
         CHECK(two.to_json() == R"({"k":0,"abcd":1})");
@@ -214,51 +264,15 @@ TEST_CASE("fields: replacing a value splices the text", "[fields]")
     }
 }
 
-TEST_CASE("fields: keys that need escaping next to plain keys", "[fields]")
+TEST_CASE("fields: merge with overlaps", "[fields]")
 {
-    const std::string quoted = R"({"a":1,"k\"ey":2,"b":3,"new\nline":4,"c":5})"; // outside CHECK(): MSVC quirk
-    fields p;
-    p.insert("a", 1);
-    p.insert("k\"ey", 2);
-    p.insert("b", 3);
-    p.insert("new\nline", 4);
-    p.insert("c", 5);
-    CHECK(p.to_json() == quoted);
-    CHECK(p.contains("k\"ey"));
-    CHECK(p.contains("new\nline"));
-    CHECK_FALSE(p.contains("key"));
-
-    SECTION("replacing keeps the raw keys findable")
-    {
-        p.insert("a", std::string(40, 'z'));
-        p.insert("k\"ey", "two");
-        p.insert("b", 30);
-        CHECK(p.size() == 5);
-        CHECK(p.contains("k\"ey"));
-        CHECK(p.contains("b"));
-        p.insert("new\nline", 40);
-        const std::string expected =
-            R"({"a":")" + std::string(40, 'z') + R"(","k\"ey":"two","b":30,"new\nline":40,"c":5})";
-        CHECK(p.to_json() == expected);
-    }
-    SECTION("non-ASCII keys are replaced in place")
-    {
-        p.insert("d\xC3\xA9j\xC3\xA0", 1);
-        p.insert("d\xC3\xA9j\xC3\xA0", 2);
-        CHECK(p.size() == 6);
-        CHECK(p.to_json() == "{\"a\":1,\"k\\\"ey\":2,\"b\":3,\"new\\nline\":4,\"c\":5,\"d\xC3\xA9j\xC3\xA0\":2}");
-    }
-}
-
-TEST_CASE("fields: merge with overlaps and escaped keys", "[fields]")
-{
-    fields lhs{"a", 1, "k\"1", "left", "b", 2};
-    const fields rhs{"k\"1", "right-and-longer", "c", 3, "a", 10, "k\"2", 4};
+    fields lhs{"a", 1, "k1", "left", "b", 2};
+    const fields rhs{"k1", "right-and-longer", "c", 3, "a", 10, "k2", 4};
     lhs.merge(rhs);
-    const std::string expected = R"({"a":10,"k\"1":"right-and-longer","b":2,"c":3,"k\"2":4})";
+    const std::string expected = R"({"a":10,"k1":"right-and-longer","b":2,"c":3,"k2":4})";
     CHECK(lhs.to_json() == expected);
     CHECK(lhs.size() == 5);
-    CHECK(lhs.contains("k\"2"));
+    CHECK(lhs.contains("k2"));
 
     SECTION("the right-hand side is unchanged and a copy is independent")
     {
@@ -278,90 +292,51 @@ TEST_CASE("fields: merge with overlaps and escaped keys", "[fields]")
     }
 }
 
-TEST_CASE("fields: non-ASCII keys and keys with quotes", "[fields]")
+TEST_CASE("fields: non-ASCII keys", "[fields]")
 {
-    // Written keys differ from the given ones only where escaping changes them.
     fields p{
         "gr\xC3\xB6\xC3\x9F"
         "e",
         1,
-        "say \"hi\"",
-        2,
         "\xE5\x90\x8D\xE5\x89\x8D",
-        3,
+        2,
         "plain",
-        4
+        3
     };
-    CHECK(p.size() == 4);
+    CHECK(p.size() == 3);
     CHECK(p.contains(
         "gr\xC3\xB6\xC3\x9F"
         "e"
     ));
-    CHECK(p.contains("say \"hi\""));
     CHECK(p.contains("\xE5\x90\x8D\xE5\x89\x8D"));
-    // The written text of a key is not the key.
-    CHECK_FALSE(p.contains("say \\\"hi\\\""));
+    // Keys that differ only in a byte of 0x80 or more stay apart.
+    CHECK_FALSE(p.contains("\xE5\x90\x8D\xE5\x89\x8E"));
 
-    p.insert("\xE5\x90\x8D\xE5\x89\x8D", 30);
-    p.insert("say \"hi\"", "twice as long as before");
-    p.insert("plain", 40);
+    p.insert("\xE5\x90\x8D\xE5\x89\x8D", 20);
+    p.insert(
+        "gr\xC3\xB6\xC3\x9F"
+        "e",
+        "twice as long as before"
+    );
+    p.insert("plain", 30);
     const std::string expected = "{\"gr\xC3\xB6\xC3\x9F"
-                                 "e\":1,\"say \\\"hi\\\"\":\"twice as long as before\","
-                                 "\"\xE5\x90\x8D\xE5\x89\x8D\":30,\"plain\":40}";
+                                 "e\":\"twice as long as before\","
+                                 "\"\xE5\x90\x8D\xE5\x89\x8D\":20,\"plain\":30}";
     CHECK(p.to_json() == expected);
 
     // A long key, past the inline part of spdlog's buffer.
-    const std::string longer(1000, '"');
+    std::string longer;
+    for (int i = 0; i < 500; ++i)
+    {
+        longer += "\xC3\xA9";
+    }
     p.insert(longer, 5);
     p.insert(longer, 6);
-    CHECK(p.size() == 5);
+    CHECK(p.size() == 4);
     CHECK(p.contains(longer));
 }
 
-TEST_CASE("fields: keys that are written alike are one key", "[fields]")
-{
-    // Each invalid byte is replaced by U+FFFD, so these keys have one written form, that of the key with U+FFFD.
-    const std::string first = "a\xFF";
-    const std::string second = "a\xFE";
-    const std::string replacement = "a\xEF\xBF\xBD";
-    const std::string one = "{\"" + replacement + "\":2}";
-
-    SECTION("insert")
-    {
-        fields p;
-        p.insert(first, 1);
-        p.insert(second, 2);
-        CHECK(p.size() == 1);
-        CHECK(p.to_json() == one);
-        CHECK(p.contains(first));
-        CHECK(p.contains(second));
-        CHECK(p.contains(replacement));
-        CHECK_FALSE(p.contains("a"));
-    }
-    SECTION("the constructor")
-    {
-        CHECK(fields{first, 1, second, 2}.to_json() == one);
-        CHECK(fields{replacement, 1, second, 2}.to_json() == one);
-    }
-    SECTION("merge")
-    {
-        const fields lhs{first, 1};
-        const fields rhs{second, 2};
-        CHECK((lhs + rhs).to_json() == one);
-    }
-    SECTION("a line")
-    {
-        const test_support::fixture f;
-        const std::string line = R"({"logger":"t","level":"info",)" + one.substr(1);
-
-        f.logger.info(fields{first, 1, second, 2});
-        CHECK(f.last() == line);
-        f.logger.with({first, 1}).with({replacement, 2}).info(fields{});
-        CHECK(f.last() == line);
-    }
-}
-
-TEST_CASE("fields: different keys that need escaping stay apart", "[fields]")
+TEST_CASE("fields: a braced list escapes keys that a fields object rejects", "[fields]")
 {
     const test_support::fixture f;
     // Valid keys of 0x80 and more, a backslash form and the character it names.
@@ -369,8 +344,7 @@ TEST_CASE("fields: different keys that need escaping stay apart", "[fields]")
                                  "\"\\n\":3,\"\\\\n\":4}";
     f.logger.info({"\xC3\xA9", 1, "\xC3\xA8", 2, "\n", 3, "\\n", 4});
     CHECK(f.last() == expected);
-    f.logger.info(fields{"\xC3\xA9", 1, "\xC3\xA8", 2, "\n", 3, "\\n", 4});
-    CHECK(f.last() == expected);
+    CHECK_THROWS_AS((fields{"\xC3\xA9", 1, "\xC3\xA8", 2, "\n", 3, "\\n", 4}), std::invalid_argument);
 }
 
 namespace

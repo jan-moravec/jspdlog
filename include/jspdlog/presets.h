@@ -35,7 +35,7 @@ namespace jspdlog::presets
 {
 
 /**
- * @brief Elastic Common Schema: @timestamp in UTC, log.level, log.logger, process.pid, process.thread.id, the call
+ * @brief Elastic Common Schema: \@timestamp in UTC, log.level, log.logger, process.pid, process.thread.id, the call
  * site as log.origin.file.name, log.origin.file.line and log.origin.function, and exceptions under error with type and
  * message, which are error.type and error.message once Elasticsearch expands the dotted keys. ECS requires ecs.version
  * in every event; set it in static_fields, since only you know which version your index templates use. Set
@@ -44,8 +44,8 @@ namespace jspdlog::presets
 inline json_options ecs()
 {
     json_options o;
-    o.timestamp_key = "@timestamp";
-    o.time_type = spdlog::pattern_time_type::utc;
+    o.timestamp.key = "@timestamp";
+    o.timestamp.time_type = spdlog::pattern_time_type::utc;
     o.level_key = "log.level";
     o.level_names = level_name_table{{"trace", "debug", "info", "warn", "error", "critical", "off"}};
     o.logger_key = "log.logger";
@@ -69,9 +69,9 @@ inline json_options ecs()
 inline json_options gcp()
 {
     json_options o;
-    o.timestamp_key = "time";
-    o.time_type = spdlog::pattern_time_type::utc;
-    o.timestamp_style = timestamp_format::rfc3339_nanos;
+    o.timestamp.key = "time";
+    o.timestamp.time_type = spdlog::pattern_time_type::utc;
+    o.timestamp.format = timestamp_format::rfc3339_nanos;
     o.level_key = "severity";
     o.level_names = level_name_table{{"DEBUG", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "DEFAULT"}};
     o.eol = "\n";
@@ -86,8 +86,8 @@ inline json_options gcp()
 inline json_options datadog()
 {
     json_options o;
-    o.timestamp_key = "timestamp";
-    o.timestamp_style = timestamp_format::epoch_millis;
+    o.timestamp.key = "timestamp";
+    o.timestamp.format = timestamp_format::epoch_millis;
     o.level_key = "status";
     o.level_names = level_name_table{{"trace", "debug", "info", "warn", "error", "critical", "off"}};
     o.logger_key = "logger.name";
@@ -107,9 +107,9 @@ inline json_options datadog()
 inline json_options otel()
 {
     json_options o;
-    o.timestamp_key = "timestamp";
-    o.time_type = spdlog::pattern_time_type::utc;
-    o.timestamp_style = timestamp_format::rfc3339_nanos;
+    o.timestamp.key = "timestamp";
+    o.timestamp.time_type = spdlog::pattern_time_type::utc;
+    o.timestamp.format = timestamp_format::rfc3339_nanos;
     o.level_key = "severity_text";
     o.level_names = level_name_table{{"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "OFF"}};
     o.severity_key = "severity_number";

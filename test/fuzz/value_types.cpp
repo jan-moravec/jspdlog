@@ -355,7 +355,7 @@ struct builder
         }
         default:
         {
-            const std::string key = fuzz::avoid_reserved_key(text(4), {"n", "flag"});
+            const std::string key = fuzz::avoid_reserved_key(fuzz::plain_key(text(4)), {"n", "flag"});
             const std::string value = text(6);
             const auto number = r.value<std::int8_t>();
             const bool flag = (r.byte() & 1U) != 0;

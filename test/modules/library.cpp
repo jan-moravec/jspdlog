@@ -23,7 +23,7 @@ void lib_report_to(spdlog::sink_ptr sink)
 {
     jspdlog::error_report_options options;
     options.sink = std::move(sink);
-    jspdlog::make_error_handler("storage", std::move(options))("disk full");
+    jspdlog::error_handler("storage", std::move(options))("disk full");
 }
 
 } // namespace modules_test

@@ -75,3 +75,7 @@ jspdlog_set_warnings(example_15_testing)
 add_executable(example_16_libraries 16_libraries.cpp)
 target_link_libraries(example_16_libraries PRIVATE jspdlog::jspdlog)
 jspdlog_set_warnings(example_16_libraries)
+
+add_executable(example_17_error_handler 17_error_handler.cpp)
+target_link_libraries(example_17_error_handler PRIVATE jspdlog::jspdlog)
+jspdlog_set_warnings(example_17_error_handler)

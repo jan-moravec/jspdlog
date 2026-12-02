@@ -56,6 +56,11 @@ function(jspdlog_set_warnings target)
         -Wuseless-cast
     )
 
+    # The comments are in Doxygen notation, though no documentation is generated from them. Clang checks that notation:
+    # commands it does not know, such as an @ that should be \@, and @param names that are not parameters. GCC has no
+    # such check, so these come after the GCC set is copied.
+    list(APPEND clang_warnings -Wdocumentation -Wdocumentation-unknown-command)
+
     if(JSPDLOG_WARNINGS_AS_ERRORS)
         list(APPEND msvc_warnings /WX)
         list(APPEND clang_warnings -Werror)

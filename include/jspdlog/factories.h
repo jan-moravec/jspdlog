@@ -6,11 +6,11 @@
  * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog and
  * no default logger or global thread pool is used, so everything lives exactly as long as the logger and its copies.
  * Each takes the json_options right after the arguments of its sink, and its factory_options last, as async_options for
- * make_async_logger. Unless told otherwise, a factory's logger reports its errors as JSON lines on standard error, with
- * the keys of its json_options. make_async_logger gives its logger a worker thread of its own, an spdlog thread pool of
- * one thread with spdlog v1 and an async_sink with spdlog v2. The last copy of that logger writes what is queued and
- * stops the thread. Like the constructors of json_logger, every factory throws std::invalid_argument when its
- * json_options would write a key twice or hold a key that escaping would change.
+ * make_async_logger. Unless factory_options::error_handler gives another handler, a factory's logger reports its errors
+ * as JSON lines on standard error, with the keys of its json_options. make_async_logger gives its logger a worker
+ * thread of its own, an spdlog thread pool of one thread with spdlog v1 and an async_sink with spdlog v2. The last copy
+ * of that logger writes what is queued and stops the thread. Like the constructors of json_logger, every factory throws
+ * std::invalid_argument when its json_options would write a key twice or hold a key that escaping would change.
  *
  * @code
  * #include <jspdlog/factories.h>
@@ -52,11 +52,13 @@ namespace jspdlog
 struct factory_options
 {
     /**
-     * @brief Report the logger's errors, such as a failed write, as JSON lines on standard error through
-     * make_error_handler, with the keys of the logger's json_options. For make_async_logger that covers the errors of
-     * the worker thread too. Otherwise spdlog's plain-text handler stays.
+     * @brief Receives every error of the logger, such as a failed write, including those of an async worker. Empty
+     * means an error_handler with the logger's name and json_options, which writes JSON lines to standard error.
+     *
+     * Pass an error_handler to read its error_count, or a lambda that does nothing to silence reports. A handler must
+     * not log through this logger. What a handler throws is discarded.
      */
-    bool json_errors = true;
+    spdlog::err_handler error_handler;
 };
 
 /** @brief When make_rotating_file_logger starts a new file, and how many old ones it keeps. */
@@ -91,38 +93,38 @@ namespace detail
 {
 
 /**
- * @brief The error handler of a factory's logger: JSON lines on standard error with the keys of the logger's options.
- * Empty when json_errors is off. Throws std::invalid_argument when the options would write a key twice or hold a key
- * that escaping would change.
+ * @brief The error handler of a factory's logger: the one given, wrapped so that it cannot throw, or without one an
+ * error_handler that writes JSON lines to standard error with the keys of the logger's options. Making that one throws
+ * std::invalid_argument when the options would write a key twice or hold a key that escaping would change.
  */
 inline spdlog::err_handler
-factory_error_handler(const std::string &logger_name, const json_options &options, bool json_errors)
+factory_error_handler(const std::string &logger_name, const json_options &options, const spdlog::err_handler &given)
 {
-    if (!json_errors)
+    if (!given)
     {
-        return {};
+        error_report_options report;
+        report.format = options;
+        return jspdlog::error_handler(logger_name, std::move(report));
     }
-    error_report_options report;
-    report.format = options;
-    return make_error_handler(logger_name, std::move(report));
-}
-
-/** @brief Installs the handler of factory_error_handler, and keeps spdlog's own handler when it is empty. */
-inline void install_error_handler(spdlog::logger &logger, spdlog::err_handler handler)
-{
-    if (handler)
-    {
-        logger.set_error_handler(std::move(handler));
-    }
+    return [given](const std::string &what) noexcept {
+        try
+        {
+            given(what);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch): on the worker thread of spdlog v1 it would end the program
+        catch (...)
+        {
+        }
+    };
 }
 
 /** @brief A json_logger on one sink that writes on the calling thread. */
 inline json_logger
 make_sync_logger(std::string name, spdlog::sink_ptr sink, const json_options &options, const factory_options &factory)
 {
-    spdlog::err_handler on_error = factory_error_handler(name, options, factory.json_errors);
+    spdlog::err_handler on_error = factory_error_handler(name, options, factory.error_handler);
     json_logger logger(std::move(name), std::move(sink), options);
-    install_error_handler(*logger.spdlog_logger(), std::move(on_error));
+    logger.spdlog_logger()->set_error_handler(std::move(on_error));
     return logger;
 }
 
@@ -324,7 +326,7 @@ struct owned_async_logger
         throw std::invalid_argument("jspdlog: the queue of an async logger holds at most 250000 lines with spdlog v2");
     }
 #endif
-    const spdlog::err_handler on_error = detail::factory_error_handler(name, options, async.json_errors);
+    const spdlog::err_handler on_error = detail::factory_error_handler(name, options, async.error_handler);
 
 #if JSPDLOG_SPDLOG_V2
     spdlog::sinks::async_sink::config config;
@@ -334,8 +336,8 @@ struct owned_async_logger
     // Errors of the sinks are raised on the worker thread, which has a handler of its own.
     config.custom_err_handler = on_error;
     json_logger logger(std::move(name), std::make_shared<spdlog::sinks::async_sink>(std::move(config)), options);
-    // Errors on the calling thread, such as a message that fails to format, go to the logger's handler.
-    detail::install_error_handler(*logger.spdlog_logger(), on_error);
+    // Errors on the calling thread, such as a failed allocation, go to the logger's handler.
+    logger.spdlog_logger()->set_error_handler(on_error);
     return logger;
 #else
     const auto policy = detail::to_spdlog_policy<spdlog::async_overflow_policy>(async.overflow);
@@ -343,7 +345,7 @@ struct owned_async_logger
     owner->pool = std::make_shared<spdlog::details::thread_pool>(async.queue_size, std::size_t{1});
     owner->logger =
         std::make_shared<spdlog::async_logger>(std::move(name), sinks.begin(), sinks.end(), owner->pool, policy);
-    detail::install_error_handler(*owner->logger, on_error);
+    owner->logger->set_error_handler(on_error);
     // The aliasing constructor: the pointer is the logger, and holding it keeps the whole owner alive.
     const std::shared_ptr<spdlog::logger> handle(owner, owner->logger.get());
     install_json_formatter(*handle, options);

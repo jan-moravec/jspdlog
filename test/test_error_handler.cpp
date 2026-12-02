@@ -1,4 +1,4 @@
-// The error handler made by jspdlog::make_error_handler: it reports a failure as one JSON line without calling back
+// jspdlog::error_handler: it counts errors and reports a failure as one JSON line without calling back
 // into spdlog. These tests run under a CTest timeout, so a handler that deadlocks shows up as a timeout.
 
 #include <jspdlog/error_handler.h>
@@ -102,14 +102,138 @@ jspdlog::error_report_options report_to(
     return options;
 }
 
+// A sink that throws something else than a std::exception, on every line and on flush.
+class int_throwing_sink final : public spdlog::sinks::base_sink<std::mutex>
+{
+protected:
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass): something else than a std::exception
+    void sink_it_(const spdlog::details::log_msg & /*msg*/) override { throw 42; }
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass): the same
+    void flush_() override { throw 42; }
+};
+
+// spdlog v1 calls the handler a second time for what leaves its catch around a sink.
+constexpr int CALLS_FOR_A_RETHROW = JSPDLOG_SPDLOG_V2 ? 1 : 2;
+
+// A logger on one sink whose handler counts its calls in calls.
+jspdlog::json_logger counting_logger(spdlog::sink_ptr sink, int &calls)
+{
+    jspdlog::json_logger logger("app", std::move(sink), deterministic_options());
+    logger.spdlog_logger()->set_error_handler([&calls](const std::string & /*what*/) { ++calls; });
+    return logger;
+}
+
+// Logs when it is destroyed.
+struct logs_on_destruction
+{
+    explicit logs_on_destruction(const jspdlog::json_logger &log)
+        : logger(log)
+    {
+    }
+    const jspdlog::json_logger &logger; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+    logs_on_destruction(const logs_on_destruction &) = delete;
+    logs_on_destruction &operator=(const logs_on_destruction &) = delete;
+    logs_on_destruction(logs_on_destruction &&) = delete;
+    logs_on_destruction &operator=(logs_on_destruction &&) = delete;
+    ~logs_on_destruction() { logger.info({"k", 1}, "unwinding"); }
+};
+
 } // namespace
+
+TEST_CASE("error handler: a handler that throws does not leave the logging call", "[error_handler]")
+{
+    int calls = 0;
+    const jspdlog::json_logger logger("app", std::make_shared<failing_sink>(), deterministic_options());
+    logger.spdlog_logger()->set_error_handler([&calls](const std::string & /*what*/) {
+        ++calls;
+        throw std::runtime_error("handler failed");
+    });
+    logger.info("x");
+    CHECK(calls == CALLS_FOR_A_RETHROW);
+}
+
+TEST_CASE("error handler: a sink that throws an int does not leave the logging call", "[error_handler]")
+{
+    int calls = 0;
+    const auto logger = counting_logger(std::make_shared<int_throwing_sink>(), calls);
+    logger.info("x");
+    CHECK(calls == CALLS_FOR_A_RETHROW);
+}
+
+TEST_CASE("error handler: a std::exception of a sink is reported once", "[error_handler]")
+{
+    int calls = 0;
+    const auto logger = counting_logger(std::make_shared<failing_sink>(), calls);
+    logger.info("x");
+    CHECK(calls == 1);
+}
+
+TEST_CASE("error handler: a flush that throws an int returns", "[error_handler]")
+{
+    int calls = 0;
+    const auto logger = counting_logger(std::make_shared<int_throwing_sink>(), calls);
+    logger.flush();
+    CHECK(calls >= 1);
+}
+
+TEST_CASE("error handler: a destructor may log through a failing sink while the stack unwinds", "[error_handler]")
+{
+    int calls = 0;
+    const auto logger = counting_logger(std::make_shared<int_throwing_sink>(), calls);
+    const auto raise = [&logger] {
+        const logs_on_destruction guard{logger};
+        throw std::logic_error("original");
+    };
+    CHECK_THROWS_AS(raise(), std::logic_error);
+    CHECK(calls == CALLS_FOR_A_RETHROW);
+}
+
+TEST_CASE("error handler: error_count counts every call", "[error_handler]")
+{
+    SECTION("reports dropped by min_interval")
+    {
+        const auto report = make_report_sink();
+        const jspdlog::error_handler handler("app", report_to(report, std::chrono::hours{1}));
+        handler("a");
+        handler("b");
+        handler("c");
+        CHECK(report->lines.size() == 1);
+        CHECK(handler.error_count() == 3);
+    }
+    SECTION("reports discarded with neither a sink nor a stream")
+    {
+        jspdlog::error_report_options options;
+        options.stream = nullptr;
+        const jspdlog::error_handler handler("app", options);
+        handler("a");
+        handler("b");
+        CHECK(handler.error_count() == 2);
+    }
+}
+
+TEST_CASE("error handler: copies share the count, and a moved-from handler is inert", "[error_handler]")
+{
+    const auto report = make_report_sink();
+    jspdlog::error_handler handler("app", report_to(report));
+    const spdlog::err_handler copy = handler;
+    copy("a");
+    CHECK(handler.error_count() == 1);
+
+    const jspdlog::error_handler moved = std::move(handler);
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move,hicpp-invalid-access-moved)
+    handler("b");
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move,hicpp-invalid-access-moved)
+    CHECK(handler.error_count() == 0);
+    CHECK(moved.error_count() == 1);
+    CHECK(report->lines.size() == 1);
+}
 
 TEST_CASE("error handler: reports a failing sink as one JSON line and does not throw", "[error_handler]")
 {
     const auto failing = std::make_shared<failing_sink>();
     const auto report = make_report_sink();
     const jspdlog::json_logger logger("app", failing, deterministic_options());
-    logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name(), report_to(report)));
+    logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), report_to(report)));
 
     CHECK_NOTHROW(logger.info("x"));
     REQUIRE(report->lines.size() == 1);
@@ -120,7 +244,7 @@ TEST_CASE("error handler: reports a failing sink as one JSON line and does not t
 TEST_CASE("error handler: the message is escaped", "[error_handler]")
 {
     const auto report = make_report_sink();
-    const auto handler = jspdlog::make_error_handler("app", report_to(report));
+    const auto handler = jspdlog::error_handler("app", report_to(report));
     handler("quote \" and\nnewline");
     REQUIRE(report->lines.size() == 1);
     const std::string expected = R"({"logger":"app","level":"error","message":"quote \" and\nnewline"})";
@@ -136,7 +260,7 @@ TEST_CASE("error handler: a report through a formatter with a limit stays valid"
     options.sink = report;
     options.min_interval = std::chrono::milliseconds{0};
     jspdlog::install_json_formatter(*report, options.format);
-    const auto handler = jspdlog::make_error_handler("app", options);
+    const auto handler = jspdlog::error_handler("app", options);
     handler(std::string(500, 'x'));
     REQUIRE(report->lines.size() == 1);
     CHECK(test_support::is_single_json_object(report->last()));
@@ -151,7 +275,7 @@ TEST_CASE("error handler: reports closer together than min_interval are counted"
         const auto report = make_report_sink();
         const jspdlog::json_logger logger("app", failing, deterministic_options());
         logger.spdlog_logger()->set_error_handler(
-            jspdlog::make_error_handler(logger.name(), report_to(report, std::chrono::hours{1}))
+            jspdlog::error_handler(logger.name(), report_to(report, std::chrono::hours{1}))
         );
         logger.info("a");
         logger.info("b");
@@ -164,9 +288,7 @@ TEST_CASE("error handler: reports closer together than min_interval are counted"
         const auto report = make_report_sink();
         const jspdlog::json_logger logger("app", failing, deterministic_options());
         const std::chrono::milliseconds interval{200};
-        logger.spdlog_logger()->set_error_handler(
-            jspdlog::make_error_handler(logger.name(), report_to(report, interval))
-        );
+        logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), report_to(report, interval)));
         logger.info("a");
         logger.info("b");
         logger.info("c");
@@ -194,7 +316,7 @@ TEST_CASE("error handler: a report sink that fails too does not recurse or hang"
     options.format = deterministic_options();
     options.sink = failing;
     options.min_interval = std::chrono::milliseconds{0};
-    logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name(), options));
+    logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), options));
 
     CHECK_NOTHROW(logger.info("x"));
     CHECK_NOTHROW(logger.info({"k", 1}, "y"));
@@ -208,7 +330,7 @@ TEST_CASE("error handler: a report that fails is counted as dropped in the next 
     options.format = deterministic_options();
     options.sink = report;
     options.min_interval = std::chrono::milliseconds{0};
-    const auto handler = jspdlog::make_error_handler("app", options);
+    const auto handler = jspdlog::error_handler("app", options);
     report->fail = true;
     CHECK_NOTHROW(handler("a"));
     CHECK_NOTHROW(handler("b"));
@@ -230,7 +352,7 @@ TEST_CASE("error handler: the number of dropped reports goes under dropped_key",
     options.min_interval = std::chrono::milliseconds{0};
     options.dropped_key = "skipped_reports";
 
-    const auto handler = jspdlog::make_error_handler("app", options);
+    const auto handler = jspdlog::error_handler("app", options);
     report->fail = true;
     CHECK_NOTHROW(handler("a"));
     report->fail = false;
@@ -266,7 +388,7 @@ TEST_CASE("error handler: a dropped key that the report cannot have is rejected"
         options.dropped_key = "dropped \"reports\"";
     }
 
-    CHECK_THROWS_AS(jspdlog::make_error_handler("app", options), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::error_handler("app", options), std::invalid_argument);
 }
 
 TEST_CASE("error handler: a dropped key may be a key that is off or the error key", "[error_handler]")
@@ -275,7 +397,7 @@ TEST_CASE("error handler: a dropped key may be a key that is off or the error ke
     options.format = deterministic_options();
     // The report has no timestamp with these options, and no exception.
     options.dropped_key = GENERATE("timestamp", "error");
-    CHECK_NOTHROW(jspdlog::make_error_handler("app", options));
+    CHECK_NOTHROW(jspdlog::error_handler("app", options));
 }
 
 TEST_CASE("error handler: the handler itself never throws", "[error_handler]")
@@ -285,7 +407,7 @@ TEST_CASE("error handler: the handler itself never throws", "[error_handler]")
     options.format = deterministic_options();
     options.sink = failing;
     options.min_interval = std::chrono::milliseconds{0};
-    const spdlog::err_handler handler = jspdlog::make_error_handler("app", options);
+    const spdlog::err_handler handler = jspdlog::error_handler("app", options);
     CHECK_NOTHROW(handler("a"));
     CHECK_NOTHROW(handler("b"));
 }
@@ -301,7 +423,7 @@ TEST_CASE("error handler: writes to a stream when there is no sink", "[error_han
         options.min_interval = std::chrono::milliseconds{0};
         const auto failing = std::make_shared<failing_sink>();
         const jspdlog::json_logger logger("app", failing, deterministic_options());
-        logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name(), options));
+        logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), options));
         logger.info("x");
     }
     REQUIRE(std::fseek(file, 0, SEEK_SET) == 0);
@@ -327,7 +449,7 @@ TEST_CASE("error handler: with neither a sink nor a stream, reports are discarde
     options.min_interval = std::chrono::milliseconds{0};
     const auto failing = std::make_shared<failing_sink>();
     const jspdlog::json_logger logger("app", failing, deterministic_options());
-    logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name(), options));
+    logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), options));
     CHECK_NOTHROW(logger.info("x"));
     CHECK_NOTHROW(logger.info("y"));
 }
@@ -341,7 +463,7 @@ TEST_CASE("error handler: a stream line ends in a newline even when eol is empty
     options.format.eol = "";
     options.stream = file;
     options.min_interval = std::chrono::milliseconds{0};
-    const auto handler = jspdlog::make_error_handler("app", options);
+    const auto handler = jspdlog::error_handler("app", options);
     handler("x");
     REQUIRE(std::fseek(file, 0, SEEK_SET) == 0);
     std::array<char, 256> chunk{};
@@ -357,7 +479,7 @@ TEST_CASE("error handler: an async_sink reports from its worker", "[error_handle
     {
         spdlog::sinks::async_sink::config config;
         config.sinks.push_back(std::make_shared<failing_sink>());
-        config.custom_err_handler = jspdlog::make_error_handler("app", report_to(report));
+        config.custom_err_handler = jspdlog::error_handler("app", report_to(report));
         const jspdlog::json_logger logger(
             "app", std::make_shared<spdlog::sinks::async_sink>(std::move(config)), deterministic_options()
         );
@@ -378,7 +500,7 @@ TEST_CASE("error handler: an async logger reports from its worker", "[error_hand
         );
         jspdlog::install_json_formatter(*async, deterministic_options());
         const auto logger = jspdlog::json_logger::wrap(async);
-        async->set_error_handler(jspdlog::make_error_handler("app", report_to(report)));
+        async->set_error_handler(jspdlog::error_handler("app", report_to(report)));
         logger.info("x");
         pool.reset(); // The pool drains its queue before its worker stops.
     }

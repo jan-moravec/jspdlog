@@ -2,9 +2,10 @@
  * @file
  * @brief An spdlog error handler that reports logging errors as JSON lines.
  *
- * make_error_handler returns a handler that writes each error as one JSON line to a stream or a sink, configured with
- * error_report_options. It never logs through spdlog, so a failing sink cannot recurse, it does not throw, and it
- * counts and drops reports that follow each other too closely. jspdlog/factories.h installs it on the loggers it makes.
+ * error_handler writes each error as one JSON line to a stream or a sink, configured with error_report_options, and
+ * counts the errors, which error_count returns. It never logs through spdlog, so a failing sink cannot recurse, it does
+ * not throw, and it drops reports that follow each other too closely. Install it on any spdlog::logger with
+ * set_error_handler, or pass it to a factory of jspdlog/factories.h, which installs one by default.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -13,8 +14,10 @@
 
 #include <jspdlog/jspdlog.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -24,7 +27,7 @@
 namespace jspdlog
 {
 
-/** @brief Where and how the error handler made by make_error_handler reports. */
+/** @brief Where and how an error_handler reports. */
 struct error_report_options
 {
     /**
@@ -44,7 +47,7 @@ struct error_report_options
     /**
      * @brief Key of the number of dropped reports, which the report after them carries, to stream and to a sink alike.
      *
-     * make_error_handler throws std::invalid_argument when it is one of the reserved_keys of format, or when it is not
+     * error_handler throws std::invalid_argument when it is one of the reserved_keys of format, or when it is not
      * written as it is given, which keeps the line written to stream free of duplicates. It cannot see the options of a
      * sink. A debug build reports a key that is reserved there through the check that a json_formatter makes of every
      * line. A report that a max_line_size cuts keeps its message before this field, so a long one can leave the number
@@ -77,6 +80,12 @@ public:
         }
         dropped_field_ = ",\"" + options_.dropped_key + "\":";
     }
+
+    /** @brief Counts one error. */
+    void count() noexcept { errors_.fetch_add(1, std::memory_order_relaxed); }
+
+    /** @brief The errors counted. */
+    [[nodiscard]] std::uint64_t error_count() const noexcept { return errors_.load(std::memory_order_relaxed); }
 
     /** @brief Writes one report, or counts it as dropped when the last one was too recent. */
     void report(const std::string &what)
@@ -151,43 +160,81 @@ private:
     bool reported_ = false;
     /** @brief The reports dropped since the last one that was written. */
     std::size_t dropped_ = 0;
+    /** @brief The errors counted, outside the mutex so that reading it never waits for a report. */
+    std::atomic<std::uint64_t> errors_{0};
 };
 } // namespace detail
 
 /**
- * @brief Returns an spdlog error handler that writes each error as one JSON line, never through a logger, so it cannot
- * recurse or deadlock when the failing sink fails again. It does not throw: if the report itself fails, it writes a
- * short plain-text line to stderr. Install it with spdlog::logger::set_error_handler, or in the config of an spdlog v2
- * async_sink.
+ * @brief An spdlog error handler that writes each error as one JSON line and counts the errors.
+ *
+ * It never logs through spdlog, so a failing sink cannot make it recurse or deadlock. It does not throw: if the report
+ * itself fails, it writes a short plain-text line to stderr. Pass it to a factory in factory_options::error_handler,
+ * install it with spdlog::logger::set_error_handler, or set it in the config of an spdlog v2 async_sink. It converts to
+ * spdlog::err_handler implicitly. Like any error handler, it must not be used so that its report sink is a sink of the
+ * logger it serves, and a handler of your own must not log through that logger.
  *
  * A report is a payload with the token of the module that makes the handler, so a report sink must be one that this
  * module owns, as json_logger describes.
  *
  * Reports closer together than min_interval are not written; the next one carries their number under
- * error_report_options::dropped_key. The state lives in the returned handler and its copies, which share it, so there
- * is no global state. A thread-pool worker or async_sink thread may call the handler, and a mutex of its own serializes
- * them. Making the handler throws std::invalid_argument when the options of the report would write a key twice or hold
- * a key that escaping would change, the dropped key included.
+ * error_report_options::dropped_key. Copies share this state and the count, so a copy that spdlog holds and the one you
+ * keep agree, and there is no global state. A thread-pool worker or async_sink thread may call the handler, and a mutex
+ * of its own serializes the reports. One handler may serve several loggers: it then keeps one total, and its reports
+ * carry the name it was made with. A moved-from handler reports nothing and counts 0.
  *
  * @code
- * logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name()));
+ * const jspdlog::error_handler errors(logger.name());
+ * logger.spdlog_logger()->set_error_handler(errors);
  * // {"timestamp":"...","logger":"app","level":"error","dropped":3,"message":"Failed writing to file ..."}
+ * if (errors.error_count() > 0) { ... }
  * @endcode
  */
-inline spdlog::err_handler make_error_handler(std::string logger_name, error_report_options options = {})
+class error_handler
 {
-    const auto state = std::make_shared<detail::error_reporter>(std::move(logger_name), std::move(options));
-    return [state](const std::string &what) noexcept {
+public:
+    /**
+     * @brief Makes a handler whose reports carry logger_name. Throws std::invalid_argument when the options of the
+     * report would write a key twice or hold a key that escaping would change, the dropped key included.
+     */
+    explicit error_handler(std::string logger_name, error_report_options options = {})
+        : state_(std::make_shared<detail::error_reporter>(std::move(logger_name), std::move(options)))
+    {
+    }
+
+    /** @brief Counts the error and reports it. spdlog calls this. */
+    void operator()(const std::string &what) const noexcept
+    {
+        if (!state_)
+        {
+            return;
+        }
+        state_->count();
         try
         {
-            state->report(what);
+            state_->report(what);
         }
         catch (...)
         {
             // Last resort: a failure while reporting must not leave the logging call, nor log again.
             static_cast<void>(std::fputs("jspdlog: the error handler failed\n", stderr));
         }
-    };
-}
+    }
+
+    /**
+     * @brief The number of times the handler was called, which includes reports dropped by min_interval and reports
+     * discarded because sink and stream are both null. So a null stream makes a silent counter.
+     *
+     * It does not count lines that an async overflow policy drops, which spdlog counts itself, or placeholders written
+     * for a value, exception or message that failed, so 0 does not mean that nothing was lost. spdlog v1 calls the
+     * handler twice for a sink that throws something other than a std::exception, and for a handler that throws while
+     * it handles a sink error.
+     */
+    [[nodiscard]] std::uint64_t error_count() const noexcept { return state_ ? state_->error_count() : 0; }
+
+private:
+    /** @brief The state that copies share. Null after a move. */
+    std::shared_ptr<detail::error_reporter> state_;
+};
 
 } // namespace jspdlog
