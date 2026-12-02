@@ -300,7 +300,7 @@ template <
 
 /** @brief Bytes written as lowercase hex, made by as_hex. */
 template <typename Bytes>
-struct hex_value_of
+struct hex_value
 {
     /** @brief The bytes, or a reference to them. */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
@@ -309,7 +309,7 @@ struct hex_value_of
 
 /** @brief Bytes written as Base64, made by as_base64. */
 template <typename Bytes>
-struct base64_value_of
+struct base64_value
 {
     /** @brief The bytes, or a reference to them. */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
@@ -348,7 +348,7 @@ inline constexpr bool is_byte_range_v<
  * @endcode
  */
 template <typename Bytes>
-[[nodiscard]] hex_value_of<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
+[[nodiscard]] hex_value<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
 {
     static_assert(
         detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
@@ -366,7 +366,7 @@ template <typename Bytes>
  * @endcode
  */
 template <typename Bytes>
-[[nodiscard]] base64_value_of<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
+[[nodiscard]] base64_value<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
 {
     static_assert(
         detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
@@ -703,7 +703,7 @@ inline std::string_view level_name(level lvl) noexcept
 }
 
 /** @brief The value of a lowercase hexadecimal digit, or -1 for any other character. */
-inline int hex_value(char c) noexcept
+inline int hex_digit_value(char c) noexcept
 {
     static constexpr int FIRST_LETTER_VALUE = 10;
     if (c >= '0' && c <= '9')
@@ -1091,7 +1091,7 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
     std::array<std::size_t, SIZE_COUNT> sizes{};
     for (std::size_t i = 0; i < SIZE_COUNT * SIZE_DIGITS; ++i)
     {
-        const int d = hex_value(p[TOKEN_SIZE + 1 + i]);
+        const int d = hex_digit_value(p[TOKEN_SIZE + 1 + i]);
         if (d < 0)
         {
             return {};
@@ -2517,15 +2517,15 @@ void write_masked_value(json_writer &w, const masked_value<Text> &v)
     }
 }
 
-/** @brief Whether a type is a hex_value_of or a base64_value_of. */
+/** @brief Whether a type is a hex_value or a base64_value. */
 template <typename T>
 inline constexpr bool is_hex_value_v = false;
 template <typename Bytes>
-inline constexpr bool is_hex_value_v<hex_value_of<Bytes>> = true;
+inline constexpr bool is_hex_value_v<hex_value<Bytes>> = true;
 template <typename T>
 inline constexpr bool is_base64_value_v = false;
 template <typename Bytes>
-inline constexpr bool is_base64_value_v<base64_value_of<Bytes>> = true;
+inline constexpr bool is_base64_value_v<base64_value<Bytes>> = true;
 
 /** @brief The value of a byte of any of the byte types. */
 inline unsigned byte_value(std::byte b) noexcept
