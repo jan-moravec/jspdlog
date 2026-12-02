@@ -121,29 +121,37 @@ inline bool trace_context::valid() const noexcept
 }
 
 /**
- * @brief Parses a W3C traceparent header of version 00: "00-<32 hex>-<16 hex>-<2 hex>", the trace id, the span id and
- * the flags.
+ * @brief Parses a W3C traceparent header: "<2 hex>-<32 hex>-<16 hex>-<2 hex>", the version, the trace id, the span id
+ * and the flags.
  *
- * The header must be exactly these 55 characters, with lowercase hex digits and ids that are not all zeros; pass the
- * value without surrounding whitespace. Anything else gives an empty optional. That includes headers of a later
- * version, although W3C Trace Context suggests that a receiver tries to read the version 00 parts of one.
+ * A header of version 00 must be exactly these 55 characters. A later version may append more parts, each after a dash,
+ * and only the parts that version 00 defines are read from it, as W3C Trace Context asks of a receiver. Every hex digit
+ * must be lowercase, the version must not be ff and neither id may be all zeros; pass the value without surrounding
+ * whitespace. Anything else gives an empty optional.
  *
  * See https://www.w3.org/TR/trace-context/#traceparent-header
  */
 [[nodiscard]] inline std::optional<trace_context> parse_traceparent(std::string_view header) noexcept
 {
-    // The offsets of the parts in "00-<trace id>-<span id>-<flags>".
-    constexpr std::string_view VERSION = "00-";
+    // The offsets of the parts in "<version>-<trace id>-<span id>-<flags>".
+    constexpr std::size_t VERSION_DIGITS = 2;
     constexpr std::size_t TRACE_ID_DIGITS = 2 * detail::TRACE_ID_SIZE;
     constexpr std::size_t SPAN_ID_DIGITS = 2 * detail::SPAN_ID_SIZE;
     constexpr std::size_t FLAGS_DIGITS = 2;
-    constexpr std::size_t TRACE_ID_AT = VERSION.size();
+    constexpr std::size_t TRACE_ID_AT = VERSION_DIGITS + 1;
     constexpr std::size_t SPAN_ID_AT = TRACE_ID_AT + TRACE_ID_DIGITS + 1;
     constexpr std::size_t FLAGS_AT = SPAN_ID_AT + SPAN_ID_DIGITS + 1;
     constexpr std::size_t LENGTH = FLAGS_AT + FLAGS_DIGITS;
+    constexpr std::uint8_t INVALID_VERSION = 0xFFU;
 
-    if (header.size() != LENGTH || header.compare(0, VERSION.size(), VERSION) != 0 || header[SPAN_ID_AT - 1] != '-' ||
+    if (header.size() < LENGTH || header[TRACE_ID_AT - 1] != '-' || header[SPAN_ID_AT - 1] != '-' ||
         header[FLAGS_AT - 1] != '-')
+    {
+        return std::nullopt;
+    }
+    std::array<std::uint8_t, 1> version{};
+    if (!detail::read_lower_hex(header, version) || version[0] == INVALID_VERSION ||
+        (header.size() > LENGTH && (version[0] == 0 || header[LENGTH] != '-')))
     {
         return std::nullopt;
     }

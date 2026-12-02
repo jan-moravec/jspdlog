@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** CMake fetches spdlog v1.17.0 when your project has no spdlog, instead of a commit of spdlog's unreleased
+  v2.x branch. Set `JSPDLOG_SPDLOG_GIT_TAG` to such a commit for v2; the README names the one CI tests.
+- CMake uses an `spdlog::spdlog` target that your project added before jspdlog with `add_subdirectory`, instead of
+  fetching a second spdlog that failed on the duplicate target.
+- `parse_traceparent` reads the version 00 parts of a header of a later version, as W3C Trace Context asks.
+
 ## [0.8.0] - 2026-12-01
 
 A smaller and faster core: lines with per-call fields are 9 to 36 percent faster, the payload carries a version

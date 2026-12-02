@@ -1,5 +1,6 @@
-// Smallest possible consumer of the installed jspdlog package. The test is "this file builds and runs", plus checks:
-// invalid UTF-8 is replaced, and the consumer can set JSPDLOG_ACTIVE_LEVEL for its own target.
+// Smallest possible consumer of jspdlog, as an installed package (install_smoke) and through add_subdirectory next to
+// the project's own spdlog (subdirectory_smoke). The test is "this file builds and runs", plus checks: invalid UTF-8 is
+// replaced, and the consumer can set JSPDLOG_ACTIVE_LEVEL for its own target.
 
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>

@@ -88,6 +88,25 @@ TEST_CASE("trace: parse_traceparent accepts ids with a single non-zero digit", "
     CHECK(ctx.span_id.back() == 1);
 }
 
+TEST_CASE("trace: parse_traceparent reads the version 00 parts of a later version", "[trace]")
+{
+    const trace_context expected = example_context();
+    const std::string valid[] = {
+        with_text_at(0, "01"),
+        with_text_at(0, "cc"),
+        with_text_at(0, "cc") + "-what-the-future-will-be-like",
+        with_text_at(0, "fe") + "-",
+    };
+    for (const std::string &text : valid)
+    {
+        CAPTURE(text);
+        const trace_context ctx = parse_traceparent(text).value_or(trace_context{});
+        CHECK(ctx.trace_id == expected.trace_id);
+        CHECK(ctx.span_id == expected.span_id);
+        CHECK(ctx.trace_flags == expected.trace_flags);
+    }
+}
+
 TEST_CASE("trace: parse_traceparent rejects every other form", "[trace]")
 {
     const std::string header{HEADER};
@@ -95,8 +114,11 @@ TEST_CASE("trace: parse_traceparent rejects every other form", "[trace]")
         "",
         "00",
         "not a traceparent",
-        with_text_at(0, "01"), // a later version
         with_text_at(0, "ff"), // the forbidden version
+        with_text_at(0, "ff") + "-more",
+        with_text_at(0, "0A"),       // uppercase version
+        with_text_at(0, "cc") + "x", // a later version must put a dash before more parts
+        with_text_at(0, "cc").substr(0, 54),
         with_text_at(0, "0x"),
         with_text_at(2, "_"), // wrong separators
         with_text_at(35, "_"),
@@ -115,9 +137,9 @@ TEST_CASE("trace: parse_traceparent rejects every other form", "[trace]")
         with_text_at(36, std::string(16, '0')), // an all-zero span id
         header.substr(0, 54),                   // too short
         header.substr(1),
-        header + "0", // too long
+        header + "0", // version 00 with anything after the flags
         header + "-",
-        header + "-extra", // trailing data
+        header + "-extra",
         " " + header,
         header + " ",
         "00-4bf92f3577b34da6a3ce929d0e0e473-600f067aa0ba902b7-01", // ids of the wrong lengths
