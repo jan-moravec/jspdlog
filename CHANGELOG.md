@@ -94,7 +94,7 @@ limit for log pipelines that split or reject long lines.
 
 ## [0.2.0] - 2026-11-23
 
-First release.
+First tagged version.
 
 - `json_logger` writes one JSON object per line on top of spdlog v1.x (1.12 or newer) and v2.x, from a single header.
 - Typed `fields` in insertion order, and child loggers with `with()`.
