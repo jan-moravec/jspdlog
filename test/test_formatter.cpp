@@ -2,6 +2,7 @@
 // come from a json_logger.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/presets.h>
 
 #include "test_support.h"
 

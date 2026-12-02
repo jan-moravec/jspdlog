@@ -2,6 +2,7 @@
 // names.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/presets.h>
 
 #include "test_support.h"
 

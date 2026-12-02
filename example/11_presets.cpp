@@ -2,6 +2,7 @@
 // an exception with its cause.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/presets.h>
 
 #include <spdlog/sinks/stdout_sinks.h>
 

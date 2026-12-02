@@ -2,6 +2,7 @@
 // an exception call is written under each.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/presets.h>
 
 #include "test_support.h"
 
@@ -116,7 +117,7 @@ TEST_CASE("presets: gcp", "[presets]")
     const auto names = jspdlog::presets::gcp().level_names;
     REQUIRE(names.has_value());
     const std::set<std::string> known{"DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL"};
-    for (const std::string &name : names.value_or(jspdlog::presets::level_name_table{}))
+    for (const std::string &name : names.value_or(jspdlog::level_name_table{}))
     {
         CHECK(known.count(name) == 1);
     }

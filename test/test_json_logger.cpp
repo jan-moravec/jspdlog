@@ -1,6 +1,7 @@
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
 #include <jspdlog/macros.h>
+#include <jspdlog/presets.h>
 
 #include "test_support.h"
 

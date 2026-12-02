@@ -5,6 +5,7 @@
 #include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
 #include <jspdlog/macros.h>
+#include <jspdlog/presets.h>
 #include <jspdlog/testing.h>
 
 #include <spdlog/sinks/ostream_sink.h>

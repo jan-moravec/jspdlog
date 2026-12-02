@@ -40,6 +40,7 @@ add_executable(
     test_fields.cpp
     test_exceptions.cpp
     test_presets.cpp
+    presets.cpp
     test_lazy.cpp
     test_macros.cpp
     macros.cpp
