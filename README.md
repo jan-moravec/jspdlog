@@ -205,6 +205,9 @@ void handle(const jspdlog::json_logger &log, const request &req)
   See [Reserved keys and duplicate keys](#reserved-keys-and-duplicate-keys).
 - A braced list holds at most 16 pairs and is serialized only when the line is written, so a call at a disabled level
   serializes nothing. Build a `fields` object for more pairs.
+- A key is written as it is given. A `fields` object, and so `with()` and `static_fields`, throws
+  `std::invalid_argument` at once for a key with a quote, a backslash, a control character or invalid UTF-8. Put names
+  that come from data into a map value, whose keys are escaped. A braced list cannot throw, so it escapes such a key.
 - A default-constructed or moved-from `json_logger` is a null logger: it writes nothing and evaluates nothing, so a
   class can hold one as a member and assign it later. `if (log)` tells it apart.
 - `clone(name)` gives a logger with a name and a level of its own on the same sinks, with the same bound fields.
@@ -338,29 +341,39 @@ ending:
 
 ```cpp
 jspdlog::json_options opts;
-opts.timestamp_key = "ts";                        // rename
-opts.process_key = std::nullopt;                  // remove
-opts.time_type = spdlog::pattern_time_type::utc;  // timestamps end in Z
-opts.eol = "\n";                                  // spdlog's default is "\r\n" on Windows
+opts.timestamp.key = "ts";                                  // rename
+opts.process_key = std::nullopt;                            // remove
+opts.timestamp.time_type = spdlog::pattern_time_type::utc;  // timestamps end in Z
+opts.eol = "\n";                                            // spdlog's default is "\r\n" on Windows
 const auto logger = jspdlog::make_stdout_logger("app", opts);
 // {"ts":"2026-05-13T07:00:00.000Z","logger":"app","level":"info","thread":5678,"message":"hi"}
 ```
 
-| Option                                     | Default                        | Meaning                                                  |
-| ------------------------------------------ | ------------------------------ | -------------------------------------------------------- |
-| `timestamp_key`, `logger_key`, `level_key` | `timestamp`, `logger`, `level` | header keys; `std::nullopt` leaves one out               |
-| `severity_key`                             | off                            | a numeric severity after the level                       |
-| `process_key`, `thread_key`                | `process`, `thread`            | header keys; `std::nullopt` leaves one out               |
-| `source`                                   | off                            | the call site, below                                     |
-| `message_key`                              | `message`                      | the message                                              |
-| `exception`                                | see below                      | the exception of an [exception call](#exceptions)        |
-| `level_names`                              | spdlog's                       | the seven level names, trace to off                      |
-| `severity_numbers`                         | OpenTelemetry's                | trace 1, debug 5, info 9, warn 13, error 17, critical 21 |
-| `timestamp_style`                          | `rfc3339_millis`               | see below                                                |
-| `time_type`                                | local                          | local time or UTC                                        |
-| `eol`                                      | spdlog's                       | the line ending                                          |
-| `static_fields`                            | none                           | fields written in every line, below                      |
-| `max_line_size`, `truncated_key`           | off, `truncated`               | see [Long lines](#long-lines)                            |
+| Option                           | Default             | Meaning                                                  |
+| -------------------------------- | ------------------- | -------------------------------------------------------- |
+| `timestamp`                      | see below           | the timestamp                                            |
+| `logger_key`, `level_key`        | `logger`, `level`   | header keys; `std::nullopt` leaves one out               |
+| `severity_key`                   | off                 | a numeric severity after the level                       |
+| `process_key`, `thread_key`      | `process`, `thread` | header keys; `std::nullopt` leaves one out               |
+| `source`                         | off                 | the call site, below                                     |
+| `message_key`                    | `message`           | the message                                              |
+| `exception`                      | see below           | the exception of an [exception call](#exceptions)        |
+| `level_names`                    | spdlog's            | the seven level names, trace to off                      |
+| `severity_numbers`               | OpenTelemetry's     | trace 1, debug 5, info 9, warn 13, error 17, critical 21 |
+| `eol`                            | spdlog's            | the line ending                                          |
+| `static_fields`                  | none                | fields written in every line, below                      |
+| `max_line_size`, `truncated_key` | off, `truncated`    | see [Long lines](#long-lines)                            |
+
+`timestamp` is a `timestamp_options`:
+
+| Member      | Default          | Meaning                                                                                     |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `key`       | `timestamp`      | the key; `std::nullopt` leaves the timestamp out                                            |
+| `format`    | `rfc3339_millis` | a `timestamp_format`: `rfc3339_millis`, `rfc3339_micros`, `rfc3339_nanos` or `epoch_millis` |
+| `time_type` | local            | local time with its offset, or UTC ending in `Z`                                            |
+
+`rfc3339_millis` writes `"2026-11-23T08:00:00.123+01:00"`, and `epoch_millis` a number such as `1795417200123`, for
+which `time_type` does not apply.
 
 `source` is a `source_options`:
 
@@ -381,9 +394,6 @@ const auto logger = jspdlog::make_stdout_logger("app", opts);
 The header fields come in the order timestamp, logger, level, severity, process, thread, source. A key must be written
 as it is given: one with a quote, a backslash, a control character or invalid UTF-8 is rejected, and so is a key used
 twice in one object. The constructors, factories and `install_json_formatter` then throw `std::invalid_argument`.
-
-**Timestamps.** `timestamp_style` is one of `rfc3339_millis` (`"2026-11-23T08:00:00.123+01:00"`), `rfc3339_micros`,
-`rfc3339_nanos` or `epoch_millis` (`1795417200123`, a number, which ignores `time_type`).
 
 #### Static fields
 
@@ -1007,7 +1017,7 @@ surprising output:
 - duplicate keys: fields with a [reserved key](#reserved-keys-and-duplicate-keys) of a sink, and fields of a call that
   repeat a bound key or another key of the call. Release builds do not check this;
 - bytes that are not valid UTF-8 in `raw_json`, which is never checked;
-- two different invalid keys that are replaced by the same text and written by a serializer or a map;
+- two different invalid keys that are replaced by the same text and written by a serializer, a map or a braced list;
 - a serializer that writes more or less than one value: release builds do not check;
 - a discarded nlohmann/json value nested inside another one;
 - time points and timestamps outside the years 0000 to 9999, which are `null`, and a `long double` beyond the range of
@@ -1033,7 +1043,8 @@ current version of each schema, and a change of keys is a minor release with a C
 
 ### API at a glance
 
-The Doxygen comments of the headers are the full reference. Everything is in namespace `jspdlog`.
+The full reference is the comments in the headers, written in Doxygen notation. No generated documentation is
+published. Everything is in namespace `jspdlog`.
 
 | Name                                                                                              | Header            | Purpose                                                          | See                                                 |
 | ------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
@@ -1045,7 +1056,8 @@ The Doxygen comments of the headers are the full reference. Everything is in nam
 | `redacted`, `masked`                                                                              | `jspdlog.h`       | Hide a sensitive value                                           | [Sensitive values](#sensitive-values)               |
 | `as_hex`, `as_base64`                                                                             | `jspdlog.h`       | Bytes as a string                                                | [Bytes](#bytes)                                     |
 | `json_writer`, `serializer`, `jspdlog_serialize`                                                  | `jspdlog.h`       | The JSON form of your own types                                  | [Your own types](#your-own-types)                   |
-| `json_options`, `timestamp_format`                                                                | `jspdlog.h`       | The schema of a sink's lines                                     | [Configuring the line](#configuring-the-line)       |
+| `json_options`                                                                                    | `jspdlog.h`       | The schema of a sink's lines                                     | [Configuring the line](#configuring-the-line)       |
+| `timestamp_options`, `timestamp_format`                                                           | `jspdlog.h`       | The timestamp group of the options and its formats               | [Configuring the line](#configuring-the-line)       |
 | `source_options`, `exception_options`                                                             | `jspdlog.h`       | The call site and exception groups of the options                | [Configuring the line](#configuring-the-line)       |
 | `level_name_table`                                                                                | `jspdlog.h`       | The type of `json_options::level_names`                          | [Configuring the line](#configuring-the-line)       |
 | `presets::ecs`, `gcp`, `datadog`, `otel`                                                          | `presets.h`       | Filled `json_options` for common schemas                         | [Schema presets](#schema-presets)                   |

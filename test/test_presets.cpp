@@ -218,7 +218,7 @@ TEST_CASE("presets: an exception call is written under the key of the schema", "
 {
     const std::runtime_error ex("boom");
     const auto line_of = [&](jspdlog::json_options options) {
-        options.timestamp_key = std::nullopt;
+        options.timestamp.key = std::nullopt;
         options.process_key = std::nullopt;
         options.thread_key = std::nullopt;
         options.logger_key = std::nullopt;
@@ -249,7 +249,7 @@ TEST_CASE("presets: an exception call is written under the key of the schema", "
 TEST_CASE("presets: an exception that is a field value has the fixed member names", "[presets]")
 {
     auto options = jspdlog::presets::datadog();
-    options.timestamp_key = std::nullopt;
+    options.timestamp.key = std::nullopt;
     options.thread_key = std::nullopt;
     options.logger_key = std::nullopt;
     const auto sink = std::make_shared<test_support::capture_sink>();
@@ -271,7 +271,7 @@ TEST_CASE("presets: a logger with a preset, bound schema fields and the call sit
 {
     auto options = jspdlog::presets::ecs();
     options.source.enabled = true;
-    options.timestamp_key = std::nullopt;
+    options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
     const auto sink = std::make_shared<test_support::capture_sink>();

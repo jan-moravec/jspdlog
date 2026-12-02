@@ -755,7 +755,7 @@ TEST_CASE("exceptions: the call exception and a value of it, under every preset"
              jspdlog::presets::otel(),
          })
     {
-        options.timestamp_key = std::nullopt;
+        options.timestamp.key = std::nullopt;
         options.logger_key = std::nullopt;
         options.process_key = std::nullopt;
         options.thread_key = std::nullopt;

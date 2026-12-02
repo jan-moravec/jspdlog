@@ -104,18 +104,22 @@ TEST_CASE("utf8: invalid bytes are replaced on every path", "[utf8]")
             f.logger.with({"k", c.input}).info(jspdlog::fields{});
             CHECK(f.last() == expected);
         }
-        // "a key, in a braced list, a fields object and bound context"
+        // "a key, in a braced list and a fields object, which rejects one with invalid UTF-8"
         {
             const std::string expected = head + "\"" + text + "\":1}";
             f.logger.info({c.input, 1});
             CHECK(f.last() == expected);
             check_line(f.last(), text, "braced list key");
 
-            f.logger.info(jspdlog::fields{c.input, 1});
-            CHECK(f.last() == expected);
-
-            f.logger.with(jspdlog::fields{c.input, 1}).info(jspdlog::fields{});
-            CHECK(f.last() == expected);
+            if (input == text)
+            {
+                f.logger.info(jspdlog::fields{c.input, 1});
+                CHECK(f.last() == expected);
+            }
+            else
+            {
+                CHECK_THROWS_AS((jspdlog::fields{c.input, 1}), std::invalid_argument);
+            }
         }
         // "a message, as a format argument and as a runtime string"
         {

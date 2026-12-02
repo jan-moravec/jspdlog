@@ -22,6 +22,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `hex_value_of` and `base64_value_of` are `hex_value` and `base64_value`.
 - **Breaking:** `basic_message` is internal; `message_t` stays the message parameter type.
 - **Breaking:** `presets::level_name_table` is `jspdlog::level_name_table`, the type of `json_options::level_names`.
+- **Breaking:** a `fields` object throws `std::invalid_argument` for a key with a quote, a backslash, a control
+  character or invalid UTF-8, instead of escaping it. So does `static_fields`, at once rather than when a formatter is
+  made. A braced list still escapes such a key.
+- **Breaking:** the timestamp settings are the group `json_options::timestamp`: `timestamp_key` is `timestamp.key`,
+  `timestamp_style` is `timestamp.format` and `time_type` is `timestamp.time_type`.
 
 ### Removed
 

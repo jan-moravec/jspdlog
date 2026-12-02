@@ -315,7 +315,7 @@ int main(int argc, char **argv)
         for (const auto &style : styles)
         {
             jspdlog::json_options options = options_with(true, false);
-            options.timestamp_style = style.second;
+            options.timestamp.format = style.second;
             const jspdlog::json_logger logger("bench", make_sink(), options);
             run(style.first, [&] { logger.info("request {} handled in {} ms", 42, 7); });
         }

@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -185,11 +186,15 @@ TEST_CASE("trace: trace_keys renames the fields and can leave the flags out", "[
 {
     jspdlog::trace_keys keys;
     keys.trace_id = "traceId";
-    keys.span_id = "span \"id\""; // escaped like any key
+    keys.span_id = "spanId";
     keys.trace_flags = std::nullopt;
-    // A local, because MSVC mis-stringifies raw literals with backslashes inside assertion macros.
-    const std::string expected = R"({"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","span \"id\"":"00f067aa0ba902b7"})";
-    CHECK(jspdlog::trace_fields(example_context(), keys).to_json() == expected);
+    CHECK(
+        jspdlog::trace_fields(example_context(), keys).to_json() ==
+        R"({"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7"})"
+    );
+    // Like any key of a fields object, one that would not be written as it is given is rejected.
+    keys.span_id = "span \"id\"";
+    CHECK_THROWS_AS(jspdlog::trace_fields(example_context(), keys), std::invalid_argument);
 }
 
 TEST_CASE("trace: ecs_trace_fields writes trace.id and span.id", "[trace]")

@@ -291,11 +291,11 @@ TEST_CASE("formatter: the call site is off by default", "[formatter]")
 TEST_CASE("formatter: timestamps are RFC 3339 with milliseconds", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.timestamp_key = "ts";
+    opts.timestamp.key = "ts";
 
     SECTION("utc ends in Z")
     {
-        opts.time_type = spdlog::pattern_time_type::utc;
+        opts.timestamp.time_type = spdlog::pattern_time_type::utc;
         jspdlog::json_formatter formatter(opts);
         const std::string line = format_payload(formatter, "x");
         INFO(line);
@@ -305,7 +305,7 @@ TEST_CASE("formatter: timestamps are RFC 3339 with milliseconds", "[formatter]")
     }
     SECTION("local time ends in an offset")
     {
-        opts.time_type = spdlog::pattern_time_type::local;
+        opts.timestamp.time_type = spdlog::pattern_time_type::local;
         jspdlog::json_formatter formatter(opts);
         const std::string line = format_payload(formatter, "x");
         INFO(line);
@@ -315,7 +315,7 @@ TEST_CASE("formatter: timestamps are RFC 3339 with milliseconds", "[formatter]")
     }
     SECTION("a known instant")
     {
-        opts.time_type = spdlog::pattern_time_type::utc;
+        opts.timestamp.time_type = spdlog::pattern_time_type::utc;
         jspdlog::json_formatter formatter(opts);
         spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
         // 2026-05-13T08:00:00.007Z
@@ -332,7 +332,7 @@ TEST_CASE("formatter: timestamps are RFC 3339 with milliseconds", "[formatter]")
     }
     SECTION("times before the epoch")
     {
-        opts.time_type = spdlog::pattern_time_type::utc;
+        opts.timestamp.time_type = spdlog::pattern_time_type::utc;
         jspdlog::json_formatter formatter(opts);
         spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
         // 1969-12-31T23:59:59.250Z, whose second is -1.
@@ -575,7 +575,7 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
     }
     SECTION("keys left out")
     {
-        opts.timestamp_key = std::nullopt;
+        opts.timestamp.key = std::nullopt;
         opts.logger_key = std::nullopt;
         opts.level_key = std::nullopt;
         opts.process_key = std::nullopt;
@@ -809,15 +809,14 @@ TEST_CASE("formatter: a key of the options that escaping would change is rejecte
     o = deterministic_options();
     o.source.file = "f\n";
     rejected(o);
+    // A static field key is a key of a fields object, so it is rejected when it is inserted.
     o = deterministic_options();
-    o.static_fields = {"s\"", 1};
-    rejected(o);
+    CHECK_THROWS_AS((o.static_fields = {"s\"", 1}), std::invalid_argument);
+    CHECK_THROWS_AS((o.static_fields = {"s\xFE", 1}), std::invalid_argument);
 
-    // Valid UTF-8 outside ASCII is written as it is, and invalid UTF-8 in a static field key is replaced when the
-    // field is inserted.
-    o = deterministic_options();
+    // Valid UTF-8 outside ASCII is written as it is.
     o.message_key = "zpr\xC3\xA1va";
-    o.static_fields = {"s\xFE", 1};
+    o.static_fields = {"zpr\xC3\xA1vy", 1};
     CHECK_NOTHROW(jspdlog::json_formatter(o));
 }
 
@@ -1066,8 +1065,8 @@ std::string format_at(jspdlog::json_options opts, spdlog::log_clock::time_point 
 {
     opts.logger_key = std::nullopt;
     opts.level_key = std::nullopt;
-    opts.timestamp_key = "ts";
-    opts.time_type = spdlog::pattern_time_type::utc;
+    opts.timestamp.key = "ts";
+    opts.timestamp.time_type = spdlog::pattern_time_type::utc;
     jspdlog::json_formatter formatter(opts);
     spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
     msg.time = time;
@@ -1189,7 +1188,7 @@ TEST_CASE("formatter: severity_key writes a number after the level", "[formatter
     SECTION("between the level and the process")
     {
         opts.process_key = "pid";
-        opts.timestamp_key = "ts";
+        opts.timestamp.key = "ts";
         jspdlog::json_formatter formatter(opts);
         const std::string line = format_payload(formatter, "x");
         INFO(line);
@@ -1219,14 +1218,14 @@ TEST_CASE("formatter: the timestamp formats", "[formatter]")
     }
     SECTION("microseconds")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::rfc3339_micros;
+        opts.timestamp.format = jspdlog::timestamp_format::rfc3339_micros;
         const std::string expected = R"({"ts":"2026-05-13T08:00:00.)" + fraction(nanos, 6) + "Z\"}\n";
         CHECK(format_at(opts, time) == expected);
         CHECK(fraction(nanos, 6) == "123456");
     }
     SECTION("nanoseconds")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::rfc3339_nanos;
+        opts.timestamp.format = jspdlog::timestamp_format::rfc3339_nanos;
         const std::string expected = R"({"ts":"2026-05-13T08:00:00.)" + fraction(nanos, 9) + "Z\"}\n";
         CHECK(format_at(opts, time) == expected);
         // The clock cuts the digits it cannot count: 123456789 with 1 ns, 123456700 with 100 ns, 123456000 with 1 us.
@@ -1234,16 +1233,16 @@ TEST_CASE("formatter: the timestamp formats", "[formatter]")
     }
     SECTION("epoch milliseconds are a number")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::epoch_millis;
+        opts.timestamp.format = jspdlog::timestamp_format::epoch_millis;
         const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count();
         CHECK(millis == 1778659200123);
         CHECK(format_at(opts, time) == "{\"ts\":" + std::to_string(millis) + "}\n");
     }
     SECTION("epoch milliseconds ignore the time type")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::epoch_millis;
-        opts.timestamp_key = "ts";
-        opts.time_type = spdlog::pattern_time_type::local;
+        opts.timestamp.format = jspdlog::timestamp_format::epoch_millis;
+        opts.timestamp.key = "ts";
+        opts.timestamp.time_type = spdlog::pattern_time_type::local;
         jspdlog::json_formatter formatter(opts);
         spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
         msg.time = time;
@@ -1254,9 +1253,9 @@ TEST_CASE("formatter: the timestamp formats", "[formatter]")
     }
     SECTION("the cached second is rebuilt, and the fraction changes within a second")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::rfc3339_micros;
-        opts.timestamp_key = "ts";
-        opts.time_type = spdlog::pattern_time_type::utc;
+        opts.timestamp.format = jspdlog::timestamp_format::rfc3339_micros;
+        opts.timestamp.key = "ts";
+        opts.timestamp.time_type = spdlog::pattern_time_type::utc;
         jspdlog::json_formatter formatter(opts);
         spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
         spdlog::memory_buf_t buf;
@@ -1280,7 +1279,7 @@ TEST_CASE("formatter: times before the epoch round down", "[formatter]")
 
     SECTION("epoch milliseconds")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::epoch_millis;
+        opts.timestamp.format = jspdlog::timestamp_format::epoch_millis;
         CHECK(format_at(opts, time) == "{\"ts\":-751}\n");
     }
     const long long nanos = nanos_of_second(time);
@@ -1292,14 +1291,14 @@ TEST_CASE("formatter: times before the epoch round down", "[formatter]")
     }
     SECTION("microseconds")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::rfc3339_micros;
+        opts.timestamp.format = jspdlog::timestamp_format::rfc3339_micros;
         const std::string expected = R"({"ts":"1969-12-31T23:59:59.)" + fraction(nanos, 6) + "Z\"}\n";
         CHECK(format_at(opts, time) == expected);
         CHECK((fraction(nanos, 6) == "249876" || fraction(nanos, 6) == "249877")); // 1 us clocks truncate toward zero
     }
     SECTION("nanoseconds")
     {
-        opts.timestamp_style = jspdlog::timestamp_format::rfc3339_nanos;
+        opts.timestamp.format = jspdlog::timestamp_format::rfc3339_nanos;
         const std::string expected = R"({"ts":"1969-12-31T23:59:59.)" + fraction(nanos, 9) + "Z\"}\n";
         CHECK(format_at(opts, time) == expected);
     }
@@ -1340,8 +1339,8 @@ TEST_CASE("formatter: a timestamp before 1970 is valid in UTC and local time", "
 
     // Local time, or UTC where the C library cannot convert the second, as on Windows.
     auto opts = no_header_options();
-    opts.timestamp_key = "ts";
-    opts.time_type = spdlog::pattern_time_type::local;
+    opts.timestamp.key = "ts";
+    opts.timestamp.time_type = spdlog::pattern_time_type::local;
     jspdlog::json_formatter formatter(opts);
     spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
     msg.time = before;
@@ -1363,7 +1362,7 @@ TEST_CASE("formatter: the ends of the clock give a valid line", "[formatter]")
         for (const auto style : {jspdlog::timestamp_format::rfc3339_nanos, jspdlog::timestamp_format::epoch_millis})
         {
             auto opts = deterministic_options();
-            opts.timestamp_style = style;
+            opts.timestamp.format = style;
             std::string line = format_at(opts, time);
             line.pop_back(); // the line terminator
             INFO(line);
@@ -1531,8 +1530,8 @@ TEST_CASE("formatter: a year outside 0000 to 9999 is null", "[formatter]")
     CHECK(format_at(opts, after) == "{\"ts\":null}\n");
     // The cached second is rebuilt after a null, and a null after a string.
     jspdlog::json_options cached = no_header_options();
-    cached.timestamp_key = "ts";
-    cached.time_type = spdlog::pattern_time_type::utc;
+    cached.timestamp.key = "ts";
+    cached.timestamp.time_type = spdlog::pattern_time_type::utc;
     jspdlog::json_formatter formatter(cached);
     spdlog::details::log_msg msg("name", jspdlog::level::info, "x");
     std::vector<std::string> lines;

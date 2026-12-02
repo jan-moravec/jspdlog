@@ -402,7 +402,7 @@ TEST_CASE("json_options: eol and time type", "[json_options]")
     std::ostringstream oss;
     jspdlog::json_options opts;
     opts.eol = "\n";
-    opts.time_type = spdlog::pattern_time_type::utc;
+    opts.timestamp.time_type = spdlog::pattern_time_type::utc;
     const jspdlog::json_logger logger("t", std::make_shared<spdlog::sinks::ostream_sink_mt>(oss), opts);
     logger.info("x");
 
@@ -468,11 +468,11 @@ TEST_CASE("json_logger: construction", "[json_logger]")
 TEST_CASE("json_logger: wrap keeps the formatters of the sinks", "[json_logger]")
 {
     auto ecs = jspdlog::presets::ecs();
-    ecs.timestamp_key = std::nullopt;
+    ecs.timestamp.key = std::nullopt;
     ecs.process_key = std::nullopt;
     ecs.thread_key = std::nullopt;
     auto datadog = jspdlog::presets::datadog();
-    datadog.timestamp_key = std::nullopt;
+    datadog.timestamp.key = std::nullopt;
     datadog.thread_key = std::nullopt;
     const auto first = std::make_shared<test_support::capture_sink>();
     const auto second = std::make_shared<test_support::capture_sink>();
@@ -516,11 +516,11 @@ TEST_CASE("json_logger: wrap on a sink without a json_formatter shows the payloa
 TEST_CASE("json_logger: one set of options writes the whole line of a shared sink", "[json_logger]")
 {
     auto ecs = jspdlog::presets::ecs();
-    ecs.timestamp_key = std::nullopt;
+    ecs.timestamp.key = std::nullopt;
     ecs.process_key = std::nullopt;
     ecs.thread_key = std::nullopt;
     auto datadog = jspdlog::presets::datadog();
-    datadog.timestamp_key = std::nullopt;
+    datadog.timestamp.key = std::nullopt;
     datadog.thread_key = std::nullopt;
     const auto sink = std::make_shared<test_support::capture_sink>();
     const jspdlog::json_logger first("a", sink, ecs);
