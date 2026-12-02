@@ -448,24 +448,24 @@ TEST_CASE("json_logger: construction", "[json_logger]")
             std::invalid_argument
         );
     }
-    SECTION("adopt replaces the formatter of an existing logger")
+    SECTION("install_json_formatter and wrap take over an existing logger")
     {
         const auto sink = std::make_shared<test_support::capture_sink>();
         auto raw = std::make_shared<spdlog::logger>("raw", sink);
         raw->set_pattern("%v");
-        const auto logger = jspdlog::json_logger::adopt(raw, test_support::deterministic_options());
+        jspdlog::install_json_formatter(*raw, test_support::deterministic_options());
+        const auto logger = jspdlog::json_logger::wrap(raw);
         logger.info("adopted");
         CHECK(sink->last() == R"({"logger":"raw","level":"info","message":"adopted"})");
         CHECK(logger.spdlog_logger() == raw);
     }
-    SECTION("adopt and attach reject null")
+    SECTION("wrap rejects null")
     {
-        CHECK_THROWS_AS(jspdlog::json_logger::adopt(nullptr), std::invalid_argument);
-        CHECK_THROWS_AS(jspdlog::json_logger::attach(nullptr), std::invalid_argument);
+        CHECK_THROWS_AS(jspdlog::json_logger::wrap(nullptr), std::invalid_argument);
     }
 }
 
-TEST_CASE("json_logger: attach keeps the formatters of the sinks", "[json_logger]")
+TEST_CASE("json_logger: wrap keeps the formatters of the sinks", "[json_logger]")
 {
     auto ecs = jspdlog::presets::ecs();
     ecs.timestamp_key = std::nullopt;
@@ -480,7 +480,7 @@ TEST_CASE("json_logger: attach keeps the formatters of the sinks", "[json_logger
     jspdlog::install_json_formatter(*second, datadog);
 
     const auto raw = std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{first, second});
-    const auto db = jspdlog::json_logger::attach(raw);
+    const auto db = jspdlog::json_logger::wrap(raw);
     CHECK(db.spdlog_logger() == raw);
     CHECK(db.context().empty());
     // Each sink writes its own schema, exceptions included.
@@ -496,17 +496,17 @@ TEST_CASE("json_logger: attach keeps the formatters of the sinks", "[json_logger
 
     // A second logger on the same sinks changes nothing about them.
     const auto http =
-        jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{first, second}));
+        jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{first, second}));
     http.with({"a", 1}).info("y");
     CHECK(first->last() == R"({"log.logger":"http","log.level":"info","a":1,"message":"y"})");
     CHECK(second->last() == R"({"logger.name":"http","status":"info","a":1,"message":"y"})");
 }
 
-TEST_CASE("json_logger: attach on a sink without a json_formatter shows the payload protocol", "[json_logger]")
+TEST_CASE("json_logger: wrap on a sink without a json_formatter shows the payload protocol", "[json_logger]")
 {
     const auto sink = std::make_shared<test_support::capture_sink>();
     sink->set_pattern("%v");
-    const auto logger = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("t", sink));
+    const auto logger = jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("t", sink));
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
     // The version byte, then the sizes of the fields and of the exception section.

@@ -563,12 +563,11 @@ fields, the exception and the message, so the formatter can write the exception 
 ### Options belong to sinks
 
 `json_options` describe the output of a sink, and only the sink's `json_formatter` applies them. A line follows one set
-of options, header keys and exception keys alike, whoever logged it. The `json_logger` constructors and `adopt()` (which
-wraps an existing `spdlog::logger`) take options only to install them on the logger's sinks, replacing the formatter
+of options, header keys and exception keys alike, whoever logged it. The `json_logger` constructors take options only to install them on the logger's sinks, replacing the formatter
 that was there. So two loggers created with different options on one sink both write with the options of the last one.
 
-To give each sink its own schema, set the sinks up once and wrap the loggers with `json_logger::attach`, which installs
-nothing:
+To give each sink its own schema, set the sinks up once with `install_json_formatter` and wrap the loggers with
+`json_logger::wrap`, which installs nothing:
 
 ```cpp
 auto file = std::make_shared<spdlog::sinks::basic_file_sink_mt>("app.ecs.json");
@@ -576,13 +575,13 @@ auto console = std::make_shared<spdlog::sinks::stdout_sink_mt>();
 jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
 jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
 
-auto db = jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}));
+auto db = jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}));
 auto http =
-    jspdlog::json_logger::attach(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{file, console}));
+    jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{file, console}));
 // Each sink writes its own schema for both loggers, exceptions included.
 ```
 
-A sink of an attached logger that has no `json_formatter` writes jspdlog's payload text.
+A sink of a wrapped logger that has no `json_formatter` writes jspdlog's payload text.
 
 ### Libraries and modules
 
@@ -600,7 +599,7 @@ platform:
 The token travels inside a `json_logger`, so one rule makes every platform work:
 
 > **The module that owns a sink creates the json_loggers and the error handlers for it. Other modules receive a
-> `json_logger`, or `clone()` one. They never construct, `adopt()`, `attach()`, `install_json_formatter` or
+> `json_logger`, or `clone()` one. They never construct, `wrap()`, `install_json_formatter` or
 > `make_error_handler` with a sink they do not own.**
 
 ```cpp
@@ -617,8 +616,8 @@ and error handler, and keeps the logger it came from alive, with the worker of a
 
 | What a module does with a sink it does not own                      | What happens                                              |
 | ------------------------------------------------------------------- | --------------------------------------------------------- |
-| `attach()` and log                                                  | Its lines have the fields inside the message              |
-| construct, `adopt()` or `install_json_formatter`                    | The owner's lines have the fields inside the message      |
+| `wrap()` and log                                                    | Its lines have the fields inside the message              |
+| construct or `install_json_formatter`                               | The owner's lines have the fields inside the message      |
 | `make_error_handler` with that sink as `error_report_options::sink` | The sink's formatter escapes each report into the message |
 
 Every such line is still valid JSON. A debug build reports a payload of another module's token, or of another jspdlog
@@ -843,7 +842,7 @@ jspdlog is a thin layer, and almost all of spdlog stays available.
 | -------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
 | any sink that formats lines: console, files, custom sinks from `base_sink` | sinks that write the raw message                        | `set_pattern()` or `set_formatter()` on the logger |
 | levels, `flush_on()`, `flush()`, the error handler                         | sinks added later, and sinks shared with a plain logger | the same globally on a registered logger (v1)      |
-| async through `async_sink` (v2) or `adopt()` (v1)                          | `attach` on a sink that has no `json_formatter`         |                                                    |
+| async through `async_sink` (v2) or `wrap()` (v1)                           | `wrap` on a sink that has no `json_formatter`           |                                                    |
 | logging through `spdlog_logger()` and spdlog's macros: the text is escaped | the lifetime of spdlog v1's async thread pool           |                                                    |
 | v1 `enable_backtrace()`, `dup_filter_sink`, the v1 registry and `get()`    | `SPDLOG_LEVEL_NAMES`, which changes the `level` values  |                                                    |
 
@@ -858,7 +857,7 @@ jspdlog::json_logger logger("app", {console, file});
 ```
 
 - **Shared sinks.** Two json_loggers can share a sink; each line carries the name of the logger that wrote it. The sink
-  has one formatter, so use one set of options per sink, or [attach](#options-belong-to-sinks) the loggers.
+  has one formatter, so use one set of options per sink, or [wrap](#options-belong-to-sinks) the loggers.
 
 - **Sinks shared with a plain spdlog logger, and sinks added later** through `sinks().push_back(...)` or
   `dist_sink::add_sink`: call `install_json_formatter(*sink, options)` on them.
@@ -892,7 +891,8 @@ jspdlog::json_logger logger("app", {console, file});
 #### Async logging
 
 [`make_async_logger`](#factories) works with both spdlog versions and owns its worker. To build it yourself: spdlog v2
-makes async a sink; spdlog v1 makes it a logger type, which you wrap with `adopt()`:
+makes async a sink; spdlog v1 makes it a logger type: install the formatter on it with
+`install_json_formatter`, then `wrap` it:
 
 ```cpp
 // spdlog v2
@@ -901,7 +901,9 @@ cfg.sinks = {std::make_shared<spdlog::sinks::stdout_color_sink_mt>()};
 jspdlog::json_logger logger("app", std::make_shared<spdlog::sinks::async_sink>(cfg));
 
 // spdlog v1
-auto logger = jspdlog::json_logger::adopt(spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("app"));
+auto async = spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("app");
+jspdlog::install_json_formatter(*async);
+auto logger = jspdlog::json_logger::wrap(async);
 ```
 
 Fields are serialized on the calling thread, so nothing captured by reference can dangle on the worker thread. A
@@ -917,7 +919,7 @@ Several threads can log through the same `json_logger`, its copies and children.
 jspdlog never registers its loggers and never touches spdlog's global state. In the spdlog v1 registry, a registered
 json_logger's `spdlog::logger` is safe with `get`, `drop`, `set_level`, `flush_on`, `flush_every`,
 `cfg::load_env_levels` and `set_error_handler`. `set_pattern`, `set_formatter` and `initialize_logger` replace the
-formatter on its sinks; after `create_async`, call `adopt()`, which installs the formatter last. spdlog v2 has no
+formatter on its sinks; after `create_async`, call `install_json_formatter` last, then `wrap`. spdlog v2 has no
 registry, only a global logger.
 
 #### Compile-time settings
@@ -938,16 +940,16 @@ spdlog's MDC (the `%&` flag) is thread-local global state and is not in jspdlog'
 
 One header supports both; these are the differences you act on.
 
-| Area                | v1.x (1.12 or newer)                    | v2.x                       | With jspdlog                                          |
-| ------------------- | --------------------------------------- | -------------------------- | ----------------------------------------------------- |
-| Level type          | `spdlog::level::level_enum`             | `enum class spdlog::level` | `jspdlog::level::info` works for both                 |
-| Async               | `async_logger` and a thread pool        | `async_sink`               | `make_async_logger`, or your own with `adopt()` on v1 |
-| Async `discard_new` | not in 1.12                             | yes                        | `make_async_logger` throws where it is missing        |
-| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `spdlog::filename_t`                   |
-| Default logger      | `spdlog::default_logger()`              | `spdlog::global_logger()`  | `install_json_formatter` on either                    |
-| Registry            | `register_logger`, `get`, `set_pattern` | removed                    | see [Registry](#registry-and-default-logger)          |
-| Async worker errors | the logger's error handler              | `async_sink`'s own handler | `make_async_logger` installs both                     |
-| `std::format` mode  | `SPDLOG_USE_STD_FORMAT` with C++20      | none                       | supported                                             |
+| Area                | v1.x (1.12 or newer)                    | v2.x                       | With jspdlog                                         |
+| ------------------- | --------------------------------------- | -------------------------- | ---------------------------------------------------- |
+| Level type          | `spdlog::level::level_enum`             | `enum class spdlog::level` | `jspdlog::level::info` works for both                |
+| Async               | `async_logger` and a thread pool        | `async_sink`               | `make_async_logger`, or your own with `wrap()` on v1 |
+| Async `discard_new` | not in 1.12                             | yes                        | `make_async_logger` throws where it is missing       |
+| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `spdlog::filename_t`                  |
+| Default logger      | `spdlog::default_logger()`              | `spdlog::global_logger()`  | `install_json_formatter` on either                   |
+| Registry            | `register_logger`, `get`, `set_pattern` | removed                    | see [Registry](#registry-and-default-logger)         |
+| Async worker errors | the logger's error handler              | `async_sink`'s own handler | `make_async_logger` installs both                    |
+| `std::format` mode  | `SPDLOG_USE_STD_FORMAT` with C++20      | none                       | supported                                            |
 
 ### Text encoding
 
@@ -1014,7 +1016,7 @@ The Doxygen comments of the headers are the full reference. Everything is in nam
 | Name                                                                                              | Header        | Purpose                                          | See                                                 |
 | ------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------ | --------------------------------------------------- |
 | `json_logger`                                                                                     | `jspdlog.h`   | The logger: levels, `log`, `with`, `clone`, `at` | [Logging calls](#logging-calls)                     |
-| `json_logger::adopt`, `json_logger::attach`                                                       | `jspdlog.h`   | Wrap an existing `spdlog::logger`                | [Options belong to sinks](#options-belong-to-sinks) |
+| `json_logger::wrap`, `install_json_formatter`                                                     | `jspdlog.h`   | Wrap an existing `spdlog::logger`                | [Options belong to sinks](#options-belong-to-sinks) |
 | `level`                                                                                           | `jspdlog.h`   | spdlog's level type of either version            | [spdlog v1 and v2](#spdlog-v1-and-v2)               |
 | `fields`                                                                                          | `jspdlog.h`   | Typed keys and values, serialized when built     | [Fields](#fields-and-child-loggers)                 |
 | `raw_json`                                                                                        | `jspdlog.h`   | Pre-serialized JSON as a value                   | [JSON libraries](#json-libraries)                   |

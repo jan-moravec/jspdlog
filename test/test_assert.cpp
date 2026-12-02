@@ -359,7 +359,7 @@ TEST_CASE("assert: a payload with another token is reported and escaped", "[asse
     REQUIRE(failures().size() == 1);
     const std::string expected =
         "jspdlog: a payload with another module's token; pass the json_logger to that module or "
-        "clone() it instead of attach, adopt or a constructor on a shared sink";
+        "clone() it instead of wrap or a constructor on a shared sink";
     CHECK(failures().front() == expected);
     std::string line = R"({"logger":"t","level":"info","message":)";
     jspdlog::detail::append_json_quoted(line, payload);

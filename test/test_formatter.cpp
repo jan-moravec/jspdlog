@@ -1480,7 +1480,6 @@ TEST_CASE("formatter: everything that creates a formatter checks the options", "
 
     // A rejected call leaves the formatter that was installed.
     const auto logger = test_support::make_plain_logger("t", sink);
-    CHECK_THROWS_AS(jspdlog::json_logger::adopt(logger, o), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::install_json_formatter(*logger, o), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::install_json_formatter(*sink, o), std::invalid_argument);
     logger->info("x");
