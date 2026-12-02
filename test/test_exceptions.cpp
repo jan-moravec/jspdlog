@@ -101,7 +101,8 @@ std::string logged_type(const Ex &ex)
 } // namespace
 
 TEST_CASE(
-    "exceptions: the call form writes the exception under error_key, after the other per-call fields", "[exceptions]"
+    "exceptions: the call form writes the exception under exception.key, after the other per-call fields",
+    "[exceptions]"
 )
 {
     const fixture f;
@@ -512,10 +513,10 @@ TEST_CASE("exceptions: a serializer of a user type wins over the exception form"
 TEST_CASE("exceptions: the options name the keys of the exception of a call", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
-    opts.error_key = "exception";
-    opts.error_type_key = "kind";
-    opts.error_message_key = "text";
-    opts.error_cause_key = "why";
+    opts.exception.key = "exception";
+    opts.exception.type = "kind";
+    opts.exception.message = "text";
+    opts.exception.cause = "why";
     const fixture f("t", opts);
     const std::runtime_error ex("boom");
     f.logger.error(ex, {"k", 1});
@@ -557,7 +558,7 @@ TEST_CASE("exceptions: the options name the keys of the exception of a call", "[
 TEST_CASE("exceptions: the cause key of the call is renamed at every depth", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
-    opts.error_cause_key = "caused_by";
+    opts.exception.cause = "caused_by";
     const fixture f("t", opts);
     try
     {
@@ -637,7 +638,7 @@ void jspdlog_serialize(jspdlog::json_writer &w, const prebuilt_report &r)
 TEST_CASE("exceptions: nested fields and serializers write the fixed keys", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
-    opts.error_type_key = "kind";
+    opts.exception.type = "kind";
     const fixture f("t", opts);
     const std::runtime_error ex("boom");
     const std::string object = R"({"type":"std::runtime_error","message":"boom"})";
@@ -708,7 +709,7 @@ struct throwing_what : std::exception
 TEST_CASE("exceptions: an exception whose writing throws keeps the line", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
-    opts.error_type_key = "kind";
+    opts.exception.type = "kind";
     const fixture f("t", opts);
     int errors = 0;
     f.logger.spdlog_logger()->set_error_handler([&errors](const std::string & /*message*/) { ++errors; });
@@ -764,12 +765,12 @@ TEST_CASE("exceptions: the call exception and a value of it, under every preset"
         const fixture f("t", options);
         // The members of the call's exception have the names of the options.
         std::string type = R"(")";
-        type.append(options.error_type_key).append(R"(":)");
+        type.append(options.exception.type).append(R"(":)");
         std::string key = R"(")";
-        key.append(options.error_key).append(R"(":)");
+        key.append(options.exception.key).append(R"(":)");
         std::string call = key;
-        call.append("{").append(type).append(R"("std::runtime_error",")").append(options.error_message_key);
-        call.append(R"(":"outer",")").append(options.error_cause_key).append(R"(":{)").append(type);
+        call.append("{").append(type).append(R"("std::runtime_error",")").append(options.exception.message);
+        call.append(R"(":"outer",")").append(options.exception.cause).append(R"(":{)").append(type);
         call.append(R"("unknown"}})");
         INFO(call);
 
@@ -902,9 +903,9 @@ TEST_CASE("exceptions: std::current_exception() in catch (...)", "[exceptions]")
 TEST_CASE("exceptions: a std::exception_ptr takes the error key as an exception does", "[exceptions]")
 {
     auto opts = test_support::deterministic_options();
-    opts.error_key = "failure";
-    opts.error_type_key = "kind";
-    opts.error_message_key = "text";
+    opts.exception.key = "failure";
+    opts.exception.type = "kind";
+    opts.exception.message = "text";
     const fixture f("t", opts);
     f.logger.with({"a", 1}).error(std::make_exception_ptr(std::runtime_error("boom")), {"b", 2});
     CHECK(

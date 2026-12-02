@@ -165,10 +165,10 @@ TEST_CASE("formatter: the header keys can be renamed", "[formatter]")
     CHECK(f.last() == R"({"name":"t","severity":"warning","message":"x"})");
 }
 
-TEST_CASE("formatter: source_key writes the base name of the call site", "[formatter]")
+TEST_CASE("formatter: source.enabled writes the base name of the call site", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.source_key = "source";
+    opts.source.enabled = true;
     const fixture f("t", opts);
 
     SPDLOG_LOGGER_INFO(f.logger.spdlog_logger(), "from a macro");
@@ -209,10 +209,10 @@ TEST_CASE("formatter: source_key writes the base name of the call site", "[forma
 TEST_CASE("formatter: the call site keys rename the object members", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.source_key = "source";
-    opts.source_file_key = "f";
-    opts.source_line_key = "l";
-    opts.source_function_key = "fn";
+    opts.source.enabled = true;
+    opts.source.file = "f";
+    opts.source.line = "l";
+    opts.source.function = "fn";
     const fixture f("t", opts);
     f.logger.spdlog_logger()->log(spdlog::source_loc{"dir/a.cpp", 12, "run"}, jspdlog::level::info, "x");
     const std::string expected =
@@ -220,11 +220,12 @@ TEST_CASE("formatter: the call site keys rename the object members", "[formatter
     CHECK(f.last() == expected);
 }
 
-TEST_CASE("formatter: source_flat writes the call site as fields of the line", "[formatter]")
+TEST_CASE("formatter: source.flat writes the call site as fields of the line", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.source_key = "unused";
-    opts.source_flat = true;
+    opts.source.enabled = true;
+    opts.source.key = "unused";
+    opts.source.flat = true;
     const fixture f("t", opts);
     f.logger.spdlog_logger()->log(spdlog::source_loc{"dir/a.cpp", 12, "run"}, jspdlog::level::info, "x");
     const std::string expected =
@@ -238,9 +239,9 @@ TEST_CASE("formatter: source_flat writes the call site as fields of the line", "
     CHECK(line.find(R"(,"k":1,"n":2,"message":"y"})") != std::string::npos);
 
     // The renamed keys, and a line without a call site.
-    opts.source_file_key = "log.origin.file.name";
-    opts.source_line_key = "log.origin.file.line";
-    opts.source_function_key = "log.origin.function";
+    opts.source.file = "log.origin.file.name";
+    opts.source.line = "log.origin.file.line";
+    opts.source.function = "log.origin.function";
     const fixture g("t", opts);
     g.logger.spdlog_logger()->log(spdlog::source_loc{"a.cpp", 3, "fn"}, jspdlog::level::info, "x");
     const std::string renamed =
@@ -250,13 +251,37 @@ TEST_CASE("formatter: source_flat writes the call site as fields of the line", "
     g.logger.spdlog_logger()->log(spdlog::source_loc{}, jspdlog::level::info, "y");
     CHECK(g.last() == R"({"logger":"t","level":"info","message":"y"})");
 
-    opts.source_key = std::nullopt;
+    opts.source.enabled = false;
     const fixture off("t", opts);
     off.logger.info("z");
     CHECK(off.last() == R"({"logger":"t","level":"info","message":"z"})");
 }
 
-TEST_CASE("formatter: source_key is off by default", "[formatter]")
+TEST_CASE("formatter: default source_options with enabled set write a source object", "[formatter]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.source.enabled = true;
+    const auto sink = std::make_shared<test_support::capture_sink>();
+    const jspdlog::json_logger logger("t", sink, opts);
+    logger.info("x");
+    CHECK(sink->last().find(R"("source":{"file":"test_formatter.cpp","line":)") != std::string::npos);
+}
+
+TEST_CASE("formatter: the ECS preset with the call site on writes three flat fields", "[formatter]")
+{
+    auto opts = jspdlog::presets::ecs();
+    opts.source.enabled = true;
+    opts.source.key = "ignored";
+    const auto sink = std::make_shared<test_support::capture_sink>();
+    const jspdlog::json_logger logger("t", sink, opts);
+    logger.info("x");
+    const std::string line = sink->last();
+    CHECK(line.find(R"("log.origin.file.name":"test_formatter.cpp","log.origin.file.line":)") != std::string::npos);
+    CHECK(line.find(R"("log.origin.function":)") != std::string::npos);
+    CHECK(line.find("ignored") == std::string::npos);
+}
+
+TEST_CASE("formatter: the call site is off by default", "[formatter]")
 {
     const fixture f;
     SPDLOG_LOGGER_INFO(f.logger.spdlog_logger(), "x");
@@ -411,10 +436,10 @@ std::string payload_of(const std::string &fields, const std::string &exception =
 jspdlog::json_options renamed_exception_keys()
 {
     jspdlog::json_options opts = no_header_options();
-    opts.error_key = "E";
-    opts.error_type_key = "T";
-    opts.error_message_key = "M";
-    opts.error_cause_key = "C";
+    opts.exception.key = "E";
+    opts.exception.type = "T";
+    opts.exception.message = "M";
+    opts.exception.cause = "C";
     return opts;
 }
 
@@ -533,17 +558,19 @@ TEST_CASE("formatter: reserved_keys lists the keys of a line in its order", "[fo
     SECTION("the source object, whose members are not keys of the line")
     {
         opts.severity_key = "severity";
-        opts.source_key = "src";
+        opts.source.enabled = true;
+        opts.source.key = "src";
         const keys expected{"timestamp", "logger", "level", "severity", "process", "thread", "src", "message"};
         CHECK(reserved_keys(opts) == expected);
     }
-    SECTION("the flat call site, which does not use the text of source_key")
+    SECTION("the flat call site, which does not use source.key")
     {
-        opts.source_key = "src";
-        opts.source_flat = true;
+        opts.source.enabled = true;
+        opts.source.key = "src";
+        opts.source.flat = true;
         const keys flat{"timestamp", "logger", "level", "process", "thread", "file", "line", "function", "message"};
         CHECK(reserved_keys(opts) == flat);
-        opts.source_key = std::nullopt; // the call site is off
+        opts.source.enabled = false; // the call site is off
         CHECK(reserved_keys(opts) == keys{"timestamp", "logger", "level", "process", "thread", "message"});
     }
     SECTION("keys left out")
@@ -777,10 +804,10 @@ TEST_CASE("formatter: a key of the options that escaping would change is rejecte
     o.message_key = "msg\xFF";
     rejected(o);
     o = deterministic_options();
-    o.error_type_key = "t\\";
+    o.exception.type = "t\\";
     rejected(o);
     o = deterministic_options();
-    o.source_file_key = "f\n";
+    o.source.file = "f\n";
     rejected(o);
     o = deterministic_options();
     o.static_fields = {"s\"", 1};
@@ -819,7 +846,8 @@ TEST_CASE("formatter: static fields are in every line, after the header fields",
     }
     SECTION("after the call site")
     {
-        opts.source_key = "src";
+        opts.source.enabled = true;
+        opts.source.key = "src";
         const fixture with_source("t", opts);
         with_source.logger.at(jspdlog::call_site::of("a.cpp", 3, "f")).info("x");
         CHECK(
@@ -870,8 +898,8 @@ TEST_CASE("formatter: static fields alone start the line", "[formatter]")
 TEST_CASE("formatter: an exception as a static value has the fixed keys", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.error_type_key = "kind";
-    opts.error_message_key = "text";
+    opts.exception.type = "kind";
+    opts.exception.message = "text";
     opts.static_fields = {"started_after", std::runtime_error("crash"), "nested", fields{"e", std::runtime_error("x")}};
     const fixture f("t", opts);
     f.logger.info("x");
@@ -884,7 +912,8 @@ TEST_CASE("formatter: an exception as a static value has the fixed keys", "[form
 TEST_CASE("formatter: a static field with a key of the line throws", "[formatter]")
 {
     auto opts = deterministic_options();
-    opts.source_key = "src";
+    opts.source.enabled = true;
+    opts.source.key = "src";
     for (const char *key : {"logger", "level", "src", "message", "error"})
     {
         INFO(key);
@@ -895,8 +924,8 @@ TEST_CASE("formatter: a static field with a key of the line throws", "[formatter
     // Keys that are off, and the members of the call site object and of an exception object, are free.
     opts.static_fields = {"timestamp", 1, "file", 2, "type", 3};
     CHECK_NOTHROW(jspdlog::json_formatter(opts));
-    // With source_flat the three call site keys are keys of the line, and the text of source_key is not.
-    opts.source_flat = true;
+    // With source.flat the three call site keys are keys of the line, and source.key is not.
+    opts.source.flat = true;
     CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
     opts.static_fields = {"src", 1};
     CHECK_NOTHROW(jspdlog::json_formatter(opts));
@@ -922,7 +951,7 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
     auto ecs = jspdlog::presets::ecs();
     const keys ecs_plain{"@timestamp", "log.logger", "log.level", "process.pid", "process.thread.id", "message"};
     CHECK(reserved_keys(ecs) == ecs_plain);
-    ecs.source_key = "source";
+    ecs.source.enabled = true;
     const keys ecs_source{
         "@timestamp",
         "log.logger",
@@ -938,7 +967,8 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
 
     auto gcp = jspdlog::presets::gcp();
     CHECK(reserved_keys(gcp) == keys{"time", "logger", "severity", "process", "thread", "message"});
-    gcp.source_key = "logging.googleapis.com/sourceLocation";
+    gcp.source.enabled = true;
+    gcp.source.key = "logging.googleapis.com/sourceLocation";
     const keys gcp_source{
         "time",
         "logger",
@@ -952,7 +982,7 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
 
     auto datadog = jspdlog::presets::datadog();
     CHECK(reserved_keys(datadog) == keys{"timestamp", "logger.name", "status", "logger.thread_name", "message"});
-    datadog.source_key = "source";
+    datadog.source.enabled = true;
     const keys datadog_source{"timestamp", "logger.name", "status", "logger.thread_name", "source", "message"};
     CHECK(reserved_keys(datadog) == datadog_source);
 
@@ -967,7 +997,7 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
         "body",
     };
     CHECK(reserved_keys(otel) == otel_plain);
-    otel.source_key = "source";
+    otel.source.enabled = true;
     const keys otel_source{
         "timestamp",
         "logger",
@@ -1361,53 +1391,55 @@ TEST_CASE("formatter: options that would write a key twice are rejected", "[form
     }
     SECTION("a header key and the error key")
     {
-        o.error_key = "level";
+        o.exception.key = "level";
         rejected(o);
     }
     SECTION("the message key and the error key")
     {
-        o.error_key = "message";
+        o.exception.key = "message";
         rejected(o);
     }
     SECTION("the severity key and the source key")
     {
         o.severity_key = "source";
-        o.source_key = "source";
+        o.source.enabled = true;
         rejected(o);
     }
     SECTION("a flat call site key and a header key")
     {
-        o.source_key = "unused";
-        o.source_flat = true;
-        o.source_line_key = "thread";
+        o.source.enabled = true;
+        o.source.key = "unused";
+        o.source.flat = true;
+        o.source.line = "thread";
         rejected(o);
     }
     SECTION("two flat call site keys")
     {
-        o.source_key = "unused";
-        o.source_flat = true;
-        o.source_function_key = "file";
+        o.source.enabled = true;
+        o.source.key = "unused";
+        o.source.flat = true;
+        o.source.function = "file";
         rejected(o);
     }
     SECTION("two keys of the call site object")
     {
-        o.source_key = "source";
-        o.source_function_key = "line";
+        o.source.enabled = true;
+        o.source.function = "line";
         rejected(o);
     }
     SECTION("the type and message keys of an exception")
     {
-        o.error_type_key = "message";
+        o.exception.type = "message";
         rejected(o);
     }
     SECTION("the type and cause keys of an exception")
     {
-        o.error_type_key = "cause";
+        o.exception.type = "cause";
         rejected(o);
     }
     SECTION("the message and cause keys of an exception")
     {
-        o.error_cause_key = "message";
+        o.exception.cause = "message";
         rejected(o);
     }
 }
@@ -1427,28 +1459,29 @@ TEST_CASE("formatter: keys in different objects, and keys that are off, may be e
     }
     SECTION("the call site object and the line")
     {
-        o.source_key = "source";
-        o.source_file_key = "level";
+        o.source.enabled = true;
+        o.source.file = "level";
         CHECK_NOTHROW(jspdlog::json_formatter(o));
     }
-    SECTION("the text of source_key is not used in flat mode")
+    SECTION("source.key is not used in flat mode")
     {
-        o.source_key = "level";
-        o.source_flat = true;
+        o.source.enabled = true;
+        o.source.key = "level";
+        o.source.flat = true;
         CHECK_NOTHROW(jspdlog::json_formatter(o));
     }
     SECTION("the call site is off")
     {
-        o.source_file_key = "line";
+        o.source.file = "line";
         CHECK_NOTHROW(jspdlog::json_formatter(o));
-        o.source_flat = true;
-        o.source_line_key = "level";
+        o.source.flat = true;
+        o.source.line = "level";
         CHECK_NOTHROW(jspdlog::json_formatter(o));
     }
     SECTION("the exception object and the line")
     {
-        o.error_type_key = "level";
-        o.error_cause_key = "logger";
+        o.exception.type = "level";
+        o.exception.cause = "logger";
         CHECK_NOTHROW(jspdlog::json_formatter(o));
     }
     SECTION("level names and severity numbers")

@@ -316,8 +316,8 @@ catch (...) { logger.error(std::current_exception(), {"job", id}, "job failed");
 
 - The first argument is anything derived from `std::exception`, or a `std::exception_ptr`. A null pointer is written
   as `"error":null`, and an exception that is not a `std::exception` as `{"type":"unknown"}`.
-- The exception goes after the fields of the line, just before the message. `error_key`, `error_type_key`,
-  `error_message_key` and `error_cause_key` of [`json_options`](#configuring-the-line) rename it and its members.
+- The exception goes after the fields of the line, just before the message. `json_options::exception`
+  (see [Configuring the line](#configuring-the-line)) renames it and its members.
 - The type name is the dynamic type, demangled, and the same on GCC, Clang and MSVC: `std::runtime_error`,
   `shop::payment_error`. Without RTTI it is `std::exception` and the causes are not inspected.
 - It is written only when the line is, so a call at a disabled level computes nothing.
@@ -341,24 +341,37 @@ const auto logger = jspdlog::make_stdout_logger("app", opts);
 // {"ts":"2026-05-13T07:00:00.000Z","logger":"app","level":"info","thread":5678,"message":"hi"}
 ```
 
-| Option                                                      | Default                        | Meaning                                                  |
-| ----------------------------------------------------------- | ------------------------------ | -------------------------------------------------------- |
-| `timestamp_key`, `logger_key`, `level_key`                  | `timestamp`, `logger`, `level` | header keys; `std::nullopt` leaves one out               |
-| `severity_key`                                              | off                            | a numeric severity after the level                       |
-| `process_key`, `thread_key`                                 | `process`, `thread`            | header keys; `std::nullopt` leaves one out               |
-| `source_key`                                                | off                            | the call site, `{"file":..,"line":..,"function":..}`     |
-| `source_flat`                                               | `false`                        | the call site as three fields of the line instead        |
-| `source_file_key`, `source_line_key`, `source_function_key` | `file`, `line`, `function`     | the names of those three                                 |
-| `message_key`                                               | `message`                      | the message                                              |
-| `error_key`                                                 | `error`                        | the exception of an [exception call](#exceptions)        |
-| `error_type_key`, `error_message_key`, `error_cause_key`    | `type`, `message`, `cause`     | the members of that exception's object                   |
-| `level_names`                                               | spdlog's                       | the seven level names, trace to off                      |
-| `severity_numbers`                                          | OpenTelemetry's                | trace 1, debug 5, info 9, warn 13, error 17, critical 21 |
-| `timestamp_style`                                           | `rfc3339_millis`               | see below                                                |
-| `time_type`                                                 | local                          | local time or UTC                                        |
-| `eol`                                                       | spdlog's                       | the line ending                                          |
-| `static_fields`                                             | none                           | fields written in every line, below                      |
-| `max_line_size`, `truncated_key`                            | off, `truncated`               | see [Long lines](#long-lines)                            |
+| Option                                     | Default                        | Meaning                                                  |
+| ------------------------------------------ | ------------------------------ | -------------------------------------------------------- |
+| `timestamp_key`, `logger_key`, `level_key` | `timestamp`, `logger`, `level` | header keys; `std::nullopt` leaves one out               |
+| `severity_key`                             | off                            | a numeric severity after the level                       |
+| `process_key`, `thread_key`                | `process`, `thread`            | header keys; `std::nullopt` leaves one out               |
+| `source`                                   | off                            | the call site, below                                     |
+| `message_key`                              | `message`                      | the message                                              |
+| `exception`                                | see below                      | the exception of an [exception call](#exceptions)        |
+| `level_names`                              | spdlog's                       | the seven level names, trace to off                      |
+| `severity_numbers`                         | OpenTelemetry's                | trace 1, debug 5, info 9, warn 13, error 17, critical 21 |
+| `timestamp_style`                          | `rfc3339_millis`               | see below                                                |
+| `time_type`                                | local                          | local time or UTC                                        |
+| `eol`                                      | spdlog's                       | the line ending                                          |
+| `static_fields`                            | none                           | fields written in every line, below                      |
+| `max_line_size`, `truncated_key`           | off, `truncated`               | see [Long lines](#long-lines)                            |
+
+`source` is a `source_options`:
+
+| Member                     | Default                    | Meaning                                                    |
+| -------------------------- | -------------------------- | ---------------------------------------------------------- |
+| `enabled`                  | `false`                    | write the call site, `{"file":..,"line":..,"function":..}` |
+| `flat`                     | `false`                    | the call site as three fields of the line instead          |
+| `key`                      | `source`                   | the key of the object; not used when `flat`                |
+| `file`, `line`, `function` | `file`, `line`, `function` | the names of those three                                   |
+
+`exception` is an `exception_options`:
+
+| Member                     | Default                    | Meaning                              |
+| -------------------------- | -------------------------- | ------------------------------------ |
+| `key`                      | `error`                    | the key of the exception's object    |
+| `type`, `message`, `cause` | `type`, `message`, `cause` | the members of that exception object |
 
 The header fields come in the order timestamp, logger, level, severity, process, thread, source. A key must be written
 as it is given: one with a quote, a backslash, a control character or invalid UTF-8 is rejected, and so is a key used
@@ -383,13 +396,13 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 #### Schema presets
 
 A preset is a function that returns a filled `json_options`; change any member afterwards. The call site is off in
-every preset; set `source_key` to any text to switch it on.
+every preset; set `source.enabled` to write it.
 
 | Preset               | Header fields                                                                                                                 | Call site                                                                   | Exception                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------ |
 | `presets::ecs()`     | `@timestamp` (UTC, ms), `log.logger`, `log.level`, `process.pid`, `process.thread.id`                                         | flat: `log.origin.file.name`, `log.origin.file.line`, `log.origin.function` | `error`: `type`, `message`     |
 | `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `logger`, `process`, `thread`                 | an object under `logging.googleapis.com/sourceLocation`, if you set it      | `error`: `type`, `message`     |
-| `presets::datadog()` | `timestamp` (epoch ms), `logger.name`, `status`, `logger.thread_name`                                                         | an object under the `source_key` you choose                                 | `error`: `kind`, `message`     |
+| `presets::datadog()` | `timestamp` (epoch ms), `logger.name`, `status`, `logger.thread_name`                                                         | an object under the `source.key` you choose                                 | `error`: `kind`, `message`     |
 | `presets::otel()`    | `timestamp` (UTC, ns), `logger`, `severity_text` (`TRACE` ... `FATAL`), `severity_number`, `process.pid`, `thread.id`, `body` | flat: `code.file.path`, `code.line.number`, `code.function.name`            | `exception`: `type`, `message` |
 
 - **ECS** keys are flat and dotted, as ECS spells them. ECS requires `ecs.version`, which the preset cannot know: set it
@@ -626,7 +639,7 @@ jspdlog version: the payload protocol is internal. Example: [16_libraries.cpp](e
 
 ### Reserved keys and duplicate keys
 
-A line has reserved keys: the enabled header keys, the source key (or the three call site keys with `source_flat`),
+A line has reserved keys: the enabled header keys, the call site key (or its three keys when `source.flat` is set),
 the keys of the sink's static fields, the truncated key when `max_line_size` is set, the message key and, in a line
 with the exception of an [exception call](#exceptions), the error key. A field with a reserved key writes the key
 twice, and so does a field of a call that repeats a bound key or a key of the same call. The line is not merged,
@@ -639,7 +652,7 @@ There are two ways to check your keys:
 
 - **In tests and at start-up.** `jspdlog::reserved_keys(options)` returns the keys a field must not have in a line of a
   sink with these options, in the order of the line. The error key is not in the list, because a field may use it in
-  a line without an exception; check `options.error_key` too for fields that go into exception calls.
+  a line without an exception; check `options.exception.key` too for fields that go into exception calls.
 
   ```cpp
   for (const std::string &key : jspdlog::reserved_keys(options))
@@ -661,7 +674,7 @@ There are two ways to check your keys:
 
 ### Call sites
 
-Every call records its file, line and function, with no macro. They are written when `json_options::source_key` is
+Every call records its file, line and function, with no macro. They are written when `source.enabled` is
 set, as `"source":{"file":"main.cpp","line":12,"function":"handle"}`; the file is the base name and the function the
 short name your compiler gives.
 

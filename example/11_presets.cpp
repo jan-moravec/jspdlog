@@ -47,7 +47,7 @@ int main()
 
     // Elastic Common Schema. The presets leave the call site off; this also writes it, as log.origin.*.
     auto ecs = jspdlog::presets::ecs();
-    ecs.source_key = "source";
+    ecs.source.enabled = true;
     // Fields that belong to the deployment are written in every line of the sink, third-party lines included.
     ecs.static_fields = {"ecs.version", "8.11.0", "service.name", "orders"};
     const jspdlog::json_logger ecs_logger("app", sink, ecs);

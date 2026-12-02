@@ -116,9 +116,17 @@ TEST_CASE("testing: stable_options leaves out the timestamp, the process and the
     CHECK(stable.logger_key == defaults.logger_key);
     CHECK(stable.level_key == defaults.level_key);
     CHECK(stable.severity_key == defaults.severity_key);
-    CHECK(stable.source_key == defaults.source_key);
+    CHECK(stable.source.enabled == defaults.source.enabled);
+    CHECK(stable.source.flat == defaults.source.flat);
+    CHECK(stable.source.key == defaults.source.key);
+    CHECK(stable.source.file == defaults.source.file);
+    CHECK(stable.source.line == defaults.source.line);
+    CHECK(stable.source.function == defaults.source.function);
     CHECK(stable.message_key == defaults.message_key);
-    CHECK(stable.error_key == defaults.error_key);
+    CHECK(stable.exception.key == defaults.exception.key);
+    CHECK(stable.exception.type == defaults.exception.type);
+    CHECK(stable.exception.message == defaults.exception.message);
+    CHECK(stable.exception.cause == defaults.exception.cause);
     CHECK(stable.static_fields.empty());
 
     const std::vector<std::string> reserved = {"logger", "level", "message"};

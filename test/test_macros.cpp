@@ -160,7 +160,8 @@ TEST_CASE("macros: a macro inside a lazy value of another macro", "[macros]")
 TEST_CASE("macros: the source line of a one-line call is the line of the macro", "[macros]")
 {
     auto options = test_support::deterministic_options();
-    options.source_key = "src";
+    options.source.enabled = true;
+    options.source.key = "src";
     const fixture f("t", options);
 
     JSPDLOG_WARN(f.logger, "where");
@@ -174,7 +175,8 @@ TEST_CASE("macros: the source line of a one-line call is the line of the macro",
 TEST_CASE("macros: a macro on at() records the given call site", "[macros]")
 {
     auto options = test_support::deterministic_options();
-    options.source_key = "src";
+    options.source.enabled = true;
+    options.source.key = "src";
     const fixture f("t", options);
     const auto where = jspdlog::call_site::of("dir/elsewhere.cpp", 7, "caller");
     const std::string head = R"("src":{"file":"elsewhere.cpp","line":7,"function":"caller"},)";
@@ -194,7 +196,8 @@ TEST_CASE("macros: a macro on at() of a temporary logger writes through it", "[m
     // The child ends with the expression that makes it, before the macro writes. AddressSanitizer reports a macro that
     // would still refer to it.
     auto options = test_support::deterministic_options();
-    options.source_key = "src";
+    options.source.enabled = true;
+    options.source.key = "src";
     const fixture f("t", options);
     const auto where = jspdlog::call_site::of("a.cpp", 1, "f");
     const std::string head = R"({"logger":"t","level":"info","src":{"file":"a.cpp","line":1,"function":"f"},)";

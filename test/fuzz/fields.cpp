@@ -561,10 +561,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
 
     // 2. Bound context: with() merges, and the original logger does not change.
     jspdlog::json_options options = fuzz::deterministic_options();
-    options.error_key = ERROR_KEY;
-    options.error_type_key = TYPE_KEY;
-    options.error_message_key = MESSAGE_KEY;
-    options.error_cause_key = CAUSE_KEY;
+    options.exception.key = ERROR_KEY;
+    options.exception.type = TYPE_KEY;
+    options.exception.message = MESSAGE_KEY;
+    options.exception.cause = CAUSE_KEY;
     const fuzz::harness h("t", options);
     const jspdlog::json_logger child = h.logger.with(a.f);
     const jspdlog::json_logger grandchild = child.with(c.f);

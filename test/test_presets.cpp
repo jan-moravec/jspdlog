@@ -69,7 +69,7 @@ std::set<std::string> keys_of(const std::string &line)
 TEST_CASE("presets: ecs", "[presets]")
 {
     auto options = jspdlog::presets::ecs();
-    options.source_key = "source";
+    options.source.enabled = true;
     const std::string expected = with_pid(
         R"({"@timestamp":"2026-11-25T10:20:30.123Z","log.logger":"name","log.level":"error","process.pid":@PID@,)"
         R"("process.thread.id":77,"log.origin.file.name":"a.cpp","log.origin.file.line":12,)"
@@ -106,7 +106,8 @@ TEST_CASE("presets: gcp", "[presets]")
 
     // The call site goes where Cloud Logging looks for it, with the member names of its field.
     auto options = jspdlog::presets::gcp();
-    options.source_key = "logging.googleapis.com/sourceLocation";
+    options.source.enabled = true;
+    options.source.key = "logging.googleapis.com/sourceLocation";
     const std::string with_source = with_pid(
         R"({"time":"2026-11-25T10:20:30.123456000Z","logger":"name","severity":"ERROR","process":@PID@,"thread":77,)"
         R"("logging.googleapis.com/sourceLocation":{"file":"a.cpp","line":12,"function":"fn"},"message":"hello"})"
@@ -146,7 +147,7 @@ TEST_CASE("presets: datadog", "[presets]")
 TEST_CASE("presets: otel", "[presets]")
 {
     auto options = jspdlog::presets::otel();
-    options.source_key = "source";
+    options.source.enabled = true;
     const std::string expected = with_pid(
         R"({"timestamp":"2026-11-25T10:20:30.123456000Z","logger":"name","severity_text":"ERROR","severity_number":17,)"
         R"("process.pid":@PID@,"thread.id":77,"code.file.path":"a.cpp","code.line.number":12,)"
@@ -182,7 +183,7 @@ TEST_CASE("presets: no preset uses a key twice, with the call site off or on", "
          })
     {
         CHECK_NOTHROW(jspdlog::detail::validate(options));
-        options.source_key = "source";
+        options.source.enabled = true;
         CHECK_NOTHROW(jspdlog::detail::validate(options));
         options.severity_key = "severity_value";
         CHECK_NOTHROW(jspdlog::detail::validate(options));
@@ -269,7 +270,7 @@ TEST_CASE("presets: an exception that is a field value has the fixed member name
 TEST_CASE("presets: a logger with a preset, bound schema fields and the call site", "[presets]")
 {
     auto options = jspdlog::presets::ecs();
-    options.source_key = "source";
+    options.source.enabled = true;
     options.timestamp_key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;

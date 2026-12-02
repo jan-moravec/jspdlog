@@ -3008,6 +3008,51 @@ void json_writer::value(const T &v)
 using level_name_table = std::array<std::string, detail::LEVEL_COUNT>;
 
 /**
+ * @brief The call site of a line, as set in json_options::source.
+ *
+ * Set enabled to write it. json_logger calls record their call site. Lines without one, such as those logged through a
+ * plain spdlog macro without source information, have no such field.
+ */
+struct source_options
+{
+    /** @brief Whether the call site is written. */
+    bool enabled = false;
+    /**
+     * @brief Write the call site as three fields of the line itself, under file, line and function, instead of an
+     * object under key. Schemas such as ECS and OpenTelemetry want that.
+     */
+    bool flat = false;
+    /** @brief Key of the call site object, which holds the file (the base name), line and function. Not used when flat.
+     */
+    std::string key = "source";
+    /** @brief Key of the file inside the call site object, or of the top-level field when flat. */
+    std::string file = "file";
+    /** @brief Key of the line inside the call site object, or of the top-level field when flat. */
+    std::string line = "line";
+    /** @brief Key of the function inside the call site object, or of the top-level field when flat. */
+    std::string function = "function";
+};
+
+/** @brief The keys of the exception passed first to a logging call, as set in json_options::exception. */
+struct exception_options
+{
+    /**
+     * @brief Key of the exception object in the line. In a line with such an exception it is a reserved key too, so a
+     * field must not have it there: see reserved_keys.
+     */
+    std::string key = "error";
+    /** @brief Key of the type name inside the exception object. An exception that is a field value has the key type. */
+    std::string type = "type";
+    /** @brief Key of the message inside the exception object. A field value has the key message. */
+    std::string message = "message";
+    /**
+     * @brief Key of the nested cause inside the exception object, itself an exception object. A field value has the key
+     * cause.
+     */
+    std::string cause = "cause";
+};
+
+/**
  * @brief Settings of a sink's output. Every key here is applied by the json_formatter of the sink, and checked for
  * duplicates when the formatter is created.
  *
@@ -3015,8 +3060,11 @@ using level_name_table = std::array<std::string, detail::LEVEL_COUNT>;
  * process, thread, source. They are followed by the static_fields, the fields and then the message. With max_line_size,
  * a line that is too long also has truncated_key after the static fields. A string renames a field and an empty
  * optional leaves it out. A key is written as it is given, so it must not hold a quote, a backslash, a control
- * character or invalid UTF-8; the formatter rejects such a key. With every optional field left out and no static
- * fields, a line that is not cut holds only the fields and the message.
+ * character or invalid UTF-8; the formatter rejects such a key. With every optional field left out, the call site off
+ * and no static fields, a line that is not cut holds only the fields and the message.
+ *
+ * A group, such as source or exception, holds several members that configure the inside of one JSON value. A value that
+ * is only a key stays a flat optional string.
  */
 struct json_options
 {
@@ -3042,43 +3090,12 @@ struct json_options
     std::optional<std::string> process_key = std::string{"process"};
     /** @brief Key of the thread id, written as a number. */
     std::optional<std::string> thread_key = std::string{"thread"};
-    /**
-     * @brief Key of the call site, written as an object with the file (the base name), line and function. Off by
-     * default. json_logger calls record their call site. Lines without one, such as those logged through a plain spdlog
-     * macro without source information, have no such field. With source_flat, setting it only switches the call site
-     * on and its text is not used.
-     */
-    std::optional<std::string> source_key;
-    /** @brief Key of the file inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_file_key = "file";
-    /** @brief Key of the line inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_line_key = "line";
-    /** @brief Key of the function inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_function_key = "function";
-    /**
-     * @brief Write the call site as three fields of the line itself, under source_file_key, source_line_key and
-     * source_function_key, instead of an object under source_key. Schemas such as ECS and OpenTelemetry want that.
-     */
-    bool source_flat = false;
+    /** @brief The call site: whether it is written, in which form and under which keys. Off by default. */
+    source_options source;
     /** @brief Key of the message. It is not optional, because a message from outside jspdlog needs a place to go. */
     std::string message_key = "message";
-    /**
-     * @brief Key of the exception passed first to a logging call. In a line with such an exception it is a reserved key
-     * too, so a field must not have it there: see reserved_keys.
-     */
-    std::string error_key = "error";
-    /**
-     * @brief Key of the type name inside the exception object of an exception passed first to a logging call. An
-     * exception that is a field value has the key type.
-     */
-    std::string error_type_key = "type";
-    /** @brief Key of the message inside that exception object. A field value has the key message. */
-    std::string error_message_key = "message";
-    /**
-     * @brief Key of the nested cause inside that exception object, itself an exception object. A field value has the
-     * key cause.
-     */
-    std::string error_cause_key = "cause";
+    /** @brief The keys of the exception passed first to a logging call. */
+    exception_options exception;
 
     /**
      * @brief How the timestamp is written. An RFC 3339 string cannot hold a year outside 0000 to 9999, so such a
@@ -3173,8 +3190,8 @@ inline void require_distinct(std::initializer_list<const std::string *> keys)
 inline void validate(const json_options &o)
 {
     const auto enabled = [](const std::optional<std::string> &key) { return key ? &*key : nullptr; };
-    const bool flat = o.source_key && o.source_flat;
-    const bool object = o.source_key && !o.source_flat;
+    const bool flat = o.source.enabled && o.source.flat;
+    const bool object = o.source.enabled && !o.source.flat;
     const std::initializer_list<const std::string *> line = {
         enabled(o.timestamp_key),
         enabled(o.logger_key),
@@ -3182,12 +3199,12 @@ inline void validate(const json_options &o)
         enabled(o.severity_key),
         enabled(o.process_key),
         enabled(o.thread_key),
-        object ? &*o.source_key : nullptr,
-        flat ? &o.source_file_key : nullptr,
-        flat ? &o.source_line_key : nullptr,
-        flat ? &o.source_function_key : nullptr,
+        object ? &o.source.key : nullptr,
+        flat ? &o.source.file : nullptr,
+        flat ? &o.source.line : nullptr,
+        flat ? &o.source.function : nullptr,
         &o.message_key,
-        &o.error_key,
+        &o.exception.key,
         o.max_line_size ? &o.truncated_key : nullptr,
     };
     const auto require_plain = [](const std::string *key) {
@@ -3201,12 +3218,12 @@ inline void validate(const json_options &o)
         require_plain(key);
     }
     for (const std::string *key : {
-             &o.source_file_key,
-             &o.source_line_key,
-             &o.source_function_key,
-             &o.error_type_key,
-             &o.error_message_key,
-             &o.error_cause_key,
+             &o.source.file,
+             &o.source.line,
+             &o.source.function,
+             &o.exception.type,
+             &o.exception.message,
+             &o.exception.cause,
          })
     {
         require_plain(key);
@@ -3231,22 +3248,22 @@ inline void validate(const json_options &o)
     }
     if (object)
     {
-        require_distinct({&o.source_file_key, &o.source_line_key, &o.source_function_key});
+        require_distinct({&o.source.file, &o.source.line, &o.source.function});
     }
-    require_distinct({&o.error_type_key, &o.error_message_key, &o.error_cause_key});
+    require_distinct({&o.exception.type, &o.exception.message, &o.exception.cause});
 }
 
 } // namespace detail
 
 /**
  * @brief The keys a field must not have in a line of a sink with these options, in the order of the line: the enabled
- * header keys, the source key or the three call site keys with source_flat, the keys of the static fields, the
+ * header keys, the call site key, or its three keys when source.flat is set, the keys of the static fields, the
  * truncated key when max_line_size is set and the message key. It does not validate the options; a json_formatter does.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
  * in a line without the exception of an exception call. In a line with one, it is reserved as well, so check
- * options.error_key too for fields that go into such lines.
+ * options.exception.key too for fields that go into such lines.
  *
  * @code
  * for (const std::string &key : jspdlog::reserved_keys(options))
@@ -3270,15 +3287,15 @@ inline void validate(const json_options &o)
     add_enabled(options.severity_key);
     add_enabled(options.process_key);
     add_enabled(options.thread_key);
-    if (options.source_key && options.source_flat)
+    if (options.source.enabled && options.source.flat)
     {
-        keys.push_back(options.source_file_key);
-        keys.push_back(options.source_line_key);
-        keys.push_back(options.source_function_key);
+        keys.push_back(options.source.file);
+        keys.push_back(options.source.line);
+        keys.push_back(options.source.function);
     }
-    else
+    else if (options.source.enabled)
     {
-        add_enabled(options.source_key);
+        keys.push_back(options.source.key);
     }
     detail::writer_access::append_keys(options.static_fields, keys);
     if (options.max_line_size)
@@ -3292,10 +3309,10 @@ inline void validate(const json_options &o)
 /**
  * @brief An spdlog formatter that renders every message as one JSON object.
  *
- * The line holds the header fields chosen in json_options, the call site if source_key is set (as an object, or as
- * three fields with source_flat), the static fields of the options, the fields of a json_logger call and the message. A
- * payload written by a json_logger is split into fields, the exception of an exception call and the message. The
- * exception becomes an object under the error key of these options, with their names for its members, after the
+ * The line holds the header fields chosen in json_options, the call site if source.enabled is set (as an object, or
+ * as three fields with source.flat), the static fields of the options, the fields of a json_logger call and the
+ * message. A payload written by a json_logger is split into fields, the exception of an exception call and the message.
+ * The exception becomes an object under the error key of these options, with their names for its members, after the
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
  * into the message field, so the line is valid JSON whoever logged it. A line longer than max_line_size is written in
  * short form, as json_options::max_line_size describes, and is valid JSON too.
@@ -3374,9 +3391,9 @@ public:
             key(thread_key_);
             detail::append_int(dest, msg.thread_id);
         }
-        if (opts_.source_key && !msg.source.empty())
+        if (opts_.source.enabled && !msg.source.empty())
         {
-            if (opts_.source_flat)
+            if (opts_.source.flat)
             {
                 const std::string_view file = source_file_(msg.source);
                 key(source_file_key_);
@@ -3477,14 +3494,14 @@ private:
         severity_key_ = prepare(opts_.severity_key);
         process_key_ = prepare(opts_.process_key);
         thread_key_ = prepare(opts_.thread_key);
-        source_key_ = prepare(opts_.source_key);
-        source_file_key_ = quote_key_(opts_.source_file_key);
-        source_line_key_ = quote_key_(opts_.source_line_key);
-        source_function_key_ = quote_key_(opts_.source_function_key);
-        error_key_ = quote_key_(opts_.error_key);
-        error_type_key_ = quote_key_(opts_.error_type_key);
-        error_message_key_ = quote_key_(opts_.error_message_key);
-        error_cause_key_ = quote_key_(opts_.error_cause_key);
+        source_key_ = quote_key_(opts_.source.key);
+        source_file_key_ = quote_key_(opts_.source.file);
+        source_line_key_ = quote_key_(opts_.source.line);
+        source_function_key_ = quote_key_(opts_.source.function);
+        error_key_ = quote_key_(opts_.exception.key);
+        error_type_key_ = quote_key_(opts_.exception.type);
+        error_message_key_ = quote_key_(opts_.exception.message);
+        error_cause_key_ = quote_key_(opts_.exception.cause);
         truncated_key_ = quote_key_(opts_.truncated_key);
         for (const std::string &key : reserved_keys(opts_))
         {
@@ -4605,8 +4622,8 @@ private:
  *
  * Each level also has three call forms that take an exception first, a std::exception or a std::exception_ptr,
  * followed by optional fields, by a message, or by fields and a message. They write the exception under
- * json_options::error_key, as an object with its type name and message, and its nested causes under
- * json_options::error_cause_key. A std::exception_ptr to something else is written with the type unknown and no
+ * json_options::exception, as an object with its type name and message, and its nested causes under
+ * its cause key. A std::exception_ptr to something else is written with the type unknown and no
  * message, and one that holds nothing is written as null. The exception comes after the fields of the line, just before
  * the message. The error key is a reserved key in such a line, so a field with it writes the key twice, which avoiding
  * is up to the caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
@@ -4631,9 +4648,9 @@ private:
  * time. Without them, a literal, std::string, std::string_view, C string or char array is taken as it is. Convert other
  * string types first.
  *
- * Every call records its file, line and function, and the formatter writes them when json_options::source_key is set.
- * The function is the short name the compiler gives, which differs between compilers. A function that logs for its
- * caller records the caller's place with at.
+ * Every call records its file, line and function, and the formatter writes them when source.enabled is set in the
+ * json_options. The function is the short name the compiler gives, which differs between compilers. A function that
+ * logs for its caller records the caller's place with at.
  *
  * Lines list the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the fields
  * of the call and then the message. A key that an inner logger's with gives again replaces the value and stays where it

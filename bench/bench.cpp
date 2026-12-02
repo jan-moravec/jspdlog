@@ -85,7 +85,7 @@ jspdlog::json_options options_with(bool process, bool source)
     }
     if (source)
     {
-        options.source_key = "source";
+        options.source.enabled = true;
     }
     return options;
 }
