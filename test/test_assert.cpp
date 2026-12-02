@@ -34,7 +34,8 @@ TEST_CASE("assert: field keys that clash with header keys are reported", "[asser
 {
     failures().clear();
     auto opts = test_support::deterministic_options();
-    opts.source_key = "src";
+    opts.source.enabled = true;
+    opts.source.key = "src";
     fixture f("t", opts);
 
     SECTION("clean keys")
@@ -303,7 +304,7 @@ TEST_CASE("assert: the error key of the sink is the one that is reserved", "[ass
 {
     failures().clear();
     auto opts = test_support::deterministic_options();
-    opts.error_key = "failure";
+    opts.exception.key = "failure";
     const fixture f("t", opts);
     const std::runtime_error ex("boom");
 
@@ -359,7 +360,7 @@ TEST_CASE("assert: a payload with another token is reported and escaped", "[asse
     REQUIRE(failures().size() == 1);
     const std::string expected =
         "jspdlog: a payload with another module's token; pass the json_logger to that module or "
-        "clone() it instead of attach, adopt or a constructor on a shared sink";
+        "clone() it instead of wrap or a constructor on a shared sink";
     CHECK(failures().front() == expected);
     std::string line = R"({"logger":"t","level":"info","message":)";
     jspdlog::detail::append_json_quoted(line, payload);
@@ -412,11 +413,12 @@ TEST_CASE("assert: flat call site keys are reserved instead of the source key", 
 {
     failures().clear();
     auto opts = test_support::deterministic_options();
-    opts.source_key = "src";
-    opts.source_flat = true;
+    opts.source.enabled = true;
+    opts.source.key = "src";
+    opts.source.flat = true;
     const fixture f("t", opts);
 
-    f.logger.info({"src", 1}); // the text of source_key is not used in flat mode
+    f.logger.info({"src", 1}); // source.key is not used in flat mode
     CHECK(failures().empty());
     f.logger.info({"file", 1});
     f.logger.info({"line", 1});

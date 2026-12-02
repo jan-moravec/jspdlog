@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 
 #include <spdlog/sinks/daily_file_sink.h>
@@ -345,7 +346,8 @@ struct owned_async_logger
     detail::install_error_handler(*owner->logger, on_error);
     // The aliasing constructor: the pointer is the logger, and holding it keeps the whole owner alive.
     const std::shared_ptr<spdlog::logger> handle(owner, owner->logger.get());
-    return json_logger::adopt(handle, options);
+    install_json_formatter(*handle, options);
+    return json_logger::wrap(handle);
 #endif
 }
 

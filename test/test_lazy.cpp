@@ -533,7 +533,8 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
     {
         auto pool = std::make_shared<spdlog::details::thread_pool>(64, 1);
         auto async = std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
-        const auto logger = jspdlog::json_logger::adopt(async, test_support::deterministic_options());
+        jspdlog::install_json_formatter(*async, test_support::deterministic_options());
+        const auto logger = jspdlog::json_logger::wrap(async);
         {
             std::string local = "gone after this block";
             logger.info(
@@ -554,21 +555,6 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
     CHECK(capture->lines[0] == R"({"logger":"t","level":"info","v":"gone after this block","message":"x"})");
 }
 #endif
-
-TEST_CASE("lazy: checked keys in a braced list give the line of string keys", "[lazy]")
-{
-    using namespace jspdlog::literals;
-    const fixture f;
-    f.logger.info({"user_id", 7, "ok", true}, "m");
-    const std::string plain = f.last();
-    f.logger.info({"user_id"_key, 7, "ok"_key, true}, "m");
-    CHECK(f.last() == plain);
-    f.logger.info({"user_id"_key, 7, "ok", true}, "m"); // checked and string keys mix
-    CHECK(f.last() == plain);
-    const auto bound = f.logger.with({"service"_key, "api"});
-    bound.info({"region"_key, "eu", "user_id"_key, 7}, "m");
-    CHECK(f.last() == R"({"logger":"t","level":"info","service":"api","region":"eu","user_id":7,"message":"m"})");
-}
 
 TEST_CASE("lazy: a fields object per call on a logger with and without bound fields", "[lazy]")
 {

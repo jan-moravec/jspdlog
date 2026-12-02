@@ -5,6 +5,7 @@
 // Usage: jspdlog_bench [iterations]. Prints a Markdown table on stdout.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include <spdlog/details/null_mutex.h>
 #include <spdlog/logger.h>
@@ -84,7 +85,7 @@ jspdlog::json_options options_with(bool process, bool source)
     }
     if (source)
     {
-        options.source_key = "source";
+        options.source.enabled = true;
     }
     return options;
 }
@@ -227,58 +228,6 @@ int main(int argc, char **argv)
                  "served_from_cache_key_05",
                  false,
                  "cache_hit_ratio_key_0006",
-                 0.25},
-                "request {} handled in {} ms",
-                42,
-                7
-            );
-        });
-        // Checked keys: constexpr, so the check runs at compile time in C++17 too.
-        using namespace jspdlog::literals;
-        constexpr auto KEY_USER = "user"_key;
-        constexpr auto KEY_STATUS = "status"_key;
-        constexpr auto KEY_PATH = "path"_key;
-        constexpr auto KEY_BYTES = "bytes"_key;
-        constexpr auto KEY_CACHED = "cached"_key;
-        constexpr auto KEY_RATIO = "ratio"_key;
-        run("jspdlog, braced list (6 fields), checked short keys + message", [&] {
-            logger.info(
-                {KEY_USER,
-                 user,
-                 KEY_STATUS,
-                 200,
-                 KEY_PATH,
-                 "/v1/items",
-                 KEY_BYTES,
-                 1234,
-                 KEY_CACHED,
-                 false,
-                 KEY_RATIO,
-                 0.25},
-                "request {} handled in {} ms",
-                42,
-                7
-            );
-        });
-        constexpr auto LONG_KEY_1 = "user_identifier_key_0001"_key;
-        constexpr auto LONG_KEY_2 = "http_status_code_key_002"_key;
-        constexpr auto LONG_KEY_3 = "request_path_key_0000003"_key;
-        constexpr auto LONG_KEY_4 = "response_bytes_key_00004"_key;
-        constexpr auto LONG_KEY_5 = "served_from_cache_key_05"_key;
-        constexpr auto LONG_KEY_6 = "cache_hit_ratio_key_0006"_key;
-        run("jspdlog, braced list (6 fields), checked 24-byte keys + message", [&] {
-            logger.info(
-                {LONG_KEY_1,
-                 user,
-                 LONG_KEY_2,
-                 200,
-                 LONG_KEY_3,
-                 "/v1/items",
-                 LONG_KEY_4,
-                 1234,
-                 LONG_KEY_5,
-                 false,
-                 LONG_KEY_6,
                  0.25},
                 "request {} handled in {} ms",
                 42,

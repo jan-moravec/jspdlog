@@ -2,6 +2,7 @@
 // request can be found from its trace. The presets have a form for each log backend.
 
 #include <jspdlog/factories.h>
+#include <jspdlog/presets.h>
 #include <jspdlog/trace.h>
 
 #include <string_view>

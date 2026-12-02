@@ -1,4 +1,4 @@
-// The call site is captured by every logging call, without macros. Set source_key to write it. A function that logs
+// The call site is captured by every logging call, without macros. Set source.enabled to write it. A function that logs
 // for its caller passes the caller's call site on with at().
 
 #include <jspdlog/jspdlog.h>
@@ -31,7 +31,7 @@ void refund(const jspdlog::json_logger &log)
 int main()
 {
     jspdlog::json_options options;
-    options.source_key.emplace("source");
+    options.source.enabled = true;
     const jspdlog::json_logger logger("pay", std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), options);
 
     // {"timestamp":...,"logger":"pay","level":"info",...,"source":{"file":"08_source_location.cpp","line":15,

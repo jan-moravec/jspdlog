@@ -145,7 +145,8 @@ TEST_CASE("utf8: invalid bytes are replaced on every path", "[utf8]")
         // "the call site"
         {
             auto opts = deterministic_options();
-            opts.source_key = "src";
+            opts.source.enabled = true;
+            opts.source.key = "src";
             const fixture sourced("t", opts);
             sourced.logger.spdlog_logger()->log(
                 spdlog::source_loc{"f.cpp", 7, input.c_str()}, jspdlog::level::info, "m"

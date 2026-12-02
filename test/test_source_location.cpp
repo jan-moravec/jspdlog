@@ -1,4 +1,5 @@
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include "test_support.h"
 
@@ -17,7 +18,8 @@ namespace
 jspdlog::json_options source_options()
 {
     auto opts = test_support::deterministic_options();
-    opts.source_key = "src";
+    opts.source.enabled = true;
+    opts.source.key = "src";
     return opts;
 }
 

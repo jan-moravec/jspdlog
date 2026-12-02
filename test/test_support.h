@@ -115,7 +115,7 @@ struct fixture
 } // namespace test_support
 
 // The formatter of throws_when_formatted, for {fmt} or for std::format.
-#if JSPDLOG_STD_FORMAT
+#ifdef SPDLOG_USE_STD_FORMAT
 template <>
 struct std::formatter<test_support::throws_when_formatted, char>
 {

@@ -2,6 +2,7 @@
 #define JSPDLOG_ACTIVE_LEVEL 2 // SPDLOG_LEVEL_INFO: debug is removed
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include <spdlog/sinks/null_sink.h>
 

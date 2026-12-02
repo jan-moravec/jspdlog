@@ -2,7 +2,7 @@
 //
 // The rule that makes this work on every platform: the module that owns a sink creates the json_loggers for it, and
 // other modules receive a json_logger, or clone one. A module that wrapped a sink it does not own, with the
-// constructor, adopt or attach, would write lines whose fields end up inside the message where each module has its own
+// constructor or wrap, would write lines whose fields end up inside the message where each module has its own
 // copy of jspdlog, as Windows DLLs do.
 
 #include <jspdlog/factories.h>

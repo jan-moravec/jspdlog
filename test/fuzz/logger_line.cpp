@@ -7,6 +7,7 @@
 // of the line. The message is also read as a traceparent header: one that parses must be written back by trace_fields
 // with the same hex. The logger name is too short to hold one. With the top flag bit set, a time anywhere in the range
 // of the clock is formatted too, and its timestamp compared with the model.
+#include <jspdlog/presets.h>
 #include <jspdlog/trace.h>
 
 #include "fuzz_support.h"
@@ -68,7 +69,9 @@ std::string_view eol_for(std::uint8_t choice)
     return choice == 1 ? "\n" : "\r\n";
 }
 
-// A text that parses as a traceparent is exactly one, and trace_fields gives its parts back unchanged.
+// A text that parses as a traceparent is one: a version of two lowercase hex digits other than ff, then the parts of
+// version 00. Version 00 ends there; a later version may go on after a dash. trace_fields gives the parts back
+// unchanged.
 void check_traceparent(std::string_view text)
 {
     const std::optional<jspdlog::trace_context> ctx = jspdlog::parse_traceparent(text);
@@ -77,7 +80,10 @@ void check_traceparent(std::string_view text)
         return;
     }
     FUZZ_CHECK(ctx->valid());
-    FUZZ_CHECK(text.size() == 55 && text.substr(0, 3) == "00-" && text[35] == '-' && text[52] == '-');
+    const auto lower_hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+    FUZZ_CHECK(text.size() >= 55 && text[2] == '-' && text[35] == '-' && text[52] == '-');
+    FUZZ_CHECK(lower_hex(text[0]) && lower_hex(text[1]) && text.substr(0, 2) != "ff");
+    FUZZ_CHECK(text.size() == 55 || (text.substr(0, 2) != "00" && text[55] == '-'));
     const std::string expected = R"({"trace_id":")" + std::string{text.substr(3, 32)} + R"(","span_id":")" +
                                  std::string{text.substr(36, 16)} + R"(","trace_flags":")" +
                                  std::string{text.substr(53, 2)} + R"("})";
@@ -219,14 +225,14 @@ void check_exception(
     check_static_fields(parsed, sink_fields);
     // A cut line has the whole exception or none of it.
     if (check_limit(parsed, h.sink->lines.front(), eol, options, header_keys) &&
-        !parsed.contains(fuzz::written_text(options.error_key)))
+        !parsed.contains(fuzz::written_text(options.exception.key)))
     {
         return;
     }
-    const ojson &error = parsed.at(fuzz::written_text(options.error_key));
-    const std::string type = fuzz::written_text(options.error_type_key);
-    const std::string message = fuzz::written_text(options.error_message_key);
-    const std::string cause = fuzz::written_text(options.error_cause_key);
+    const ojson &error = parsed.at(fuzz::written_text(options.exception.key));
+    const std::string type = fuzz::written_text(options.exception.type);
+    const std::string message = fuzz::written_text(options.exception.message);
+    const std::string cause = fuzz::written_text(options.exception.cause);
     FUZZ_CHECK((fuzz::keys_of(error) == std::vector<std::string>{type, message, cause}));
     FUZZ_CHECK(error.at(message) == ojson("outer"));
     FUZZ_CHECK((fuzz::keys_of(error.at(cause)) == std::vector<std::string>{type, message}));
@@ -248,17 +254,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
 
     // The formatter rejects a key that escaping would change and two equal keys. So make the keys of the line plain and
     // distinct.
-    std::set<std::string> used{options.error_key};
+    std::set<std::string> used{options.exception.key};
     const bool limited = (preset & 0x40U) != 0;
     if (limited)
     {
         used.insert(options.truncated_key);
     }
-    if (options.source_flat)
+    if (options.source.flat)
     {
-        used.insert(options.source_file_key);
-        used.insert(options.source_line_key);
-        used.insert(options.source_function_key);
+        used.insert(options.source.file);
+        used.insert(options.source.line);
+        used.insert(options.source.function);
     }
     const auto next_key = [&](bool enabled) {
         std::string key = fuzz::plain_key(r.string(8));
@@ -278,7 +284,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const header_key thread = next_key((flags & 0x10U) != 0);
     const header_key source = next_key((flags & 0x20U) != 0);
     const header_key message_key = next_key(true);
-    options.error_cause_key = fuzz::plain_key(r.string(8));
+    options.exception.cause = fuzz::plain_key(r.string(8));
     // Read only when asked for, so the other inputs keep their meaning.
     std::vector<static_field> sink_fields;
     if (preset >= 128U)
@@ -320,7 +326,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     options.level_key = optional_key(level);
     options.process_key = optional_key(process);
     options.thread_key = optional_key(thread);
-    options.source_key = optional_key(source);
+    const std::optional<std::string> site_key = optional_key(source);
+    options.source.enabled = site_key.has_value();
+    if (site_key)
+    {
+        options.source.key = *site_key;
+    }
     options.message_key = message_key.key;
     options.time_type = utc ? spdlog::pattern_time_type::utc : spdlog::pattern_time_type::local;
     options.eol = std::string{eol};
@@ -342,11 +353,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         {
             continue;
         }
-        if (k == &source && options.source_flat)
+        if (k == &source && options.source.flat)
         {
-            expected_keys.push_back(options.source_file_key);
-            expected_keys.push_back(options.source_line_key);
-            expected_keys.push_back(options.source_function_key);
+            expected_keys.push_back(options.source.file);
+            expected_keys.push_back(options.source.line);
+            expected_keys.push_back(options.source.function);
             continue;
         }
         expected_keys.push_back(fuzz::written_text(k->key));
@@ -422,14 +433,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     if (source.enabled)
     {
         // The members of the call site, in an object under the source key or as fields of the line.
-        const ojson &src = options.source_flat ? parsed : parsed.at(fuzz::written_text(source.key));
+        const ojson &src = options.source.flat ? parsed : parsed.at(fuzz::written_text(source.key));
         FUZZ_CHECK(src.is_object());
-        if (!options.source_flat)
+        if (!options.source.flat)
         {
             FUZZ_CHECK((fuzz::keys_of(src) == std::vector<std::string>{"file", "line", "function"}));
         }
-        const std::string file_key = options.source_flat ? options.source_file_key : "file";
-        const std::string line_key = options.source_flat ? options.source_line_key : "line";
+        const std::string file_key = options.source.flat ? options.source.file : "file";
+        const std::string line_key = options.source.flat ? options.source.line : "line";
         FUZZ_CHECK(src.at(file_key).get<std::string>().find_first_of("/\\") == std::string::npos);
         FUZZ_CHECK(src.at(line_key).is_number_integer());
     }

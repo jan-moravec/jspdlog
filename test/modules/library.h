@@ -22,8 +22,8 @@ namespace modules_test
 // Follows the rule: logs through a clone of the program's logger, named storage.
 JSPDLOG_TEST_MODULE_API void lib_log_with_clone(const jspdlog::json_logger &app);
 
-// Breaks the rule: attaches a logger of the library to a sink of the program.
-JSPDLOG_TEST_MODULE_API void lib_log_with_attach(std::shared_ptr<spdlog::logger> logger);
+// Breaks the rule: wraps a logger of the library to a sink of the program.
+JSPDLOG_TEST_MODULE_API void lib_log_with_wrap(std::shared_ptr<spdlog::logger> logger);
 
 // Breaks the rule: makes an error handler for a sink of the program and calls it.
 JSPDLOG_TEST_MODULE_API void lib_report_to(spdlog::sink_ptr sink);

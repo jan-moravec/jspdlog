@@ -2,6 +2,8 @@
 
 #include "library.h"
 
+#include <jspdlog/error_handler.h>
+
 #include <utility>
 
 namespace modules_test
@@ -12,9 +14,9 @@ void lib_log_with_clone(const jspdlog::json_logger &app)
     app.clone("storage").info({"rows", 3}, "done");
 }
 
-void lib_log_with_attach(std::shared_ptr<spdlog::logger> logger)
+void lib_log_with_wrap(std::shared_ptr<spdlog::logger> logger)
 {
-    jspdlog::json_logger::attach(std::move(logger)).info({"rows", 3}, "done");
+    jspdlog::json_logger::wrap(std::move(logger)).info({"rows", 3}, "done");
 }
 
 void lib_report_to(spdlog::sink_ptr sink)

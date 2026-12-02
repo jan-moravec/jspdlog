@@ -10,7 +10,7 @@ int main()
 {
     const jspdlog::json_logger logger("x", std::make_shared<spdlog::sinks::null_sink_mt>());
     const std::string format = "{}";
-#if defined(JSPDLOG_COMPILE_FAIL_CONTROL) && !JSPDLOG_STD_FORMAT
+#if defined(JSPDLOG_COMPILE_FAIL_CONTROL) && !JSPDLOG_DETAIL_STD_FORMAT
     logger.info(spdlog::fmt_lib::runtime(format), 1);
 #elif defined(JSPDLOG_COMPILE_FAIL_CONTROL)
     logger.info("{}", 1); // std::format has no runtime format strings before C++26

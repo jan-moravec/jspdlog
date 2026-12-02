@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-#if JSPDLOG_HAS_RTTI
+#if JSPDLOG_DETAIL_HAS_RTTI
 #error "this unit must be built without RTTI"
 #endif
 

@@ -17,9 +17,11 @@
  * time points, ranges, maps, tuples and variants, nested to any depth. Your own types join in through a
  * jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer.
  *
- * This header needs nothing but spdlog. Optional headers build on it: jspdlog/factories.h makes loggers with a
- * ready-made sink, jspdlog/trace.h binds a W3C trace context to a logger, jspdlog/testing.h keeps lines in memory for
- * tests, and jspdlog/nlohmann.h makes nlohmann::json a field value.
+ * This header needs nothing but spdlog and defines no logging macros. Optional headers build on it: jspdlog/macros.h
+ * has level macros that skip work, jspdlog/presets.h has options for common log schemas, jspdlog/error_handler.h
+ * reports logging errors as JSON, jspdlog/factories.h makes loggers with a ready-made sink, jspdlog/trace.h binds a W3C
+ * trace context to a logger, jspdlog/testing.h keeps lines in memory for tests, and jspdlog/nlohmann.h makes
+ * nlohmann::json a field value.
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
  * static fields of its options, the fields of the call and the message. A json_logger hands it the fields, the
@@ -60,7 +62,7 @@
 #include <spdlog/version.h>
 
 #if SPDLOG_VER_MAJOR >= 2
-#define JSPDLOG_STD_FORMAT 0
+#define JSPDLOG_DETAIL_STD_FORMAT 0
 #include <fmt/format.h>
 /** @brief 1 when building against spdlog v2.x, 0 for v1.x. */
 #define JSPDLOG_SPDLOG_V2 1
@@ -73,9 +75,9 @@
 #if __cplusplus < 202002L && !(defined(_MSVC_LANG) && _MSVC_LANG >= 202002L)
 #error "jspdlog with SPDLOG_USE_STD_FORMAT needs C++20 for <format>"
 #endif
-#define JSPDLOG_STD_FORMAT 1
+#define JSPDLOG_DETAIL_STD_FORMAT 1
 #else
-#define JSPDLOG_STD_FORMAT 0
+#define JSPDLOG_DETAIL_STD_FORMAT 0
 #endif
 #include <spdlog/fmt/fmt.h>
 #define JSPDLOG_SPDLOG_V2 0
@@ -87,7 +89,7 @@
 #include <spdlog/logger.h>
 #include <spdlog/sinks/sink.h>
 
-#if JSPDLOG_STD_FORMAT && !defined(__cpp_lib_format)
+#if JSPDLOG_DETAIL_STD_FORMAT && !defined(__cpp_lib_format)
 #error "jspdlog with SPDLOG_USE_STD_FORMAT needs a standard library with <format>"
 #endif
 
@@ -108,7 +110,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <optional>
 #include <random>
@@ -150,11 +151,11 @@
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 #endif
 
+// 1 when run-time type information is available, so the dynamic type of an exception can be named.
 #if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)
-/** @brief 1 when run-time type information is available, so the dynamic type of an exception can be named. */
-#define JSPDLOG_HAS_RTTI 1
+#define JSPDLOG_DETAIL_HAS_RTTI 1
 #else
-#define JSPDLOG_HAS_RTTI 0
+#define JSPDLOG_DETAIL_HAS_RTTI 0
 #endif
 
 /** @brief Marks a function of a rare path, which is not inlined, so that it does not slow down its caller. */
@@ -167,18 +168,17 @@
 #endif
 
 #ifdef __cpp_consteval
-/** @brief consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
- */
-#define JSPDLOG_CONSTEVAL consteval
+// consteval where the compiler has it, else constexpr: a compile-time check in C++20, a run-time one in C++17.
+#define JSPDLOG_DETAIL_CONSTEVAL consteval
 #else
-#define JSPDLOG_CONSTEVAL constexpr
+#define JSPDLOG_DETAIL_CONSTEVAL constexpr
 #endif
 
-#if JSPDLOG_STD_FORMAT
-/** @brief What a format-string constructor is declared with: {fmt}'s own switch, or consteval for std::format. */
-#define JSPDLOG_FORMAT_CONSTEVAL JSPDLOG_CONSTEVAL
+#if JSPDLOG_DETAIL_STD_FORMAT
+// What a format-string constructor is declared with: {fmt}'s own switch, or consteval for std::format.
+#define JSPDLOG_DETAIL_FORMAT_CONSTEVAL JSPDLOG_DETAIL_CONSTEVAL
 #else
-#define JSPDLOG_FORMAT_CONSTEVAL FMT_CONSTEVAL
+#define JSPDLOG_DETAIL_FORMAT_CONSTEVAL FMT_CONSTEVAL
 #endif
 
 namespace jspdlog
@@ -300,7 +300,7 @@ template <
 
 /** @brief Bytes written as lowercase hex, made by as_hex. */
 template <typename Bytes>
-struct hex_value_of
+struct hex_value
 {
     /** @brief The bytes, or a reference to them. */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
@@ -309,7 +309,7 @@ struct hex_value_of
 
 /** @brief Bytes written as Base64, made by as_base64. */
 template <typename Bytes>
-struct base64_value_of
+struct base64_value
 {
     /** @brief The bytes, or a reference to them. */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): an lvalue argument, which outlives this
@@ -348,7 +348,7 @@ inline constexpr bool is_byte_range_v<
  * @endcode
  */
 template <typename Bytes>
-[[nodiscard]] hex_value_of<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
+[[nodiscard]] hex_value<detail::held_t<Bytes>> as_hex(Bytes &&bytes)
 {
     static_assert(
         detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
@@ -366,7 +366,7 @@ template <typename Bytes>
  * @endcode
  */
 template <typename Bytes>
-[[nodiscard]] base64_value_of<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
+[[nodiscard]] base64_value<detail::held_t<Bytes>> as_base64(Bytes &&bytes)
 {
     static_assert(
         detail::is_byte_range_v<std::remove_cv_t<std::remove_reference_t<Bytes>>>,
@@ -647,7 +647,7 @@ template <typename Buffer, typename T>
 void append_int(Buffer &out, T value)
 {
     static_assert(std::is_integral_v<T>, "append_int: expected an integer");
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
     std::array<char, 24> digits{}; // enough for the 20 digits and the sign of any 64-bit integer
     const auto written = [&](auto number) {
         const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), number);
@@ -703,7 +703,7 @@ inline std::string_view level_name(level lvl) noexcept
 }
 
 /** @brief The value of a lowercase hexadecimal digit, or -1 for any other character. */
-inline int hex_value(char c) noexcept
+inline int hex_digit_value(char c) noexcept
 {
     static constexpr int FIRST_LETTER_VALUE = 10;
     if (c >= '0' && c <= '9')
@@ -1091,7 +1091,7 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
     std::array<std::size_t, SIZE_COUNT> sizes{};
     for (std::size_t i = 0; i < SIZE_COUNT * SIZE_DIGITS; ++i)
     {
-        const int d = hex_value(p[TOKEN_SIZE + 1 + i]);
+        const int d = hex_digit_value(p[TOKEN_SIZE + 1 + i]);
         if (d < 0)
         {
             return {};
@@ -1239,7 +1239,7 @@ struct deferred_payload
 } // namespace detail
 } // namespace jspdlog
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 /** @brief Formats a jspdlog::detail::deferred_payload by running its write function. */
 template <typename Write>
 struct std::formatter<jspdlog::detail::deferred_payload<Write>, char>
@@ -1415,100 +1415,7 @@ class fields;
 namespace detail
 {
 struct writer_access;
-
-/**
- * @brief Called by a key that needs escaping. It is not a constant expression, so in C++20 the key does not compile;
- * in C++17 the key is checked when it is created and this throws std::invalid_argument.
- */
-[[noreturn]] inline void key_needs_escape()
-{
-    throw std::invalid_argument(
-        "jspdlog: a key needs escaping: it holds a control character, a quote, a backslash or "
-        "a byte of 0x80 or more"
-    );
-}
-
-struct key_access;
 } // namespace detail
-
-/**
- * @brief A field key checked when the program is compiled, so inserting it copies the key between quotes without a
- * scan. A key with a control character, a quote, a backslash or a byte of 0x80 or more does not compile in C++20; in
- * C++17 the check runs when the key is created and throws std::invalid_argument. Build one with the _key literal or
- * with key{"name"}.
- *
- * @code
- * using namespace jspdlog::literals;
- * logger.info({"user_id"_key, 42}, "logged in");
- * @endcode
- */
-class key
-{
-public:
-    /** @brief Checks a string literal. Explicit, so that a plain literal stays a std::string_view. */
-    template <std::size_t N>
-    explicit JSPDLOG_CONSTEVAL key(const char (&s)[N])
-        : text_(s, N - 1)
-    {
-        check_();
-    }
-
-    /**
-     * @brief A writable char array is not a key: its contents can change after the check and its size counts every
-     * byte, not the text. Pass its text as a std::string_view key instead.
-     */
-    template <std::size_t N>
-    explicit key(char (&s)[N]) = delete;
-
-    /** @brief The key text. */
-    [[nodiscard]] constexpr std::string_view view() const noexcept { return text_; }
-
-    /** @brief Lets a key go wherever a string key is taken. */
-    // Implicit on purpose: a key is a string key that is known to need no escaping.
-    // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    constexpr operator std::string_view() const noexcept { return text_; }
-
-private:
-    friend struct detail::key_access;
-
-    /** @brief Checks the text of a literal operator. */
-    JSPDLOG_CONSTEVAL key(const char *s, std::size_t n)
-        : text_(s, n)
-    {
-        check_();
-    }
-
-    /** @brief Fails to compile, or throws, when the key needs escaping. */
-    constexpr void check_() const
-    {
-        if (detail::needs_escape(text_))
-        {
-            detail::key_needs_escape();
-        }
-    }
-
-    /** @brief The key text. */
-    std::string_view text_;
-};
-
-namespace detail
-{
-/** @brief Gives the literal operator the private constructor of key. */
-struct key_access
-{
-    /** @brief Creates a key from the characters of a user-defined literal. */
-    static JSPDLOG_CONSTEVAL key make(const char *s, std::size_t n) { return {s, n}; }
-};
-} // namespace detail
-
-namespace literals
-{
-/** @brief "user_id"_key is a key checked when the program is compiled. */
-JSPDLOG_CONSTEVAL key operator""_key(const char *s, std::size_t n)
-{
-    return detail::key_access::make(s, n);
-}
-} // namespace literals
 
 /**
  * @brief Specialize to give a type you do not own a JSON form. The primary template has no write member.
@@ -1810,13 +1717,6 @@ public:
         insert(detail::char_array_view(key), value);
     }
 
-    /** @brief Inserts a value under a key that was checked when the program was compiled, so the key is not scanned. */
-    template <typename T>
-    void insert(const jspdlog::key &k, const T &value)
-    {
-        put_value_(k.view(), value);
-    }
-
     /**
      * @brief Adds every field of other. Where both have a key, the value from other wins and the key keeps its
      * position.
@@ -1947,17 +1847,7 @@ private:
             "fields: key must be convertible to std::string_view"
         );
         const std::string_view text = detail::key_view(key);
-        // A jspdlog::key was checked when it was created, so it is not scanned again.
-        if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>)
-        {
-            put_value_(text, std::forward<V>(value));
-        }
-        else
-        {
-            detail::with_written_key(text, [&](std::string_view written) {
-                put_value_(written, std::forward<V>(value));
-            });
-        }
+        detail::with_written_key(text, [&](std::string_view written) { put_value_(written, std::forward<V>(value)); });
         if constexpr (sizeof...(Rest) > 0)
         {
             insert_pairs_(std::forward<Rest>(rest)...);
@@ -2517,15 +2407,15 @@ void write_masked_value(json_writer &w, const masked_value<Text> &v)
     }
 }
 
-/** @brief Whether a type is a hex_value_of or a base64_value_of. */
+/** @brief Whether a type is a hex_value or a base64_value. */
 template <typename T>
 inline constexpr bool is_hex_value_v = false;
 template <typename Bytes>
-inline constexpr bool is_hex_value_v<hex_value_of<Bytes>> = true;
+inline constexpr bool is_hex_value_v<hex_value<Bytes>> = true;
 template <typename T>
 inline constexpr bool is_base64_value_v = false;
 template <typename Bytes>
-inline constexpr bool is_base64_value_v<base64_value_of<Bytes>> = true;
+inline constexpr bool is_base64_value_v<base64_value<Bytes>> = true;
 
 /** @brief The value of a byte of any of the byte types. */
 inline unsigned byte_value(std::byte b) noexcept
@@ -2679,7 +2569,7 @@ inline std::string normalize_type_name(std::string name, bool nested)
 // NOLINTNEXTLINE(modernize-use-string-view): only the build without RTTI returns a literal; the others build a name
 inline std::string exception_type_name(const std::exception &ex)
 {
-#if JSPDLOG_HAS_RTTI
+#if JSPDLOG_DETAIL_HAS_RTTI
     const char *raw = typeid(ex).name();
 #if JSPDLOG_DETAIL_HAS_CXXABI
     int status = 0;
@@ -2715,7 +2605,7 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
     const std::string type = exception_type_name(ex);
     const char *what = ex.what();
     visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""});
-#if JSPDLOG_HAS_RTTI
+#if JSPDLOG_DETAIL_HAS_RTTI
     const auto *nested = dynamic_cast<const std::nested_exception *>(&ex);
     if (depth < MAX_EXCEPTION_DEPTH && nested != nullptr && nested->nested_ptr() != nullptr)
     {
@@ -3004,6 +2894,54 @@ void json_writer::value(const T &v)
     detail::write_value(*this, v);
 }
 
+/** @brief The table of level names of json_options, from trace to off. */
+using level_name_table = std::array<std::string, detail::LEVEL_COUNT>;
+
+/**
+ * @brief The call site of a line, as set in json_options::source.
+ *
+ * Set enabled to write it. json_logger calls record their call site. Lines without one, such as those logged through a
+ * plain spdlog macro without source information, have no such field.
+ */
+struct source_options
+{
+    /** @brief Whether the call site is written. */
+    bool enabled = false;
+    /**
+     * @brief Write the call site as three fields of the line itself, under file, line and function, instead of an
+     * object under key. Schemas such as ECS and OpenTelemetry want that.
+     */
+    bool flat = false;
+    /** @brief Key of the call site object, which holds the file (the base name), line and function. Not used when flat.
+     */
+    std::string key = "source";
+    /** @brief Key of the file inside the call site object, or of the top-level field when flat. */
+    std::string file = "file";
+    /** @brief Key of the line inside the call site object, or of the top-level field when flat. */
+    std::string line = "line";
+    /** @brief Key of the function inside the call site object, or of the top-level field when flat. */
+    std::string function = "function";
+};
+
+/** @brief The keys of the exception passed first to a logging call, as set in json_options::exception. */
+struct exception_options
+{
+    /**
+     * @brief Key of the exception object in the line. In a line with such an exception it is a reserved key too, so a
+     * field must not have it there: see reserved_keys.
+     */
+    std::string key = "error";
+    /** @brief Key of the type name inside the exception object. An exception that is a field value has the key type. */
+    std::string type = "type";
+    /** @brief Key of the message inside the exception object. A field value has the key message. */
+    std::string message = "message";
+    /**
+     * @brief Key of the nested cause inside the exception object, itself an exception object. A field value has the key
+     * cause.
+     */
+    std::string cause = "cause";
+};
+
 /**
  * @brief Settings of a sink's output. Every key here is applied by the json_formatter of the sink, and checked for
  * duplicates when the formatter is created.
@@ -3012,8 +2950,11 @@ void json_writer::value(const T &v)
  * process, thread, source. They are followed by the static_fields, the fields and then the message. With max_line_size,
  * a line that is too long also has truncated_key after the static fields. A string renames a field and an empty
  * optional leaves it out. A key is written as it is given, so it must not hold a quote, a backslash, a control
- * character or invalid UTF-8; the formatter rejects such a key. With every optional field left out and no static
- * fields, a line that is not cut holds only the fields and the message.
+ * character or invalid UTF-8; the formatter rejects such a key. With every optional field left out, the call site off
+ * and no static fields, a line that is not cut holds only the fields and the message.
+ *
+ * A group, such as source or exception, holds several members that configure the inside of one JSON value. A value that
+ * is only a key stays a flat optional string.
  */
 struct json_options
 {
@@ -3027,7 +2968,7 @@ struct json_options
      * @brief Names written under level_key, indexed by level from trace to off. An empty optional uses spdlog's names,
      * including names set with SPDLOG_LEVEL_NAMES.
      */
-    std::optional<std::array<std::string, detail::LEVEL_COUNT>> level_names;
+    std::optional<level_name_table> level_names;
     /** @brief Key of a numeric severity, written right after the level. Off by default. */
     std::optional<std::string> severity_key;
     /**
@@ -3039,43 +2980,12 @@ struct json_options
     std::optional<std::string> process_key = std::string{"process"};
     /** @brief Key of the thread id, written as a number. */
     std::optional<std::string> thread_key = std::string{"thread"};
-    /**
-     * @brief Key of the call site, written as an object with the file (the base name), line and function. Off by
-     * default. json_logger calls record their call site. Lines without one, such as those logged through a plain spdlog
-     * macro without source information, have no such field. With source_flat, setting it only switches the call site
-     * on and its text is not used.
-     */
-    std::optional<std::string> source_key;
-    /** @brief Key of the file inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_file_key = "file";
-    /** @brief Key of the line inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_line_key = "line";
-    /** @brief Key of the function inside the call site object, or of the top-level field when source_flat is set. */
-    std::string source_function_key = "function";
-    /**
-     * @brief Write the call site as three fields of the line itself, under source_file_key, source_line_key and
-     * source_function_key, instead of an object under source_key. Schemas such as ECS and OpenTelemetry want that.
-     */
-    bool source_flat = false;
+    /** @brief The call site: whether it is written, in which form and under which keys. Off by default. */
+    source_options source;
     /** @brief Key of the message. It is not optional, because a message from outside jspdlog needs a place to go. */
     std::string message_key = "message";
-    /**
-     * @brief Key of the exception passed first to a logging call. In a line with such an exception it is a reserved key
-     * too, so a field must not have it there: see reserved_keys.
-     */
-    std::string error_key = "error";
-    /**
-     * @brief Key of the type name inside the exception object of an exception passed first to a logging call. An
-     * exception that is a field value has the key type.
-     */
-    std::string error_type_key = "type";
-    /** @brief Key of the message inside that exception object. A field value has the key message. */
-    std::string error_message_key = "message";
-    /**
-     * @brief Key of the nested cause inside that exception object, itself an exception object. A field value has the
-     * key cause.
-     */
-    std::string error_cause_key = "cause";
+    /** @brief The keys of the exception passed first to a logging call. */
+    exception_options exception;
 
     /**
      * @brief How the timestamp is written. An RFC 3339 string cannot hold a year outside 0000 to 9999, so such a
@@ -3119,7 +3029,7 @@ struct json_options
      * or error key, or the truncated key when max_line_size is set.
      *
      * @code
-     * auto options = jspdlog::presets::ecs();
+     * auto options = jspdlog::presets::ecs(); // from jspdlog/presets.h
      * options.static_fields = {"ecs.version", "8.11.0", "service.name", "checkout"};
      * @endcode
      */
@@ -3170,8 +3080,8 @@ inline void require_distinct(std::initializer_list<const std::string *> keys)
 inline void validate(const json_options &o)
 {
     const auto enabled = [](const std::optional<std::string> &key) { return key ? &*key : nullptr; };
-    const bool flat = o.source_key && o.source_flat;
-    const bool object = o.source_key && !o.source_flat;
+    const bool flat = o.source.enabled && o.source.flat;
+    const bool object = o.source.enabled && !o.source.flat;
     const std::initializer_list<const std::string *> line = {
         enabled(o.timestamp_key),
         enabled(o.logger_key),
@@ -3179,12 +3089,12 @@ inline void validate(const json_options &o)
         enabled(o.severity_key),
         enabled(o.process_key),
         enabled(o.thread_key),
-        object ? &*o.source_key : nullptr,
-        flat ? &o.source_file_key : nullptr,
-        flat ? &o.source_line_key : nullptr,
-        flat ? &o.source_function_key : nullptr,
+        object ? &o.source.key : nullptr,
+        flat ? &o.source.file : nullptr,
+        flat ? &o.source.line : nullptr,
+        flat ? &o.source.function : nullptr,
         &o.message_key,
-        &o.error_key,
+        &o.exception.key,
         o.max_line_size ? &o.truncated_key : nullptr,
     };
     const auto require_plain = [](const std::string *key) {
@@ -3198,12 +3108,12 @@ inline void validate(const json_options &o)
         require_plain(key);
     }
     for (const std::string *key : {
-             &o.source_file_key,
-             &o.source_line_key,
-             &o.source_function_key,
-             &o.error_type_key,
-             &o.error_message_key,
-             &o.error_cause_key,
+             &o.source.file,
+             &o.source.line,
+             &o.source.function,
+             &o.exception.type,
+             &o.exception.message,
+             &o.exception.cause,
          })
     {
         require_plain(key);
@@ -3228,22 +3138,22 @@ inline void validate(const json_options &o)
     }
     if (object)
     {
-        require_distinct({&o.source_file_key, &o.source_line_key, &o.source_function_key});
+        require_distinct({&o.source.file, &o.source.line, &o.source.function});
     }
-    require_distinct({&o.error_type_key, &o.error_message_key, &o.error_cause_key});
+    require_distinct({&o.exception.type, &o.exception.message, &o.exception.cause});
 }
 
 } // namespace detail
 
 /**
  * @brief The keys a field must not have in a line of a sink with these options, in the order of the line: the enabled
- * header keys, the source key or the three call site keys with source_flat, the keys of the static fields, the
+ * header keys, the call site key, or its three keys when source.flat is set, the keys of the static fields, the
  * truncated key when max_line_size is set and the message key. It does not validate the options; a json_formatter does.
  *
  * A field with one of them writes the key twice. Avoiding that is up to the caller: release builds write the line as it
  * is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may use it
  * in a line without the exception of an exception call. In a line with one, it is reserved as well, so check
- * options.error_key too for fields that go into such lines.
+ * options.exception.key too for fields that go into such lines.
  *
  * @code
  * for (const std::string &key : jspdlog::reserved_keys(options))
@@ -3267,15 +3177,15 @@ inline void validate(const json_options &o)
     add_enabled(options.severity_key);
     add_enabled(options.process_key);
     add_enabled(options.thread_key);
-    if (options.source_key && options.source_flat)
+    if (options.source.enabled && options.source.flat)
     {
-        keys.push_back(options.source_file_key);
-        keys.push_back(options.source_line_key);
-        keys.push_back(options.source_function_key);
+        keys.push_back(options.source.file);
+        keys.push_back(options.source.line);
+        keys.push_back(options.source.function);
     }
-    else
+    else if (options.source.enabled)
     {
-        add_enabled(options.source_key);
+        keys.push_back(options.source.key);
     }
     detail::writer_access::append_keys(options.static_fields, keys);
     if (options.max_line_size)
@@ -3289,10 +3199,10 @@ inline void validate(const json_options &o)
 /**
  * @brief An spdlog formatter that renders every message as one JSON object.
  *
- * The line holds the header fields chosen in json_options, the call site if source_key is set (as an object, or as
- * three fields with source_flat), the static fields of the options, the fields of a json_logger call and the message. A
- * payload written by a json_logger is split into fields, the exception of an exception call and the message. The
- * exception becomes an object under the error key of these options, with their names for its members, after the
+ * The line holds the header fields chosen in json_options, the call site if source.enabled is set (as an object, or
+ * as three fields with source.flat), the static fields of the options, the fields of a json_logger call and the
+ * message. A payload written by a json_logger is split into fields, the exception of an exception call and the message.
+ * The exception becomes an object under exception.key of these options, with their names for its members, after the
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
  * into the message field, so the line is valid JSON whoever logged it. A line longer than max_line_size is written in
  * short form, as json_options::max_line_size describes, and is valid JSON too.
@@ -3371,9 +3281,9 @@ public:
             key(thread_key_);
             detail::append_int(dest, msg.thread_id);
         }
-        if (opts_.source_key && !msg.source.empty())
+        if (opts_.source.enabled && !msg.source.empty())
         {
-            if (opts_.source_flat)
+            if (opts_.source.flat)
             {
                 const std::string_view file = source_file_(msg.source);
                 key(source_file_key_);
@@ -3405,7 +3315,7 @@ public:
         JSPDLOG_ASSERT(
             !parsed.other_token,
             "jspdlog: a payload with another module's token; pass the json_logger to that module or clone() it instead "
-            "of attach, adopt or a constructor on a shared sink"
+            "of wrap or a constructor on a shared sink"
         );
         JSPDLOG_ASSERT(
             !parsed.other_version,
@@ -3474,14 +3384,14 @@ private:
         severity_key_ = prepare(opts_.severity_key);
         process_key_ = prepare(opts_.process_key);
         thread_key_ = prepare(opts_.thread_key);
-        source_key_ = prepare(opts_.source_key);
-        source_file_key_ = quote_key_(opts_.source_file_key);
-        source_line_key_ = quote_key_(opts_.source_line_key);
-        source_function_key_ = quote_key_(opts_.source_function_key);
-        error_key_ = quote_key_(opts_.error_key);
-        error_type_key_ = quote_key_(opts_.error_type_key);
-        error_message_key_ = quote_key_(opts_.error_message_key);
-        error_cause_key_ = quote_key_(opts_.error_cause_key);
+        source_key_ = quote_key_(opts_.source.key);
+        source_file_key_ = quote_key_(opts_.source.file);
+        source_line_key_ = quote_key_(opts_.source.line);
+        source_function_key_ = quote_key_(opts_.source.function);
+        error_key_ = quote_key_(opts_.exception.key);
+        error_type_key_ = quote_key_(opts_.exception.type);
+        error_message_key_ = quote_key_(opts_.exception.message);
+        error_cause_key_ = quote_key_(opts_.exception.cause);
         truncated_key_ = quote_key_(opts_.truncated_key);
         for (const std::string &key : reserved_keys(opts_))
         {
@@ -3817,118 +3727,6 @@ inline void install_json_formatter(spdlog::sinks::sink &sink, const json_options
     sink.set_formatter(std::make_unique<json_formatter>(options));
 }
 
-/**
- * @brief Ready-made json_options for the field names of common log ingestion schemas.
- *
- * A preset is a function that returns a filled json_options, so change any member afterwards. Each one leaves the call
- * site off: set source_key to a name of your choice, or to the key the schema names, to turn it on. The exception of an
- * exception call goes under the key the schema uses for it, in an object with the member names of the schema. Put
- * schema fields that are not per call, such as ecs.version, into static_fields, which every preset leaves empty.
- * jspdlog/trace.h gives the trace context a form per schema too.
- *
- * @code
- * auto options = jspdlog::presets::ecs();
- * options.source_key = "source"; // also write the call site
- * jspdlog::json_logger logger("app", sink, options);
- * @endcode
- */
-namespace presets
-{
-
-/** @brief The table of level names of json_options, from trace to off. */
-using level_name_table = std::array<std::string, jspdlog::detail::LEVEL_COUNT>;
-
-/**
- * @brief Elastic Common Schema: @timestamp in UTC, log.level, log.logger, process.pid, process.thread.id, the call
- * site as log.origin.file.name, log.origin.file.line and log.origin.function, and exceptions under error with type and
- * message, which are error.type and error.message once Elasticsearch expands the dotted keys. ECS requires ecs.version
- * in every event; set it in static_fields, since only you know which version your index templates use.
- */
-inline json_options ecs()
-{
-    json_options o;
-    o.timestamp_key = "@timestamp";
-    o.time_type = spdlog::pattern_time_type::utc;
-    o.level_key = "log.level";
-    o.level_names = level_name_table{{"trace", "debug", "info", "warn", "error", "critical", "off"}};
-    o.logger_key = "log.logger";
-    o.process_key = "process.pid";
-    o.thread_key = "process.thread.id";
-    o.source_flat = true;
-    o.source_file_key = "log.origin.file.name";
-    o.source_line_key = "log.origin.file.line";
-    o.source_function_key = "log.origin.function";
-    o.eol = "\n";
-    return o;
-}
-
-/**
- * @brief Google Cloud Logging structured logs, as read from stdout by Cloud Run, GKE and the Ops Agent: severity, time
- * as an RFC 3339 string with nanoseconds in UTC, and the message. The logger, process and thread fields stay, as
- * fields of the JSON payload. The call site is off. To write it where Cloud Logging
- * looks, set source_key to logging.googleapis.com/sourceLocation: its file, line and function members already have
- * the names of that field.
- */
-inline json_options gcp()
-{
-    json_options o;
-    o.timestamp_key = "time";
-    o.time_type = spdlog::pattern_time_type::utc;
-    o.timestamp_style = timestamp_format::rfc3339_nanos;
-    o.level_key = "severity";
-    o.level_names = level_name_table{{"DEBUG", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "DEFAULT"}};
-    o.eol = "\n";
-    return o;
-}
-
-/**
- * @brief Datadog log attributes: the status that Datadog remaps, the date as epoch milliseconds, logger.name and
- * logger.thread_name, and exceptions under error with kind and message.
- */
-inline json_options datadog()
-{
-    json_options o;
-    o.timestamp_key = "timestamp";
-    o.timestamp_style = timestamp_format::epoch_millis;
-    o.level_key = "status";
-    o.level_names = level_name_table{{"trace", "debug", "info", "warn", "error", "critical", "off"}};
-    o.logger_key = "logger.name";
-    o.thread_key = "logger.thread_name";
-    o.process_key = std::nullopt;
-    o.error_type_key = "kind";
-    o.eol = "\n";
-    return o;
-}
-
-/**
- * @brief The OpenTelemetry log data model as flat JSON, for a collector's filelog receiver: timestamp, severity_text,
- * severity_number and body, with the call site as code.file.path (the base name), code.line.number and
- * code.function.name, process.pid, thread.id and exceptions under exception with type and message.
- */
-inline json_options otel()
-{
-    json_options o;
-    o.timestamp_key = "timestamp";
-    o.time_type = spdlog::pattern_time_type::utc;
-    o.timestamp_style = timestamp_format::rfc3339_nanos;
-    o.level_key = "severity_text";
-    o.level_names = level_name_table{{"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "OFF"}};
-    o.severity_key = "severity_number";
-    o.message_key = "body";
-    o.logger_key = "logger";
-    o.process_key = "process.pid";
-    o.thread_key = "thread.id";
-    o.source_flat = true;
-    o.source_file_key = "code.file.path";
-    o.source_line_key = "code.line.number";
-    o.source_function_key = "code.function.name";
-    o.error_key = "exception";
-    o.eol = "\n";
-    return o;
-}
-
-} // namespace presets
-
 namespace detail
 {
 
@@ -4038,13 +3836,13 @@ struct type_identity
     using type = T;
 };
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 #if defined(__cpp_lib_format) && __cpp_lib_format >= 202311L
-#define JSPDLOG_HAS_RUNTIME_FORMAT 1
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 1
 /** @brief The type of std::runtime_format(...). */
 using runtime_format_string = decltype(std::runtime_format(std::string_view{}));
 #else
-#define JSPDLOG_HAS_RUNTIME_FORMAT 0
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 0
 /** @brief std::format has no runtime format strings before C++26, so no argument has this type. */
 struct runtime_format_string
 {
@@ -4052,12 +3850,12 @@ struct runtime_format_string
 };
 #endif
 #else
-#define JSPDLOG_HAS_RUNTIME_FORMAT 1
+#define JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT 1
 /** @brief The type of fmt::runtime(...) in the {fmt} version in use. */
 using runtime_format_string = decltype(spdlog::fmt_lib::runtime(""));
 #endif
 
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
 /** @brief The text of a format string: std::format_string, or a plain std::string_view in older standard libraries. */
 template <typename F>
 std::string_view format_text(const F &f) noexcept
@@ -4273,25 +4071,12 @@ public:
 #pragma warning(push)
 #pragma warning(disable : 4702)
 #endif
-    /**
-     * @brief The function a reference stores to write its field. Value writes the value from its pointer; Plain says
-     * that the key needs no escaping, so it is copied between quotes without a scan. Whether the key is plain is part
-     * of the function, so a reference needs no flag, which keeps a braced list small and cheap to build.
-     */
-    template <void (*Value)(json_writer &, const void *), bool Plain>
+    /** @brief The function a reference stores to write its field. Value writes the value from its pointer. */
+    template <void (*Value)(json_writer &, const void *)>
     static void write_item(spdlog::memory_buf_t &out, const ref &r)
     {
         out.push_back(',');
-        if constexpr (Plain)
-        {
-            out.push_back('"');
-            out.append(r.key.data(), r.key.data() + r.key.size());
-            out.push_back('"');
-        }
-        else
-        {
-            append_json_quoted(out, r.key);
-        }
+        append_json_quoted(out, r.key);
         out.push_back(':');
         // The writer, with its record of open objects and arrays, is of this value only.
         json_writer w(out);
@@ -4357,7 +4142,7 @@ private:
         refs_[size_++] = ref{
             key_view(key),
             static_cast<const void *>(std::addressof(value)),
-            &write_item<&write_ref_<V>, std::is_same_v<K, ::jspdlog::key>>,
+            &write_item<&write_ref_<V>>,
         };
         if constexpr (sizeof...(Rest) > 0)
         {
@@ -4457,19 +4242,7 @@ inline void write_exception_section(spdlog::memory_buf_t &out, const exception_r
     }
 }
 
-} // namespace detail
-
-/**
- * @brief The message of a logging call, with the place where the call was written.
- *
- * With arguments, the message is a format string for them: a string literal, which is checked at compile time where
- * {fmt} or std::format can, any other compile-time format string they accept, or fmt::runtime(text), which is checked
- * at run time. Without arguments, a string literal, std::string, std::string_view, C string or char array is the
- * message as it is, not a format string, as in spdlog: braces stay as they are. A char array ends at its first null
- * character.
- *
- * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
- */
+/** @brief The class that message_t names. Use message_t, whose comment describes it. */
 template <typename... Args>
 class basic_message
 {
@@ -4478,7 +4251,7 @@ public:
     template <typename S, std::enable_if_t<detail::is_format_source_v<S, sizeof...(Args)>, int> = 0>
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    JSPDLOG_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
+    JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site())
         : fmt_(s), where_(where)
     {
     }
@@ -4492,7 +4265,7 @@ public:
     {
     }
 
-#if JSPDLOG_HAS_RUNTIME_FORMAT
+#if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT
     /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
     // Implicit on purpose: a message must convert at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
@@ -4532,9 +4305,24 @@ private:
     call_site where_;
 };
 
-/** @brief The message parameter of a logging function, whose arguments are deduced from the other parameters. */
+} // namespace detail
+
+/**
+ * @brief The message parameter of a logging function: the message of the call, with the place where it was written.
+ *
+ * It is the parameter type for a wrapper of its own that forwards a checked format string. Its arguments are deduced
+ * from the other parameters.
+ *
+ * With arguments, the message is a format string for them: a string literal, which is checked at compile time where
+ * {fmt} or std::format can, any other compile-time format string they accept, or fmt::runtime(text), which is checked
+ * at run time. Without arguments, a string literal, std::string, std::string_view, C string or char array is the
+ * message as it is, not a format string, as in spdlog: braces stay as they are. A char array ends at its first null
+ * character.
+ *
+ * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
+ */
 template <typename... Args>
-using message_t = basic_message<typename detail::type_identity<Args>::type...>;
+using message_t = detail::basic_message<typename detail::type_identity<Args>::type...>;
 
 namespace detail
 {
@@ -4675,7 +4463,7 @@ private:
                 return;
             }
             spdlog::memory_buf_t msg;
-#if JSPDLOG_STD_FORMAT
+#if JSPDLOG_DETAIL_STD_FORMAT
             std::vformat_to(std::back_inserter(msg), format_text(m.format()), std::make_format_args(args...));
 #else
             spdlog::fmt_lib::format_to(std::back_inserter(msg), m.format(), std::forward<Args>(args)...);
@@ -4700,7 +4488,7 @@ private:
  * is up to the sinks, as in spdlog: use the _mt sinks when logging from several threads.
  *
  * Each level has three call forms, also available through log with the level as the first argument. A message is what
- * basic_message takes: a format string with its arguments, or a string that is written as it is.
+ * message_t takes: a format string with its arguments, or a string that is written as it is.
  *
  * @code
  * logger.info("loaded {} items", n);    // a message
@@ -4709,13 +4497,13 @@ private:
  * logger.info({"plan", [&] { return explain(q); }}, "planned");  // a lazy value
  * @endcode
  *
- * Each level also has three call forms that take an exception first, a std::exception or a std::exception_ptr,
- * followed by optional fields, by a message, or by fields and a message. They write the exception under
- * json_options::error_key, as an object with its type name and message, and its nested causes under
- * json_options::error_cause_key. A std::exception_ptr to something else is written with the type unknown and no
- * message, and one that holds nothing is written as null. The exception comes after the fields of the line, just before
- * the message. The error key is a reserved key in such a line, so a field with it writes the key twice, which avoiding
- * is up to the caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
+ * Each level also has three call forms that take an exception first, a std::exception or a std::exception_ptr, followed
+ * by optional fields, by a message, or by fields and a message. They write the exception under
+ * json_options::exception.key, as an object with its type name and message, and its nested causes under
+ * exception.cause. A std::exception_ptr to something else is written with the type unknown and no message, and one that
+ * holds nothing is written as null. The exception comes after the fields of the line, just before the message. The
+ * exception key is a reserved key in such a line, so a field with it writes the key twice, which avoiding is up to the
+ * caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
  *
  * @code
  * try { connect(); }
@@ -4728,7 +4516,7 @@ private:
  * arguments, which runs only when the line is written, in the calling thread, and whose result is the value. That
  * means whenever the logger's level lets the call through, even if each sink then drops the line because of a higher
  * level of its own. Lazy values are allowed only here, not in a fields object or with. The format arguments of a call
- * are evaluated before the call; the JSPDLOG_* macros at the end of this header skip them too when the level is off.
+ * are evaluated before the call; the JSPDLOG_* macros of jspdlog/macros.h skip them too when the level is off.
  * With spdlog v1's backtrace enabled, a call below the logger's level counts as written: spdlog formats it and stores
  * it for dump_backtrace, so its values are serialized and its arguments run.
  *
@@ -4737,9 +4525,9 @@ private:
  * time. Without them, a literal, std::string, std::string_view, C string or char array is taken as it is. Convert other
  * string types first.
  *
- * Every call records its file, line and function, and the formatter writes them when json_options::source_key is set.
- * The function is the short name the compiler gives, which differs between compilers. A function that logs for its
- * caller records the caller's place with at.
+ * Every call records its file, line and function, and the formatter writes them when source.enabled is set in the
+ * json_options. The function is the short name the compiler gives, which differs between compilers. A function that
+ * logs for its caller records the caller's place with at.
  *
  * Lines list the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the fields
  * of the call and then the message. A key that an inner logger's with gives again replaces the value and stays where it
@@ -4747,13 +4535,13 @@ private:
  * have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds report it through
  * JSPDLOG_ASSERT.
  *
- * The options belong to the sinks. The constructors and adopt install a json_formatter with the given options on every
- * sink of the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a
- * key twice or hold a key that escaping would change. So on a sink shared with another json_logger the options of the
- * logger created last apply to both, to every part of their lines. attach wraps a logger without installing anything,
- * for sinks that were set up with install_json_formatter. A sink added to the spdlog::logger later, or shared with a
- * plain spdlog logger, needs install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an
- * exception from a user formatter goes to the spdlog::logger's error handler and the line is dropped.
+ * The options belong to the sinks. The constructors install a json_formatter with the given options on every sink of
+ * the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a key
+ * twice or hold a key that escaping would change. So on a sink shared with another json_logger the options of the
+ * logger created last apply to both, to every part of their lines. wrap installs nothing, for sinks that were set up
+ * with install_json_formatter. A sink added to the spdlog::logger later, or shared with a plain spdlog logger, needs
+ * install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an exception from a user
+ * formatter goes to the spdlog::logger's error handler and the line is dropped.
  *
  * A serializer that throws, or a lazy value that does, while the line is written does not lose the line: the value is
  * written as the string "<jspdlog: serializer threw: what()>", with at most 256 bytes of what(), or without it for what
@@ -4765,10 +4553,10 @@ private:
  * Modules: a json_formatter takes fields only from payloads with its own token, and each executable and shared library
  * may have a token of its own, as Windows DLLs and libraries with hidden symbols do. The token travels with a
  * json_logger and its copies, so the module that owns a sink creates the json_loggers and the error handlers for it,
- * and other modules receive a json_logger, or clone one. They never construct, adopt or attach a json_logger,
- * install_json_formatter or make_error_handler with a sink that they do not own. Otherwise the line stays valid JSON,
- * but its fields appear inside the message, and a debug build reports it through JSPDLOG_ASSERT. All modules of a
- * process use the same version of jspdlog.
+ * and other modules receive a json_logger, or clone one. They never construct or wrap a json_logger,
+ * install_json_formatter or make_error_handler (jspdlog/error_handler.h) with a sink that they do not own. Otherwise
+ * the line stays valid JSON, but its fields appear inside the message, and a debug build reports it through
+ * JSPDLOG_ASSERT. All modules of a process use the same version of jspdlog.
  */
 class json_logger : public detail::call_api<json_logger>
 {
@@ -4808,45 +4596,30 @@ public:
     }
 
     /**
-     * @brief Wraps an existing spdlog::logger, for example an async logger.
+     * @brief Wraps an existing spdlog::logger, for example an async logger, without touching it.
      *
-     * The formatter of the logger's sinks is replaced by a json_formatter, which affects everyone using that
-     * spdlog::logger or those sinks. Its level and error handler stay as they are. Call it in the module that owns the
-     * sinks, as the class describes. Throws std::invalid_argument if the logger is null or the options would write a
-     * key twice or hold a key that escaping would change.
-     */
-    [[nodiscard]] static json_logger adopt(std::shared_ptr<spdlog::logger> logger, const json_options &options = {})
-    {
-        if (!logger)
-        {
-            throw std::invalid_argument("jspdlog: adopt() requires a non-null logger");
-        }
-        return {std::move(logger), options};
-    }
-
-    /**
-     * @brief Wraps an spdlog::logger whose sinks already have a json_formatter, without touching them.
-     *
-     * Use it when sinks are set up once with install_json_formatter and shared by several loggers, each sink with its
-     * own options. The formatters must be of the module that calls attach, as the class describes; another module that
-     * wants a logger of its own clones one instead. A sink without a json_formatter writes the payload protocol, as
-     * after set_pattern. Throws std::invalid_argument if the logger is null.
+     * It installs nothing, and level, sinks and error handler stay as they are. Call install_json_formatter on the
+     * logger or its sinks first: a sink without a json_formatter writes the payload text, as after set_pattern. Sinks
+     * set up once can be shared by several wrapped loggers, each sink with its own options. The formatters must be of
+     * the module that calls wrap, as the class describes; another module that wants a logger of its own clones one
+     * instead. Throws std::invalid_argument if the logger is null. install_json_formatter takes a reference, so check a
+     * pointer that may be null before installing.
      *
      * @code
-     * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
+     * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs()); // the presets are in jspdlog/presets.h
      * jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
-     * auto db = jspdlog::json_logger::attach(
+     * auto db = jspdlog::json_logger::wrap(
      *     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console})
      * );
      * @endcode
      */
-    [[nodiscard]] static json_logger attach(std::shared_ptr<spdlog::logger> logger)
+    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger)
     {
         if (!logger)
         {
-            throw std::invalid_argument("jspdlog: attach() requires a non-null logger");
+            throw std::invalid_argument("jspdlog: wrap() requires a non-null logger");
         }
-        return {std::move(logger), attach_tag{}};
+        return {std::move(logger), wrap_tag{}};
     }
 
     /**
@@ -4875,10 +4648,10 @@ public:
      *
      * It has a new spdlog::logger, made by spdlog::logger::clone, which starts with the same sinks, level, flush level
      * and error handler; its level is its own from then on, and so is every other setting of the spdlog::logger. An
-     * error handler of make_error_handler still reports under the name it was made with. The formatters of the sinks
-     * stay as they are, and the new logger writes payloads they recognize, so this is how another module gets a logger
-     * of its own. It keeps this logger's spdlog::logger alive, so a clone of a logger from make_async_logger keeps its
-     * worker. The clone of a null logger is a null logger.
+     * error handler of make_error_handler (jspdlog/error_handler.h) still reports under the name it was made with. The
+     * formatters of the sinks stay as they are, and the new logger writes payloads they recognize, so this is how
+     * another module gets a logger of its own. It keeps this logger's spdlog::logger alive, so a clone of a logger from
+     * make_async_logger keeps its worker. The clone of a null logger is a null logger.
      *
      * @code
      * void storage::init(const jspdlog::json_logger &app)
@@ -4909,16 +4682,16 @@ public:
     /**
      * @brief The same logger with a fixed call site: logger.at(where).info(...).
      *
-     * Every call form works, and where replaces the call site of the expression. The JSPDLOG_* macros take the result
-     * too. It holds a copy of this logger, so it may be kept past it. A function that logs for its caller takes a
-     * call_site parameter that defaults to {} and passes it on here.
+     * Every call form works, and where replaces the call site of the expression. The JSPDLOG_* macros of
+     * jspdlog/macros.h take the result too. It holds a copy of this logger, so it may be kept past it. A function that
+     * logs for its caller takes a call_site parameter that defaults to {} and passes it on here.
      */
     [[nodiscard]] located_logger at(const call_site &where) const noexcept;
 
     /** @brief Whether the logger writes anywhere, that is, whether it is not a null logger. */
     explicit operator bool() const noexcept { return logger_ != nullptr; }
 
-    /** @brief The logger name, as given at construction or taken from the adopted spdlog::logger. */
+    /** @brief The logger name, as given at construction or taken from the wrapped spdlog::logger. */
     [[nodiscard]] const std::string &name() const noexcept
     {
         static const std::string NONE;
@@ -5022,20 +4795,20 @@ private:
     };
 
     /** @brief Selects the constructor that leaves the formatters of the sinks as they are. */
-    struct attach_tag
+    struct wrap_tag
     {
-        explicit attach_tag() = default;
+        explicit wrap_tag() = default;
     };
 
     /** @brief Wraps a logger that is known not to be null. */
-    json_logger(std::shared_ptr<spdlog::logger> logger, attach_tag /*tag*/)
+    json_logger(std::shared_ptr<spdlog::logger> logger, wrap_tag /*tag*/)
         : logger_(std::move(logger)), context_(make_context_())
     {
     }
 
     /** @brief Installs a json_formatter on a logger that is known not to be null. */
     json_logger(std::shared_ptr<spdlog::logger> logger, const json_options &options)
-        : json_logger(std::move(logger), attach_tag{})
+        : json_logger(std::move(logger), wrap_tag{})
     {
         logger_->set_formatter(std::unique_ptr<spdlog::formatter>(new json_formatter(options, context_->token)));
     }
@@ -5187,7 +4960,8 @@ private:
  * @brief A json_logger with a fixed call site, made by json_logger::at.
  *
  * It has the call forms of json_logger and nothing else: each writes what the same call on the logger writes, with the
- * given call site. The JSPDLOG_* macros take it in place of a json_logger. It owns a copy of the logger.
+ * given call site. The JSPDLOG_* macros of jspdlog/macros.h take it in place of a json_logger. It owns a copy of the
+ * logger.
  */
 class located_logger : public detail::call_api<located_logger>
 {
@@ -5232,7 +5006,8 @@ namespace detail
 {
 
 /**
- * @brief What the JSPDLOG_* macros need of a json_logger or a located_logger, without making it a member of the API.
+ * @brief What the JSPDLOG_* macros of jspdlog/macros.h need of a json_logger or a located_logger, without making it a
+ * member of the API.
  */
 struct logger_access
 {
@@ -5268,324 +5043,4 @@ struct logger_access
 
 } // namespace detail
 
-/** @brief Where and how the error handler made by make_error_handler reports. */
-struct error_report_options
-{
-    /**
-     * @brief Keys and time format of the report line written to stream, the process and thread keys included. A sink
-     * writes the report with the options of its own formatter, so these do not apply to it.
-     */
-    json_options format{};
-    /**
-     * @brief A sink to write the report to. It must not be a sink of the logger that fails. Null writes to stream. The
-     * sink writes the line with its own formatter, so install a json_formatter on it with install_json_formatter.
-     */
-    spdlog::sink_ptr sink;
-    /** @brief Where the line goes when sink is null. When both are null, reports are discarded. */
-    std::FILE *stream = stderr;
-    /** @brief Reports closer together than this are counted and dropped, as spdlog's default handler does. */
-    std::chrono::milliseconds min_interval = std::chrono::seconds{1};
-    /**
-     * @brief Key of the number of dropped reports, which the report after them carries, to stream and to a sink alike.
-     *
-     * make_error_handler throws std::invalid_argument when it is one of the reserved_keys of format, or when it is not
-     * written as it is given, which keeps the line written to stream free of duplicates. It cannot see the options of a
-     * sink. A debug build reports a key that is reserved there through the check that a json_formatter makes of every
-     * line. A report that a max_line_size cuts keeps its message before this field, so a long one can leave the number
-     * out.
-     */
-    std::string dropped_key = "dropped";
-};
-
-/** @brief Implementation details. Not part of the public API. */
-namespace detail
-{
-/** @brief What an error handler keeps and does, shared by every copy of the handler and guarded by its own mutex. */
-class error_reporter
-{
-public:
-    /** @brief Creates the state for one handler. */
-    error_reporter(std::string logger_name, error_report_options options)
-        : formatter_(options.format), name_(std::move(logger_name)), options_(std::move(options))
-    {
-        if (!is_plain_key(options_.dropped_key))
-        {
-            changed_option_key(options_.dropped_key);
-        }
-        for (const std::string &key : reserved_keys(options_.format))
-        {
-            if (key == options_.dropped_key)
-            {
-                duplicate_option_key(options_.dropped_key);
-            }
-        }
-        dropped_field_ = ",\"" + options_.dropped_key + "\":";
-    }
-
-    /** @brief Writes one report, or counts it as dropped when the last one was too recent. */
-    void report(const std::string &what)
-    {
-        const std::scoped_lock lock(mutex_);
-        const auto now = std::chrono::steady_clock::now();
-        if (reported_ && now - last_ < options_.min_interval)
-        {
-            ++dropped_;
-            return;
-        }
-        reported_ = true;
-        last_ = now;
-        // This report counts as dropped until it is written, so one that throws is carried by the next report.
-        const std::size_t earlier = dropped_++;
-        spdlog::memory_buf_t payload;
-        write_payload(
-            payload,
-            process_token(),
-            [&](spdlog::memory_buf_t &out) {
-                if (earlier > 0)
-                {
-                    append(out, dropped_field_);
-                    append_int(out, earlier);
-                }
-            },
-            [](spdlog::memory_buf_t & /*exception*/) {}
-        );
-        append_json_quoted(payload, what);
-        const spdlog::details::log_msg msg(
-            spdlog::string_view_t(name_.data(), name_.size()),
-            level::err,
-            spdlog::string_view_t(payload.data(), payload.size())
-        );
-        if (options_.sink)
-        {
-            options_.sink->log(msg);
-            dropped_ = 0;
-            return;
-        }
-        if (options_.stream == nullptr)
-        {
-            dropped_ = 0;
-            return;
-        }
-        spdlog::memory_buf_t line;
-        formatter_.format(msg, line);
-        if (line.size() == 0 || line.data()[line.size() - 1] != '\n')
-        {
-            line.push_back('\n');
-        }
-        // Nothing to do when the stream fails: there is nowhere left to report it.
-        static_cast<void>(std::fwrite(line.data(), 1, line.size(), options_.stream));
-        static_cast<void>(std::fflush(options_.stream));
-        dropped_ = 0;
-    }
-
-private:
-    /** @brief Serializes reports from several threads. It is not an spdlog mutex, so a report never waits on spdlog. */
-    std::mutex mutex_;
-    /** @brief Writes the line to a stream. */
-    json_formatter formatter_;
-    /** @brief The logger name of the report. */
-    std::string name_;
-    /** @brief The options the handler was made with. */
-    error_report_options options_;
-    /** @brief The dropped key as a field starts: a comma, the quoted key and a colon. */
-    std::string dropped_field_;
-    /** @brief When the last report was written. */
-    std::chrono::steady_clock::time_point last_;
-    /** @brief Whether a report was written, so the first one is never dropped. */
-    bool reported_ = false;
-    /** @brief The reports dropped since the last one that was written. */
-    std::size_t dropped_ = 0;
-};
-} // namespace detail
-
-/**
- * @brief Returns an spdlog error handler that writes each error as one JSON line, never through a logger, so it cannot
- * recurse or deadlock when the failing sink fails again. It does not throw: if the report itself fails, it writes a
- * short plain-text line to stderr. Install it with spdlog::logger::set_error_handler, or in the config of an spdlog v2
- * async_sink.
- *
- * A report is a payload with the token of the module that makes the handler, so a report sink must be one that this
- * module owns, as json_logger describes.
- *
- * Reports closer together than min_interval are not written; the next one carries their number under
- * error_report_options::dropped_key. The state lives in the returned handler and its copies, which share it, so there
- * is no global state. A thread-pool worker or async_sink thread may call the handler, and a mutex of its own serializes
- * them. Making the handler throws std::invalid_argument when the options of the report would write a key twice or hold
- * a key that escaping would change, the dropped key included.
- *
- * @code
- * logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name()));
- * // {"timestamp":"...","logger":"app","level":"error","dropped":3,"message":"Failed writing to file ..."}
- * @endcode
- */
-inline spdlog::err_handler make_error_handler(std::string logger_name, error_report_options options = {})
-{
-    const auto state = std::make_shared<detail::error_reporter>(std::move(logger_name), std::move(options));
-    return [state](const std::string &what) noexcept {
-        try
-        {
-            state->report(what);
-        }
-        catch (...)
-        {
-            // Last resort: a failure while reporting must not leave the logging call, nor log again.
-            static_cast<void>(std::fputs("jspdlog: the error handler failed\n", stderr));
-        }
-    };
-}
-
 } // namespace jspdlog
-
-#ifndef JSPDLOG_ACTIVE_LEVEL
-/**
- * @brief The lowest level that the JSPDLOG_* macros keep, one of the SPDLOG_LEVEL_* values from trace (0) to off (6).
- *
- * A macro below it is removed at compile time: its arguments are type-checked but never run, and optimizing compilers
- * emit nothing for it. Define it before including jspdlog, for example as a compile definition of a release build.
- * It is independent of SPDLOG_ACTIVE_LEVEL, which jspdlog does not read, and only the macros read it, so translation
- * units with different values link together without violating the one definition rule.
- */
-#define JSPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_TRACE
-#endif
-
-// Unique local names, so a macro inside a lazy value of another macro does not shadow the outer one. __COUNTER__ gives
-// each macro its own name, also when both are on one line, where GCC's -Wshadow would report a shared one. Clang
-// versions with -Wc2y-extensions report __COUNTER__ under -Wpedantic, and a pragma in the macro cannot cover a nested
-// macro, whose __COUNTER__ is expanded with the arguments of the outer one. They use __LINE__: Clang reports the
-// shadowing of a local that the lambda does not capture only under -Wshadow-uncaptured-local, which -Wshadow does not
-// include.
-#if defined(__clang__) && defined(__has_warning)
-#if __has_warning("-Wc2y-extensions")
-#define JSPDLOG_DETAIL_UNIQUE __LINE__
-#endif
-#endif
-#ifndef JSPDLOG_DETAIL_UNIQUE
-#define JSPDLOG_DETAIL_UNIQUE __COUNTER__
-#endif
-#define JSPDLOG_DETAIL_CAT2(a, b) a##b
-#define JSPDLOG_DETAIL_CAT(a, b) JSPDLOG_DETAIL_CAT2(a, b)
-
-// MSVC reports a condition that is constant once the level is known (C4127), which is the point of these macros, and
-// the code it guards as unreachable (C4702).
-#ifdef _MSC_VER
-#define JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION __pragma(warning(push)) __pragma(warning(disable : 4127 4702))
-#define JSPDLOG_DETAIL_END_CONSTANT_CONDITION __pragma(warning(pop))
-#else
-#define JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION
-#define JSPDLOG_DETAIL_END_CONSTANT_CONDITION
-#endif
-
-// A macro and not a function: a function whose body depends on JSPDLOG_ACTIVE_LEVEL would differ between translation
-// units compiled with different values, which violates the one definition rule.
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_TRACE
-#define JSPDLOG_DETAIL_ENABLED(lvl) true
-#else
-#define JSPDLOG_DETAIL_ENABLED(lvl) (static_cast<int>(lvl) >= JSPDLOG_ACTIVE_LEVEL)
-#endif
-
-// The logger and the level are evaluated once. Nothing else in the call runs unless the level is on, or the spdlog v1
-// backtrace stores the call.
-#define JSPDLOG_DETAIL_LOG(id, logger, lvl, ...)                                                                       \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION                                                                        \
-        const ::jspdlog::level JSPDLOG_DETAIL_CAT(jspdlog_level_, id) = (lvl);                                         \
-        const auto &JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) =                                                          \
-            ::jspdlog::detail::logger_access::keep((logger), JSPDLOG_DETAIL_CAT(jspdlog_level_, id));                  \
-        if (JSPDLOG_DETAIL_ENABLED(JSPDLOG_DETAIL_CAT(jspdlog_level_, id)) &&                                          \
-            ::jspdlog::detail::logger_access::processes(                                                               \
-                JSPDLOG_DETAIL_CAT(jspdlog_logger_, id), JSPDLOG_DETAIL_CAT(jspdlog_level_, id)                        \
-            ))                                                                                                         \
-        {                                                                                                              \
-            JSPDLOG_DETAIL_CAT(jspdlog_logger_, id).log(JSPDLOG_DETAIL_CAT(jspdlog_level_, id), __VA_ARGS__);          \
-        }                                                                                                              \
-        JSPDLOG_DETAIL_END_CONSTANT_CONDITION                                                                          \
-    } while (false)
-
-// A level below JSPDLOG_ACTIVE_LEVEL: the call is type-checked and its arguments count as used, but it never runs.
-// This is if (false) and not an empty statement, so a variable that only logging uses does not become unused.
-#define JSPDLOG_DETAIL_REMOVED(logger, lvl, ...)                                                                       \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION                                                                        \
-        if (false)                                                                                                     \
-        {                                                                                                              \
-            (logger).log(lvl, __VA_ARGS__);                                                                            \
-        }                                                                                                              \
-        JSPDLOG_DETAIL_END_CONSTANT_CONDITION                                                                          \
-    } while (false)
-
-/**
- * @brief Logs through a json_logger at a level that may be a variable, evaluating nothing else when it is off.
- *
- * The logger is a json_logger, or what json_logger::at returns. The arguments after the level are anything that
- * json_logger::log takes: a format string and its arguments, a runtime string, or a braced list of fields with or
- * without a message. None of them is evaluated when the level is below JSPDLOG_ACTIVE_LEVEL, or below the logger's
- * level without spdlog v1's backtrace enabled, which stores such calls. So use it for format arguments that are costly
- * to build. The logger and the level are evaluated once. The macro is a statement. The recorded source line is the line
- * of the macro, or the call site given to at.
- *
- * @code
- * JSPDLOG_LOG(logger, level, {"plan", explain(q)}, "planned {}", describe(q));
- * JSPDLOG_INFO(logger.at(where), "called from there");
- * @endcode
- */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_LOG(logger, lvl, ...) JSPDLOG_DETAIL_LOG(JSPDLOG_DETAIL_UNIQUE, logger, lvl, __VA_ARGS__)
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_TRACE
-/** @brief Like JSPDLOG_LOG at the trace level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above trace. */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_TRACE(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::trace, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_TRACE(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::trace, __VA_ARGS__)
-#endif
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_DEBUG
-/** @brief Like JSPDLOG_LOG at the debug level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above debug. */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_DEBUG(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::debug, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_DEBUG(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::debug, __VA_ARGS__)
-#endif
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_INFO
-/** @brief Like JSPDLOG_LOG at the info level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above info. */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_INFO(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::info, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_INFO(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::info, __VA_ARGS__)
-#endif
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_WARN
-/** @brief Like JSPDLOG_LOG at the warn level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above warn. */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_WARN(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::warn, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_WARN(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::warn, __VA_ARGS__)
-#endif
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_ERROR
-/** @brief Like JSPDLOG_LOG at the error level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above error. */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_ERROR(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::err, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_ERROR(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::err, __VA_ARGS__)
-#endif
-
-#if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_CRITICAL
-/**
- * @brief Like JSPDLOG_LOG at the critical level, and removed at compile time when JSPDLOG_ACTIVE_LEVEL is above
- * critical.
- */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_CRITICAL(logger, ...) JSPDLOG_LOG(logger, ::jspdlog::level::critical, __VA_ARGS__)
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the arguments must not be evaluated when the level is off
-#define JSPDLOG_CRITICAL(logger, ...) JSPDLOG_DETAIL_REMOVED(logger, ::jspdlog::level::critical, __VA_ARGS__)
-#endif

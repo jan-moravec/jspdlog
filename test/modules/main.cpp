@@ -82,10 +82,10 @@ int main()
     );
     check(failures().empty(), "the cloned logger was reported", capture.sink->last());
 
-    // The library attaches a logger to the program's sink: the program's formatter does not know its token.
-    modules_test::lib_log_with_attach(std::make_shared<spdlog::logger>("storage", capture.sink));
+    // The library wraps a logger on the program's sink: the program's formatter does not know its token.
+    modules_test::lib_log_with_wrap(std::make_shared<spdlog::logger>("storage", capture.sink));
     check_escaped(capture.sink->last(), R"({"logger":"storage","level":"info",)", R"(,\"rows\":3)");
-    check(is_mismatch_report(), "the attached logger was not reported", capture.sink->last());
+    check(is_mismatch_report(), "the wrapped logger was not reported", capture.sink->last());
     failures().clear();
 
     // The library makes an error handler that reports to the program's sink.

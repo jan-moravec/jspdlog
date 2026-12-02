@@ -1,6 +1,7 @@
 // The error handler made by jspdlog::make_error_handler: it reports a failure as one JSON line without calling back
 // into spdlog. These tests run under a CTest timeout, so a handler that deadlocks shows up as a timeout.
 
+#include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 
 #include "test_support.h"
@@ -375,7 +376,8 @@ TEST_CASE("error handler: an async logger reports from its worker", "[error_hand
         auto async = std::make_shared<spdlog::async_logger>(
             "app", std::make_shared<failing_sink>(), pool, spdlog::async_overflow_policy::block
         );
-        const auto logger = jspdlog::json_logger::adopt(async, deterministic_options());
+        jspdlog::install_json_formatter(*async, deterministic_options());
+        const auto logger = jspdlog::json_logger::wrap(async);
         async->set_error_handler(jspdlog::make_error_handler("app", report_to(report)));
         logger.info("x");
         pool.reset(); // The pool drains its queue before its worker stops.

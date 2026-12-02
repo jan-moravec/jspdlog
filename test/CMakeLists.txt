@@ -40,8 +40,10 @@ add_executable(
     test_fields.cpp
     test_exceptions.cpp
     test_presets.cpp
+    presets.cpp
     test_lazy.cpp
     test_macros.cpp
+    macros.cpp
     test_active_level.cpp
     test_value_types.cpp
     test_utf8.cpp
@@ -73,7 +75,7 @@ jspdlog_set_warnings(jspdlog_assert_tests)
 catch_discover_tests(jspdlog_assert_tests)
 
 # The error handler tests run under a short timeout: a handler that deadlocks must show up as a failure, not a hang.
-add_executable(jspdlog_error_handler_tests test_error_handler.cpp)
+add_executable(jspdlog_error_handler_tests test_error_handler.cpp error_handler.cpp)
 target_link_libraries(jspdlog_error_handler_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     target_link_libraries(jspdlog_error_handler_tests PRIVATE nlohmann_json::nlohmann_json)
@@ -136,8 +138,8 @@ add_subdirectory(modules)
 # A control target builds the same file with the offending line replaced by a valid one and must succeed, so a failure
 # for an unrelated reason (a broken include, a typo) cannot pass as the expected one. The tests build in the shared
 # build directory, so they hold a lock and never run in parallel.
-# A key that needs escaping, and a format string that is only known at run time, are compile errors only where the
-# header and {fmt} use consteval, which they do when the compiler defines __cpp_consteval. Ask the compiler with the
+# A format string that is only known at run time is a compile error only where the header and {fmt} use consteval,
+# which they do when the compiler defines __cpp_consteval. Ask the compiler with the
 # flags of this build rather than assume it from the standard.
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX${CMAKE_CXX_STANDARD}_STANDARD_COMPILE_OPTION}")
@@ -151,12 +153,11 @@ int main() { return 0; }"
 unset(CMAKE_REQUIRED_FLAGS)
 set(JSPDLOG_COMPILE_FAIL_EXTRA)
 if(JSPDLOG_TEST_HAS_CONSTEVAL)
-    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA key_escape runtime_string_with_args)
+    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args)
 endif()
 foreach(
     case
     ${JSPDLOG_COMPILE_FAIL_EXTRA}
-    key_buffer
     info_int
     message_from_int_pair
     info_vector
