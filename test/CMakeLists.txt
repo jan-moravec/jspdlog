@@ -42,6 +42,7 @@ add_executable(
     test_presets.cpp
     test_lazy.cpp
     test_macros.cpp
+    macros.cpp
     test_active_level.cpp
     test_value_types.cpp
     test_utf8.cpp

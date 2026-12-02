@@ -2,6 +2,7 @@
 // and the optional macros skip format arguments too.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include <spdlog/sinks/stdout_color_sinks.h>
 

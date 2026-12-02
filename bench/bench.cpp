@@ -5,6 +5,7 @@
 // Usage: jspdlog_bench [iterations]. Prints a Markdown table on stdout.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include <spdlog/details/null_mutex.h>
 #include <spdlog/logger.h>

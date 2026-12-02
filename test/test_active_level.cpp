@@ -3,6 +3,7 @@
 // are identical in both and the link is safe: that is the check of the one definition rule.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include "test_support.h"
 

@@ -1,4 +1,5 @@
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include "test_support.h"
 

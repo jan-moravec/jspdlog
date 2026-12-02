@@ -696,7 +696,7 @@ skip that work:
 
 - **`should_log(level)`**, before a block that only prepares logging.
 
-- **Level macros.** `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`, `JSPDLOG_WARN`, `JSPDLOG_ERROR`,
+- **Level macros.** `#include <jspdlog/macros.h>` for them: `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`, `JSPDLOG_WARN`, `JSPDLOG_ERROR`,
   `JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)` take the same arguments as the member functions and
   evaluate nothing when the level is off, neither fields nor format arguments:
 

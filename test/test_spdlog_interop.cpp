@@ -2,6 +2,7 @@
 // registry. README.md, section "Working with spdlog", documents these rules.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include "test_support.h"
 

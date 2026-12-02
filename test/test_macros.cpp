@@ -2,6 +2,7 @@
 // JSPDLOG_ACTIVE_LEVEL; test_active_level.cpp builds with another one and links into the same executable.
 
 #include <jspdlog/jspdlog.h>
+#include <jspdlog/macros.h>
 
 #include "test_support.h"
 
