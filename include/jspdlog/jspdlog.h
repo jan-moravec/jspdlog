@@ -3583,18 +3583,18 @@ private:
             return;
         }
         detail::append(dest, cached_prefix_);
-        switch (opts_.timestamp.format)
+        // epoch_millis returned above, so what is neither micros nor nanos is rfc3339_millis.
+        if (opts_.timestamp.format == timestamp_format::rfc3339_micros)
         {
-        case timestamp_format::rfc3339_micros:
             detail::append_digits(dest, nanos / NANOS_PER_MICRO, MICRO_DIGITS);
-            break;
-        case timestamp_format::rfc3339_nanos:
+        }
+        else if (opts_.timestamp.format == timestamp_format::rfc3339_nanos)
+        {
             detail::append_digits(dest, nanos, NANO_DIGITS);
-            break;
-        case timestamp_format::rfc3339_millis:
-        case timestamp_format::epoch_millis: // Returned above.
+        }
+        else
+        {
             detail::append_digits(dest, nanos / NANOS_PER_MILLI, MILLI_DIGITS);
-            break;
         }
         detail::append(dest, zone_);
     }
