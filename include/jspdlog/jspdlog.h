@@ -3202,7 +3202,7 @@ inline void validate(const json_options &o)
  * The line holds the header fields chosen in json_options, the call site if source.enabled is set (as an object, or
  * as three fields with source.flat), the static fields of the options, the fields of a json_logger call and the
  * message. A payload written by a json_logger is split into fields, the exception of an exception call and the message.
- * The exception becomes an object under the error key of these options, with their names for its members, after the
+ * The exception becomes an object under exception.key of these options, with their names for its members, after the
  * fields, so a line follows one set of options however many loggers share the sink. Any other payload is escaped whole
  * into the message field, so the line is valid JSON whoever logged it. A line longer than max_line_size is written in
  * short form, as json_options::max_line_size describes, and is valid JSON too.
@@ -4242,7 +4242,7 @@ inline void write_exception_section(spdlog::memory_buf_t &out, const exception_r
     }
 }
 
-/** @brief What message_t names, which documents it. */
+/** @brief The class that message_t names. Use message_t, whose comment describes it. */
 template <typename... Args>
 class basic_message
 {
@@ -4497,13 +4497,13 @@ private:
  * logger.info({"plan", [&] { return explain(q); }}, "planned");  // a lazy value
  * @endcode
  *
- * Each level also has three call forms that take an exception first, a std::exception or a std::exception_ptr,
- * followed by optional fields, by a message, or by fields and a message. They write the exception under
- * json_options::exception, as an object with its type name and message, and its nested causes under
- * its cause key. A std::exception_ptr to something else is written with the type unknown and no
- * message, and one that holds nothing is written as null. The exception comes after the fields of the line, just before
- * the message. The error key is a reserved key in such a line, so a field with it writes the key twice, which avoiding
- * is up to the caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
+ * Each level also has three call forms that take an exception first, a std::exception or a std::exception_ptr, followed
+ * by optional fields, by a message, or by fields and a message. They write the exception under
+ * json_options::exception.key, as an object with its type name and message, and its nested causes under
+ * exception.cause. A std::exception_ptr to something else is written with the type unknown and no message, and one that
+ * holds nothing is written as null. The exception comes after the fields of the line, just before the message. The
+ * exception key is a reserved key in such a line, so a field with it writes the key twice, which avoiding is up to the
+ * caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
  *
  * @code
  * try { connect(); }

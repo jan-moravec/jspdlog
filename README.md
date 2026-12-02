@@ -403,8 +403,7 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 #### Schema presets
 
 `#include <jspdlog/presets.h>` for them. A preset is a function that returns a filled `json_options`; change any member
-afterwards. The call site is off in
-every preset; set `source.enabled` to write it.
+afterwards. The call site is off in every preset; set `source.enabled` to write it.
 
 | Preset               | Header fields                                                                                                                 | Call site                                                                   | Exception                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------ |
@@ -584,8 +583,9 @@ fields, the exception and the message, so the formatter can write the exception 
 ### Options belong to sinks
 
 `json_options` describe the output of a sink, and only the sink's `json_formatter` applies them. A line follows one set
-of options, header keys and exception keys alike, whoever logged it. The `json_logger` constructors take options only to install them on the logger's sinks, replacing the formatter
-that was there. So two loggers created with different options on one sink both write with the options of the last one.
+of options, header keys and exception keys alike, whoever logged it. The `json_logger` constructors take options only to
+install them on the logger's sinks, replacing the formatter that was there. So two loggers created with different
+options on one sink both write with the options of the last one.
 
 To give each sink its own schema, set the sinks up once with `install_json_formatter` and wrap the loggers with
 `json_logger::wrap`, which installs nothing:
@@ -718,9 +718,9 @@ skip that work:
 
 - **`should_log(level)`**, before a block that only prepares logging.
 
-- **Level macros.** `#include <jspdlog/macros.h>` for them: `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`, `JSPDLOG_WARN`, `JSPDLOG_ERROR`,
-  `JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)` take the same arguments as the member functions and
-  evaluate nothing when the level is off, neither fields nor format arguments:
+- **Level macros.** `#include <jspdlog/macros.h>` for them: `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`,
+  `JSPDLOG_WARN`, `JSPDLOG_ERROR`, `JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)` take the same arguments as
+  the member functions and evaluate nothing when the level is off, neither fields nor format arguments:
 
   ```cpp
   JSPDLOG_DEBUG(logger, {"plan", explain(q)}, "planned {}", describe(q));
@@ -1028,8 +1028,8 @@ From 1.0, [semantic versioning](https://semver.org/) covers:
 - the JSON of a line written with default options: its key names and their order.
 
 It does not cover `detail`, the `JSPDLOG_DETAIL_*` macros or the payload protocol between `json_logger` and
-`json_formatter`. The names of the [preset](#schema-presets) functions are stable; the keys they write follow the current
-version of each schema, and a change of keys is a minor release with a CHANGELOG entry.
+`json_formatter`. The names of the [preset](#schema-presets) functions are stable; the keys they write follow the
+current version of each schema, and a change of keys is a minor release with a CHANGELOG entry.
 
 ### API at a glance
 
