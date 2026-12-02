@@ -69,7 +69,9 @@ std::string_view eol_for(std::uint8_t choice)
     return choice == 1 ? "\n" : "\r\n";
 }
 
-// A text that parses as a traceparent is exactly one, and trace_fields gives its parts back unchanged.
+// A text that parses as a traceparent is one: a version of two lowercase hex digits other than ff, then the parts of
+// version 00. Version 00 ends there; a later version may go on after a dash. trace_fields gives the parts back
+// unchanged.
 void check_traceparent(std::string_view text)
 {
     const std::optional<jspdlog::trace_context> ctx = jspdlog::parse_traceparent(text);
@@ -78,7 +80,10 @@ void check_traceparent(std::string_view text)
         return;
     }
     FUZZ_CHECK(ctx->valid());
-    FUZZ_CHECK(text.size() == 55 && text.substr(0, 3) == "00-" && text[35] == '-' && text[52] == '-');
+    const auto lower_hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+    FUZZ_CHECK(text.size() >= 55 && text[2] == '-' && text[35] == '-' && text[52] == '-');
+    FUZZ_CHECK(lower_hex(text[0]) && lower_hex(text[1]) && text.substr(0, 2) != "ff");
+    FUZZ_CHECK(text.size() == 55 || (text.substr(0, 2) != "00" && text[55] == '-'));
     const std::string expected = R"({"trace_id":")" + std::string{text.substr(3, 32)} + R"(","span_id":")" +
                                  std::string{text.substr(36, 16)} + R"(","trace_flags":")" +
                                  std::string{text.substr(53, 2)} + R"("})";
