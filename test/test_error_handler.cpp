@@ -1,6 +1,7 @@
 // The error handler made by jspdlog::make_error_handler: it reports a failure as one JSON line without calling back
 // into spdlog. These tests run under a CTest timeout, so a handler that deadlocks shows up as a timeout.
 
+#include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 
 #include "test_support.h"

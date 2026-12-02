@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 
 #include <spdlog/sinks/daily_file_sink.h>

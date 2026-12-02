@@ -1,6 +1,7 @@
 // json_formatter on its own: header combinations, timestamps, call sites, the line terminator and payloads that do not
 // come from a json_logger.
 
+#include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 #include <jspdlog/presets.h>
 

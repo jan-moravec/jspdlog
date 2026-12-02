@@ -2,6 +2,8 @@
 
 #include "library.h"
 
+#include <jspdlog/error_handler.h>
+
 #include <utility>
 
 namespace modules_test

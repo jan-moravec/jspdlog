@@ -821,6 +821,8 @@ The default handler prints plain text such as `[*** LOG ERROR ***] ...` to stder
 the handler that jspdlog makes instead; for a logger you make yourself:
 
 ```cpp
+#include <jspdlog/error_handler.h>
+
 logger.spdlog_logger()->set_error_handler(jspdlog::make_error_handler(logger.name()));
 // {"timestamp":"...","logger":"app","level":"error","dropped":3,"message":"Failed writing to file ..."}
 ```

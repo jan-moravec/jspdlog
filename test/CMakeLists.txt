@@ -75,7 +75,7 @@ jspdlog_set_warnings(jspdlog_assert_tests)
 catch_discover_tests(jspdlog_assert_tests)
 
 # The error handler tests run under a short timeout: a handler that deadlocks must show up as a failure, not a hang.
-add_executable(jspdlog_error_handler_tests test_error_handler.cpp)
+add_executable(jspdlog_error_handler_tests test_error_handler.cpp error_handler.cpp)
 target_link_libraries(jspdlog_error_handler_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     target_link_libraries(jspdlog_error_handler_tests PRIVATE nlohmann_json::nlohmann_json)
