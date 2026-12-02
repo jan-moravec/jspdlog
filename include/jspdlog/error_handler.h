@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace jspdlog
@@ -138,10 +139,8 @@ public:
         formatter_.format(msg, line);
         // One line feed, whatever eol is: a stream in text mode, such as stderr on Windows, turns it into the
         // platform's line ending, and would turn a CR LF into CR CR LF.
-        while (line.size() != 0 && (line.data()[line.size() - 1] == '\n' || line.data()[line.size() - 1] == '\r'))
-        {
-            line.resize(line.size() - 1);
-        }
+        // A line that is all CR and LF, which a json_formatter never writes, gives npos, and npos + 1 is 0.
+        line.resize(std::string_view{line.data(), line.size()}.find_last_not_of("\r\n") + 1);
         line.push_back('\n');
         // Nothing to do when the stream fails: there is nowhere left to report it.
         static_cast<void>(std::fwrite(line.data(), 1, line.size(), options_.stream));
