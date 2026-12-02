@@ -807,7 +807,10 @@ TEST_CASE("exceptions: a formatter that throws in an exception form leaves a pla
     f.logger.error(ex, "value {}", throws_when_formatted{});
     CHECK(f.last() == head + tail);
     f.logger.error(ex, {"k", 1}, "value {}", throws_when_formatted{});
-    CHECK(f.last() == head + R"("k":1,)" + tail);
+    std::string with_field = head;
+    with_field += R"("k":1,)";
+    with_field += tail;
+    CHECK(f.last() == with_field);
     CHECK(errors == 0);
 }
 

@@ -4947,16 +4947,19 @@ private:
      */
     // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): it lives for one logging call
     template <typename WriteMessage>
-    struct line_writer
+    class line_writer
     {
-        /** @brief The logger of the call. */
-        const json_logger &logger;
-        /** @brief The exception of the call. */
-        detail::exception_ref ex;
-        /** @brief The fields of the call. */
-        const detail::call_fields &props;
-        /** @brief Appends the message. */
-        const WriteMessage &write_message;
+    public:
+        /** @brief Holds the parts of one call, which outlive the writer. */
+        line_writer(
+            const json_logger &logger,
+            detail::exception_ref ex,
+            const detail::call_fields &props,
+            const WriteMessage &write_message
+        ) noexcept
+            : logger_(logger), ex_(ex), props_(props), write_message_(write_message)
+        {
+        }
 
         /** @brief Appends the payload. */
         void operator()(spdlog::memory_buf_t &out) const
@@ -4965,12 +4968,18 @@ private:
             // nothing.
             detail::write_payload(
                 out,
-                logger.ctx_().token,
-                [&](spdlog::memory_buf_t &fields) { logger.append_props_(fields, props); },
-                [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex); }
+                logger_.ctx_().token,
+                [&](spdlog::memory_buf_t &fields) { logger_.append_props_(fields, props_); },
+                [&](spdlog::memory_buf_t &section) { detail::write_exception_section(section, ex_); }
             );
-            write_message(out);
+            write_message_(out);
         }
+
+    private:
+        const json_logger &logger_;
+        detail::exception_ref ex_;
+        const detail::call_fields &props_;
+        const WriteMessage &write_message_;
     };
     // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 

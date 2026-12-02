@@ -79,10 +79,9 @@ inline std::string long_what()
 {
     throw std::runtime_error("formatter failed");
 }
-// NOLINTNEXTLINE(bugprone-std-exception-baseclass): something else than a std::exception
 [[noreturn]] inline void raise_for(const throws_int_when_formatted & /*value*/)
 {
-    throw 42;
+    throw 42; // NOLINT(bugprone-std-exception-baseclass): something else than a std::exception
 }
 [[noreturn]] inline void raise_for(const bad_alloc_when_formatted & /*value*/)
 {
