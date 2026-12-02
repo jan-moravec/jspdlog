@@ -100,7 +100,7 @@ private:
 [[nodiscard]] inline json_options stable_options()
 {
     json_options options;
-    options.timestamp_key = std::nullopt;
+    options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
     options.eol = "\n";

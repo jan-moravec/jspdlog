@@ -1,9 +1,10 @@
 // Target 2: fields. A byte-coded sequence of operations runs on jspdlog::fields and on a reference model, then the
-// result is compared as a set, as bound context and as a log line. The model is the specification of the semantics:
-// keys are compared as they are written, keys keep the position of their first insertion, a repeated key replaces the
-// value, and a merge lets the right-hand side win. A line is the bound fields followed by the fields of the call, which
-// the target keeps free of bound and repeated keys. Some values are exceptions, which have fixed member names. A last
-// line is logged with an exception first, whose member names the options of the sink rename.
+// result is compared as a set, as bound context and as a log line. The model is the specification of the semantics: a
+// key that is not plain is rejected and leaves the set as it was, keys keep the position of their first insertion, a
+// repeated key replaces the value, and a merge lets the right-hand side win. A line is the bound fields followed by the
+// fields of the call, which the target keeps free of bound and repeated keys. Some values are exceptions, which have
+// fixed member names. A braced list escapes a key that a fields object rejects. A last line is logged with an exception
+// first, whose member names the options of the sink rename.
 #include "fuzz_support.h"
 
 #include <cmath>
@@ -116,11 +117,28 @@ public:
     }
 
 private:
-    std::string key_(bool top_level)
+    std::string key_(jspdlog::fields &f, bool top_level)
     {
         // Most keys come from a tiny alphabet so that inserts collide and exercise replacement.
         const std::uint8_t b = r_.byte();
         std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r_.string(8);
+        if (!jspdlog::detail::is_plain_key(k))
+        {
+            // fields rejects such a key at once and stays as it was. The target goes on with the plain form.
+            const std::string before = f.to_json();
+            bool rejected = false;
+            try
+            {
+                f.insert(k, 0);
+            }
+            catch (const std::invalid_argument &)
+            {
+                rejected = true;
+            }
+            FUZZ_CHECK(rejected);
+            FUZZ_CHECK(f.to_json() == before);
+            k = fuzz::plain_key(k);
+        }
         if (top_level)
         {
             k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
@@ -139,7 +157,7 @@ private:
         {
         case 0:
         {
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             const std::string v = r_.string(16);
             static_cast<void>(r_.byte()); // unused, and read so that an input keeps its meaning
             out.f.insert(k, std::string_view{v});
@@ -148,7 +166,7 @@ private:
         }
         case 1:
         {
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             const unsigned width = static_cast<unsigned>(r_.byte()) % 8U;
             const auto bits = r_.value<std::uint64_t>();
             switch (width)
@@ -190,7 +208,7 @@ private:
         }
         case 2:
         {
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             const auto d = r_.value<double>();
             out.f.insert(k, d);
             out.m.put(k, std::isfinite(d) ? ojson(d) : ojson(nullptr));
@@ -198,7 +216,7 @@ private:
         }
         case 3:
         {
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             switch (r_.byte() % 4U)
             {
             case 0:
@@ -225,7 +243,7 @@ private:
         }
         case 4:
         {
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             const built nested = depth < MAX_DEPTH ? build(depth + 1, 4) : built{};
             out.f.insert(k, nested.f);
             out.m.put(k, nested.m.to_json());
@@ -234,7 +252,7 @@ private:
         case 5:
         {
             // An exception with a nested cause.
-            const std::string k = key_(depth == 0);
+            const std::string k = key_(out.f, depth == 0);
             const std::string outer = r_.string(16);
             const std::string inner = r_.string(8);
             try
@@ -280,13 +298,9 @@ void check_set(const built &b)
     const ojson parsed = ojson::parse(b.f.to_json(), nullptr, false);
     FUZZ_CHECK(parsed.is_object());
     FUZZ_CHECK(parsed.dump() == b.m.to_json().dump());
-    // The keys of the model are written ones, which are valid UTF-8; fields finds them as it finds the given ones.
     for (const auto &item : b.m.items)
     {
-        if (!jspdlog::detail::needs_escape(item.first))
-        {
-            FUZZ_CHECK(b.f.contains(item.first));
-        }
+        FUZZ_CHECK(b.f.contains(item.first));
     }
 }
 
@@ -302,14 +316,19 @@ std::size_t count_top_level_keys(const std::string &line)
     return keys;
 }
 
-// A key of a braced list, which is not among the used ones as written and is added to them, so that it differs from the
-// bound keys and from the other keys of the list. A letter that is used moves on to the next one.
-std::string unused_key(fuzz::reader &r, std::set<std::string> &used)
+// A plain key of a braced list, which is not among the used ones and is added to them, so that it differs from the
+// bound keys and from the other keys of the list. A letter that is used moves on to the next one. raw, when given,
+// receives the text the key was made from.
+std::string unused_key(fuzz::reader &r, std::set<std::string> &used, std::string *raw = nullptr)
 {
     const std::uint8_t b = r.byte();
     std::string k = b < 128U ? std::string(1, static_cast<char>('a' + (b % 4U))) : r.string(8);
-    k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
-    while (!used.insert(fuzz::written_text(k)).second)
+    if (raw != nullptr)
+    {
+        *raw = k;
+    }
+    k = fuzz::avoid_reserved_key(fuzz::plain_key(k), RESERVED_KEYS);
+    while (!used.insert(k).second)
     {
         if (is_letter_key(k) && k[0] != LAST_LETTER)
         {
@@ -393,8 +412,45 @@ void check_throwing_values(
     static_cast<void>(fuzz::parse_line(lines[0], "\n"));
 }
 
+// A key that is not plain: a fields object rejects it, and a braced list escapes it, so the line holds it as the text
+// with invalid UTF-8 replaced.
+void check_escaped_key(
+    const std::string &raw,
+    const jspdlog::json_logger &logger,
+    const std::set<std::string> &bound_keys,
+    std::vector<std::string> &lines
+)
+{
+    if (jspdlog::detail::is_plain_key(raw))
+    {
+        return;
+    }
+    bool rejected = false;
+    try
+    {
+        const jspdlog::fields f{raw, 1};
+    }
+    catch (const std::invalid_argument &)
+    {
+        rejected = true;
+    }
+    FUZZ_CHECK(rejected);
+    const std::string written = fuzz::written_text(raw);
+    if (bound_keys.count(written) != 0)
+    {
+        return; // the same key twice, which is the caller's problem
+    }
+    lines.clear();
+    logger.info({raw, 1});
+    FUZZ_CHECK(lines.size() == 1U);
+    const ojson parsed = fuzz::parse_line(lines[0], "\n");
+    FUZZ_CHECK(count_top_level_keys(lines[0]) == parsed.size());
+    FUZZ_CHECK(parsed.size() == bound_keys.size() + 3U);
+    FUZZ_CHECK(parsed.contains(written) && parsed[written] == 1);
+}
+
 // A braced list gives byte for byte the line that a fields object built from the same pairs gives. Its keys differ
-// from the bound ones and from each other as they are written, so the line parses with every key once.
+// from the bound ones and from each other, so the line parses with every key once.
 void check_braced_list(
     fuzz::reader &r,
     const jspdlog::json_logger &logger,
@@ -404,7 +460,8 @@ void check_braced_list(
 {
     std::set<std::string> used = bound_keys;
     const auto next_key = [&r, &used] { return unused_key(r, used); };
-    const std::string k0 = next_key();
+    std::string raw;
+    const std::string k0 = unused_key(r, used, &raw);
     const std::string k1 = next_key();
     const std::string k2 = next_key();
     const std::string k3 = next_key();
@@ -452,6 +509,7 @@ void check_braced_list(
     FUZZ_CHECK(count_top_level_keys(lines[0]) == fuzz::parse_line(lines[0], "\n").size());
     FUZZ_CHECK(lines[0] == lines[1]);
     FUZZ_CHECK(lines[0] == lines[2]);
+    check_escaped_key(raw, logger, bound_keys, lines);
 }
 
 // The line of an exception call: the bound fields, the fields of the call, then the exception.

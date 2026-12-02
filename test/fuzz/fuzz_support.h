@@ -607,7 +607,7 @@ struct harness
 inline jspdlog::json_options deterministic_options()
 {
     jspdlog::json_options options;
-    options.timestamp_key = std::nullopt;
+    options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
     options.eol = "\n";

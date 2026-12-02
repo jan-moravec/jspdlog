@@ -559,13 +559,13 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
 TEST_CASE("lazy: a fields object per call on a logger with and without bound fields", "[lazy]")
 {
     const fixture f;
-    const jspdlog::fields per_call{"a", 1, "k\"ey", 2};
+    const jspdlog::fields per_call{"a", 1, "key", "va\"l"};
     f.logger.info(per_call, "m");
-    const std::string unbound = R"({"logger":"t","level":"info","a":1,"k\"ey":2,"message":"m"})";
+    const std::string unbound = R"({"logger":"t","level":"info","a":1,"key":"va\"l","message":"m"})";
     CHECK(f.last() == unbound);
     const auto bound = f.logger.with({"z", 0, "b", 3});
     bound.info(per_call, "m");
-    const std::string appended = R"({"logger":"t","level":"info","z":0,"b":3,"a":1,"k\"ey":2,"message":"m"})";
+    const std::string appended = R"({"logger":"t","level":"info","z":0,"b":3,"a":1,"key":"va\"l","message":"m"})";
     CHECK(f.last() == appended);
     f.logger.info(jspdlog::fields{}, "m");
     CHECK(f.last() == R"({"logger":"t","level":"info","message":"m"})");
