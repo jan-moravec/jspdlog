@@ -1415,100 +1415,7 @@ class fields;
 namespace detail
 {
 struct writer_access;
-
-/**
- * @brief Called by a key that needs escaping. It is not a constant expression, so in C++20 the key does not compile;
- * in C++17 the key is checked when it is created and this throws std::invalid_argument.
- */
-[[noreturn]] inline void key_needs_escape()
-{
-    throw std::invalid_argument(
-        "jspdlog: a key needs escaping: it holds a control character, a quote, a backslash or "
-        "a byte of 0x80 or more"
-    );
-}
-
-struct key_access;
 } // namespace detail
-
-/**
- * @brief A field key checked when the program is compiled, so inserting it copies the key between quotes without a
- * scan. A key with a control character, a quote, a backslash or a byte of 0x80 or more does not compile in C++20; in
- * C++17 the check runs when the key is created and throws std::invalid_argument. Build one with the _key literal or
- * with key{"name"}.
- *
- * @code
- * using namespace jspdlog::literals;
- * logger.info({"user_id"_key, 42}, "logged in");
- * @endcode
- */
-class key
-{
-public:
-    /** @brief Checks a string literal. Explicit, so that a plain literal stays a std::string_view. */
-    template <std::size_t N>
-    explicit JSPDLOG_DETAIL_CONSTEVAL key(const char (&s)[N])
-        : text_(s, N - 1)
-    {
-        check_();
-    }
-
-    /**
-     * @brief A writable char array is not a key: its contents can change after the check and its size counts every
-     * byte, not the text. Pass its text as a std::string_view key instead.
-     */
-    template <std::size_t N>
-    explicit key(char (&s)[N]) = delete;
-
-    /** @brief The key text. */
-    [[nodiscard]] constexpr std::string_view view() const noexcept { return text_; }
-
-    /** @brief Lets a key go wherever a string key is taken. */
-    // Implicit on purpose: a key is a string key that is known to need no escaping.
-    // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    constexpr operator std::string_view() const noexcept { return text_; }
-
-private:
-    friend struct detail::key_access;
-
-    /** @brief Checks the text of a literal operator. */
-    JSPDLOG_DETAIL_CONSTEVAL key(const char *s, std::size_t n)
-        : text_(s, n)
-    {
-        check_();
-    }
-
-    /** @brief Fails to compile, or throws, when the key needs escaping. */
-    constexpr void check_() const
-    {
-        if (detail::needs_escape(text_))
-        {
-            detail::key_needs_escape();
-        }
-    }
-
-    /** @brief The key text. */
-    std::string_view text_;
-};
-
-namespace detail
-{
-/** @brief Gives the literal operator the private constructor of key. */
-struct key_access
-{
-    /** @brief Creates a key from the characters of a user-defined literal. */
-    static JSPDLOG_DETAIL_CONSTEVAL key make(const char *s, std::size_t n) { return {s, n}; }
-};
-} // namespace detail
-
-namespace literals
-{
-/** @brief "user_id"_key is a key checked when the program is compiled. */
-JSPDLOG_DETAIL_CONSTEVAL key operator""_key(const char *s, std::size_t n)
-{
-    return detail::key_access::make(s, n);
-}
-} // namespace literals
 
 /**
  * @brief Specialize to give a type you do not own a JSON form. The primary template has no write member.
@@ -1810,13 +1717,6 @@ public:
         insert(detail::char_array_view(key), value);
     }
 
-    /** @brief Inserts a value under a key that was checked when the program was compiled, so the key is not scanned. */
-    template <typename T>
-    void insert(const jspdlog::key &k, const T &value)
-    {
-        put_value_(k.view(), value);
-    }
-
     /**
      * @brief Adds every field of other. Where both have a key, the value from other wins and the key keeps its
      * position.
@@ -1947,17 +1847,7 @@ private:
             "fields: key must be convertible to std::string_view"
         );
         const std::string_view text = detail::key_view(key);
-        // A jspdlog::key was checked when it was created, so it is not scanned again.
-        if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<K>>, jspdlog::key>)
-        {
-            put_value_(text, std::forward<V>(value));
-        }
-        else
-        {
-            detail::with_written_key(text, [&](std::string_view written) {
-                put_value_(written, std::forward<V>(value));
-            });
-        }
+        detail::with_written_key(text, [&](std::string_view written) { put_value_(written, std::forward<V>(value)); });
         if constexpr (sizeof...(Rest) > 0)
         {
             insert_pairs_(std::forward<Rest>(rest)...);
@@ -4181,25 +4071,12 @@ public:
 #pragma warning(push)
 #pragma warning(disable : 4702)
 #endif
-    /**
-     * @brief The function a reference stores to write its field. Value writes the value from its pointer; Plain says
-     * that the key needs no escaping, so it is copied between quotes without a scan. Whether the key is plain is part
-     * of the function, so a reference needs no flag, which keeps a braced list small and cheap to build.
-     */
-    template <void (*Value)(json_writer &, const void *), bool Plain>
+    /** @brief The function a reference stores to write its field. Value writes the value from its pointer. */
+    template <void (*Value)(json_writer &, const void *)>
     static void write_item(spdlog::memory_buf_t &out, const ref &r)
     {
         out.push_back(',');
-        if constexpr (Plain)
-        {
-            out.push_back('"');
-            out.append(r.key.data(), r.key.data() + r.key.size());
-            out.push_back('"');
-        }
-        else
-        {
-            append_json_quoted(out, r.key);
-        }
+        append_json_quoted(out, r.key);
         out.push_back(':');
         // The writer, with its record of open objects and arrays, is of this value only.
         json_writer w(out);
@@ -4265,7 +4142,7 @@ private:
         refs_[size_++] = ref{
             key_view(key),
             static_cast<const void *>(std::addressof(value)),
-            &write_item<&write_ref_<V>, std::is_same_v<K, ::jspdlog::key>>,
+            &write_item<&write_ref_<V>>,
         };
         if constexpr (sizeof...(Rest) > 0)
         {

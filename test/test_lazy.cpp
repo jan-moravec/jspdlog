@@ -556,21 +556,6 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
 }
 #endif
 
-TEST_CASE("lazy: checked keys in a braced list give the line of string keys", "[lazy]")
-{
-    using namespace jspdlog::literals;
-    const fixture f;
-    f.logger.info({"user_id", 7, "ok", true}, "m");
-    const std::string plain = f.last();
-    f.logger.info({"user_id"_key, 7, "ok"_key, true}, "m");
-    CHECK(f.last() == plain);
-    f.logger.info({"user_id"_key, 7, "ok", true}, "m"); // checked and string keys mix
-    CHECK(f.last() == plain);
-    const auto bound = f.logger.with({"service"_key, "api"});
-    bound.info({"region"_key, "eu", "user_id"_key, 7}, "m");
-    CHECK(f.last() == R"({"logger":"t","level":"info","service":"api","region":"eu","user_id":7,"message":"m"})");
-}
-
 TEST_CASE("lazy: a fields object per call on a logger with and without bound fields", "[lazy]")
 {
     const fixture f;

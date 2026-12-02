@@ -38,39 +38,13 @@ ojson exception_model(const std::string &message, const char *type_key = "type",
     return object;
 }
 
-// The one-letter keys that exist as checked keys, which skip the escape scan: the four of the tiny alphabet, and enough
-// after them that a braced list of distinct keys can be all letters when the bound keys take those four.
-constexpr char LAST_CHECKED_LETTER = 'i';
+// The letters that unused_key steps through: the four of the tiny alphabet, and enough after them that a braced list of
+// distinct keys can be all letters when the bound keys take those four.
+constexpr char LAST_LETTER = 'i';
 
-bool is_checked_letter(const std::string &k)
+bool is_letter_key(const std::string &k)
 {
-    return k.size() == 1 && k[0] >= 'a' && k[0] <= LAST_CHECKED_LETTER;
-}
-
-jspdlog::key checked_key(char letter)
-{
-    using namespace jspdlog::literals;
-    switch (letter)
-    {
-    case 'a':
-        return "a"_key;
-    case 'b':
-        return "b"_key;
-    case 'c':
-        return "c"_key;
-    case 'd':
-        return "d"_key;
-    case 'e':
-        return "e"_key;
-    case 'f':
-        return "f"_key;
-    case 'g':
-        return "g"_key;
-    case 'h':
-        return "h"_key;
-    default:
-        return "i"_key;
-    }
+    return k.size() == 1 && k[0] >= 'a' && k[0] <= LAST_LETTER;
 }
 
 // The reference: an insertion-ordered list of key and JSON value.
@@ -167,15 +141,8 @@ private:
         {
             const std::string k = key_(depth == 0);
             const std::string v = r_.string(16);
-            const bool checked = (r_.byte() & 1U) != 0; // a one-letter key may be inserted as a checked key
-            if (checked && is_checked_letter(k))
-            {
-                out.f.insert(checked_key(k[0]), std::string_view{v});
-            }
-            else
-            {
-                out.f.insert(k, std::string_view{v});
-            }
+            static_cast<void>(r_.byte()); // unused, and read so that an input keeps its meaning
+            out.f.insert(k, std::string_view{v});
             out.m.put(k, ojson(fuzz::written_text(v)));
             break;
         }
@@ -336,8 +303,7 @@ std::size_t count_top_level_keys(const std::string &line)
 }
 
 // A key of a braced list, which is not among the used ones as written and is added to them, so that it differs from the
-// bound keys and from the other keys of the list. A letter that is used moves on to the next one, which keeps it a
-// checked key.
+// bound keys and from the other keys of the list. A letter that is used moves on to the next one.
 std::string unused_key(fuzz::reader &r, std::set<std::string> &used)
 {
     const std::uint8_t b = r.byte();
@@ -345,7 +311,7 @@ std::string unused_key(fuzz::reader &r, std::set<std::string> &used)
     k = fuzz::avoid_reserved_key(std::move(k), RESERVED_KEYS);
     while (!used.insert(fuzz::written_text(k)).second)
     {
-        if (is_checked_letter(k) && k[0] != LAST_CHECKED_LETTER)
+        if (is_letter_key(k) && k[0] != LAST_LETTER)
         {
             ++k[0];
         }
@@ -481,31 +447,11 @@ void check_braced_list(
     {
         logger.info({k0, lazy_number, k1, lazy_text, k2, real, k3, maybe, k4, lazy_failure});
     }
-    // And with checked keys, where the keys are letters of the tiny alphabet.
-    const bool letters = is_checked_letter(k0) && is_checked_letter(k1) && is_checked_letter(k2) &&
-                         is_checked_letter(k3) && is_checked_letter(k4);
-    if (letters)
-    {
-        const jspdlog::key c0 = checked_key(k0[0]);
-        const jspdlog::key c1 = checked_key(k1[0]);
-        const jspdlog::key c2 = checked_key(k2[0]);
-        const jspdlog::key c3 = checked_key(k3[0]);
-        const jspdlog::key c4 = checked_key(k4[0]);
-        if (with_message)
-        {
-            logger.info({c0, number, c1, text, c2, real, c3, maybe, c4, failure}, "m {}", 1);
-        }
-        else
-        {
-            logger.info({c0, number, c1, text, c2, real, c3, maybe, c4, failure});
-        }
-    }
-    FUZZ_CHECK(lines.size() == (letters ? 4U : 3U));
+    FUZZ_CHECK(lines.size() == 3U);
     // A parser keeps one of two equal keys, so a duplicate shows as more keys in the text than in the object.
     FUZZ_CHECK(count_top_level_keys(lines[0]) == fuzz::parse_line(lines[0], "\n").size());
     FUZZ_CHECK(lines[0] == lines[1]);
     FUZZ_CHECK(lines[0] == lines[2]);
-    FUZZ_CHECK(!letters || lines[0] == lines[3]);
 }
 
 // The line of an exception call: the bound fields, the fields of the call, then the exception.

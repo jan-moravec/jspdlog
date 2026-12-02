@@ -40,7 +40,7 @@ with spdlog **v1.x (1.12 or newer)** and **v2.x**, which spdlog has not released
 **Advanced:** [How it works](#how-it-works) · [Options belong to sinks](#options-belong-to-sinks) ·
 [Libraries and modules](#libraries-and-modules) · [Reserved keys and duplicate keys](#reserved-keys-and-duplicate-keys)
 · [Call sites](#call-sites) · [Level macros and skipping work](#level-macros-and-skipping-work) ·
-[Checked keys](#checked-keys) · [Trace context](#trace-context) · [JSON libraries](#json-libraries) ·
+[Trace context](#trace-context) · [JSON libraries](#json-libraries) ·
 [Errors and the error handler](#errors-and-the-error-handler) · [Working with spdlog](#working-with-spdlog) ·
 [spdlog v1 and v2](#spdlog-v1-and-v2) · [Text encoding](#text-encoding) · [Design](#design) ·
 [Guarantees and limits](#guarantees-and-limits) · [API at a glance](#api-at-a-glance)
@@ -729,20 +729,6 @@ link together. It is independent of `SPDLOG_ACTIVE_LEVEL` and defaults to trace.
 `IgnoreMacros` option is set. With spdlog v1's `enable_backtrace()`, a call below the level is stored for
 `dump_backtrace()`, so its arguments and lazy values run. Example: [10_lazy_values.cpp](example/10_lazy_values.cpp).
 
-### Checked keys
-
-A key written as `"name"_key` is checked when the program is compiled and copied into the line without a scan for
-characters that need escaping. A key that needs escaping does not compile in C++20; in C++17 it throws
-`std::invalid_argument` when created, unless it is declared `constexpr`:
-
-```cpp
-using namespace jspdlog::literals;
-logger.info({"user_id"_key, 42, "ok"_key, true}, "login");
-constexpr auto user = "user_id"_key;  // checked at compile time in C++17 as well
-```
-
-Lines with checked keys measured 8 to 19 percent faster on GCC and Clang, and the same on MSVC.
-
 ### Trace context
 
 `#include <jspdlog/trace.h>`. Bind the trace and span id of a request to a child logger, and every line of the request
@@ -1042,7 +1028,6 @@ The Doxygen comments of the headers are the full reference. Everything is in nam
 | `reserved_keys`, `JSPDLOG_ASSERT`                                                                 | `jspdlog.h`   | Find keys a line writes twice                    | [Reserved keys](#reserved-keys-and-duplicate-keys)  |
 | `call_site`, `located_logger`                                                                     | `jspdlog.h`   | Log for your caller                              | [Call sites](#call-sites)                           |
 | `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                     | `jspdlog.h`   | Level macros                                     | [Level macros](#level-macros-and-skipping-work)     |
-| `key`, `literals::operator""_key`                                                                 | `jspdlog.h`   | Keys checked at compile time                     | [Checked keys](#checked-keys)                       |
 | `make_error_handler`, `error_report_options`                                                      | `jspdlog.h`   | Report logging errors as JSON                    | [Errors](#errors-and-the-error-handler)             |
 | `make_stdout_logger`, `make_stderr_logger`, `make_rotating_file_logger`, `make_daily_file_logger` | `factories.h` | Common loggers                                   | [Factories](#factories)                             |
 | `make_async_logger`, `overflow_policy`                                                            | `factories.h` | A logger with a worker thread of its own         | [Factories](#factories)                             |
