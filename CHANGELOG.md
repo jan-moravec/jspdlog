@@ -13,6 +13,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - CMake uses an `spdlog::spdlog` target that your project added before jspdlog with `add_subdirectory`, instead of
   fetching a second spdlog that failed on the duplicate target.
 - `parse_traceparent` reads the version 00 parts of a header of a later version, as W3C Trace Context asks.
+- **Breaking:** the level macros are in `jspdlog/macros.h`, the schema presets in `jspdlog/presets.h`, and
+  `make_error_handler` and `error_report_options` in `jspdlog/error_handler.h`.
+- **Breaking:** `json_logger::attach` is `json_logger::wrap`, and `adopt` is gone: call `install_json_formatter`, then
+  `wrap`.
+- **Breaking:** the call-site options are `json_options::source`, switched on by `source.enabled`, and the exception
+  keys are `json_options::exception`.
+- **Breaking:** `hex_value_of` and `base64_value_of` are `hex_value` and `base64_value`.
+- **Breaking:** `basic_message` is internal; `message_t` stays the message parameter type.
+- **Breaking:** `presets::level_name_table` is `jspdlog::level_name_table`, the type of `json_options::level_names`.
+
+### Removed
+
+- **Breaking:** checked keys (`jspdlog::key`, `"..."_key`).
+- **Breaking:** the macros `JSPDLOG_CONSTEVAL`, `JSPDLOG_FORMAT_CONSTEVAL`, `JSPDLOG_STD_FORMAT`,
+  `JSPDLOG_HAS_RUNTIME_FORMAT` and `JSPDLOG_HAS_RTTI` are internal. To choose between `std::formatter` and
+  `fmt::formatter`, test `SPDLOG_USE_STD_FORMAT`.
 
 ## [0.8.0] - 2026-12-01
 

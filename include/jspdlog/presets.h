@@ -23,10 +23,10 @@ namespace jspdlog
  * @brief Ready-made json_options for the field names of common log ingestion schemas.
  *
  * A preset is a function that returns a filled json_options, so change any member afterwards. Each one leaves the call
- * site off: set source.enabled to write it, and see each preset for its keys. The exception of an
- * exception call goes under the key the schema uses for it, in an object with the member names of the schema. Put
- * schema fields that are not per call, such as ecs.version, into static_fields, which every preset leaves empty.
- * jspdlog/trace.h gives the trace context a form per schema too.
+ * site off: set source.enabled to write it, and see each preset for its keys. The exception of an exception call goes
+ * under the key the schema uses for it, in an object with the member names of the schema. Put schema fields that are
+ * not per call, such as ecs.version, into static_fields, which every preset leaves empty. jspdlog/trace.h gives the
+ * trace context a form per schema too.
  *
  * @code
  * auto options = jspdlog::presets::ecs();
@@ -64,10 +64,10 @@ inline json_options ecs()
 
 /**
  * @brief Google Cloud Logging structured logs, as read from stdout by Cloud Run, GKE and the Ops Agent: severity, time
- * as an RFC 3339 string with nanoseconds in UTC, and the message. The logger, process and thread fields stay, as
- * fields of the JSON payload. The call site is off. To write it where Cloud Logging
- * looks, set source.enabled and source.key = "logging.googleapis.com/sourceLocation": the default key source is not
- * where Cloud Logging looks, and the file, line and function members already have the names of that field.
+ * as an RFC 3339 string with nanoseconds in UTC, and the message. The logger, process and thread fields stay, as fields
+ * of the JSON payload. The call site is off. To write it where Cloud Logging looks, set source.enabled and source.key =
+ * "logging.googleapis.com/sourceLocation": the default key source is not where Cloud Logging looks, and the file, line
+ * and function members already have the names of that field.
  */
 inline json_options gcp()
 {

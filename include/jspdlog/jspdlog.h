@@ -18,10 +18,10 @@
  * jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer.
  *
  * This header needs nothing but spdlog and defines no logging macros. Optional headers build on it: jspdlog/macros.h
- * has level macros that skip work, jspdlog/presets.h
- * has options for common log schemas, jspdlog/error_handler.h reports logging errors as JSON, jspdlog/factories.h makes
- * loggers with a ready-made sink, jspdlog/trace.h binds a W3C trace context to a logger, jspdlog/testing.h keeps lines
- * in memory for tests, and jspdlog/nlohmann.h makes nlohmann::json a field value.
+ * has level macros that skip work, jspdlog/presets.h has options for common log schemas, jspdlog/error_handler.h
+ * reports logging errors as JSON, jspdlog/factories.h makes loggers with a ready-made sink, jspdlog/trace.h binds a W3C
+ * trace context to a logger, jspdlog/testing.h keeps lines in memory for tests, and jspdlog/nlohmann.h makes
+ * nlohmann::json a field value.
  *
  * A json_formatter renders the whole line from the spdlog message: the header fields, the call site when asked for, the
  * static fields of its options, the fields of the call and the message. A json_logger hands it the fields, the
@@ -4535,13 +4535,13 @@ private:
  * have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds report it through
  * JSPDLOG_ASSERT.
  *
- * The options belong to the sinks. The constructors install a json_formatter with the given options on every
- * sink of the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a
- * key twice or hold a key that escaping would change. So on a sink shared with another json_logger the options of the
- * logger created last apply to both, to every part of their lines. wrap installs nothing, for sinks that were set
- * up with install_json_formatter. A sink added to the spdlog::logger later, or shared with a
- * plain spdlog logger, needs install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an
- * exception from a user formatter goes to the spdlog::logger's error handler and the line is dropped.
+ * The options belong to the sinks. The constructors install a json_formatter with the given options on every sink of
+ * the spdlog::logger, replacing what was there, and throw std::invalid_argument when the options would write a key
+ * twice or hold a key that escaping would change. So on a sink shared with another json_logger the options of the
+ * logger created last apply to both, to every part of their lines. wrap installs nothing, for sinks that were set up
+ * with install_json_formatter. A sink added to the spdlog::logger later, or shared with a plain spdlog logger, needs
+ * install_json_formatter to get JSON lines. Like spdlog, the logging calls do not throw: an exception from a user
+ * formatter goes to the spdlog::logger's error handler and the line is dropped.
  *
  * A serializer that throws, or a lazy value that does, while the line is written does not lose the line: the value is
  * written as the string "<jspdlog: serializer threw: what()>", with at most 256 bytes of what(), or without it for what
