@@ -56,6 +56,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `presets::datadog()` leaves the thread out, because Datadog's `logger.thread_name` holds a name, not
   jspdlog's numeric id.
 
+### Added
+
+- `level_from_name`, which reads a level from its name in any case. It returns an empty `std::optional` for an unknown
+  name.
+- `make_file_logger` and `file_options`, for one file that is appended to or truncated.
+
 ### Fixed
 
 - The headers compile after `<windows.h>` without `NOMINMAX`.
@@ -78,9 +84,6 @@ limit for log pipelines that split or reject long lines.
 
 ### Added
 
-- `level_from_name`, which reads a level from its name in any case and returns an empty `std::optional` for an unknown
-  one.
-- `make_file_logger` and `file_options`: one file, appended to or truncated.
 - `json_options::max_line_size`: a longer line is cut to fit, stays valid JSON and carries the size it would have had.
 - `json_options::static_fields`, written by the formatter of a sink in every line, third-party lines included.
 - `json_logger::clone`, a logger with a name and level of its own on the same sinks.

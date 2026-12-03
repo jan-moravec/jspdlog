@@ -193,10 +193,11 @@ void handle(const jspdlog::json_logger &log, const request &req)
 }
 ```
 
-- Copies and children are cheap, two shared pointers, and share the `spdlog::logger`, so the level, sinks and error
-  handler are shared: `set_level` on a child changes its parent too. Use [`clone()`](#libraries-and-modules) for a
-  level of its own. The bound fields are immutable, which makes logging through copies and children from several threads safe. The
-  logging calls are `const`: pass loggers as `const jspdlog::json_logger &`.
+- Copies and children are cheap, because each holds two shared pointers. They share the `spdlog::logger`, so the level,
+  sinks and error handler are shared, and `set_level` on a child changes its parent too. Use
+  [`clone()`](#libraries-and-modules) for a level of its own. The bound fields are immutable, which makes logging
+  through copies and children from several threads safe. The logging calls are `const`, so pass loggers as
+  `const jspdlog::json_logger &`.
 - A line reads: header, [static fields](#static-fields), fields of outer loggers, fields of inner loggers, fields of
   the call, the exception, message. Keys keep the order in which they were first inserted.
 - `with()` merges: a key that an inner logger gives again replaces the outer value in its place. Fields of a call are
