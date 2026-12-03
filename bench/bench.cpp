@@ -78,7 +78,6 @@ double measure(std::size_t iterations, const std::function<void()> &call)
 jspdlog::json_options options_with(bool process, bool source)
 {
     jspdlog::json_options options;
-    options.eol = "\n";
     if (!process)
     {
         options.process_key = std::nullopt;

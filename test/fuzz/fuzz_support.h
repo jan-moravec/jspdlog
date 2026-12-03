@@ -610,7 +610,6 @@ inline jspdlog::json_options deterministic_options()
     options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
-    options.eol = "\n";
     return options;
 }
 

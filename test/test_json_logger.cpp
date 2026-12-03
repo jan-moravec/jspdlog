@@ -401,8 +401,7 @@ TEST_CASE("json_options: header fields can be renamed and omitted", "[json_optio
 TEST_CASE("json_options: eol and time type", "[json_options]")
 {
     std::ostringstream oss;
-    jspdlog::json_options opts;
-    opts.eol = "\n";
+    jspdlog::json_options opts; // the default eol, a line feed on every platform
     opts.timestamp.time_type = spdlog::pattern_time_type::utc;
     const jspdlog::json_logger logger("t", std::make_shared<spdlog::sinks::ostream_sink_mt>(oss), opts);
     logger.info("x");
