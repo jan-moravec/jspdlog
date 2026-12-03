@@ -1,7 +1,8 @@
 # Contributing
 
-This is the developer reference for jspdlog: building, testing, code style, pull requests and releases. AI agents should
-also read [AGENTS.md](AGENTS.md), the short binding summary of the build and comment rules.
+This is the developer reference for jspdlog: building, testing, code style, pull requests and releases.
+[DESIGN.md](DESIGN.md) explains how the library works inside and why. AI agents should also read
+[AGENTS.md](AGENTS.md), the short binding summary of the build and comment rules.
 
 ## Table of contents
 

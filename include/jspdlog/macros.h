@@ -1,11 +1,10 @@
 /**
  * @file
- * @brief Level macros for json_logger, which skip the arguments of a call that is not written.
+ * @brief Level macros for json_logger that do not evaluate the arguments of a call when its level is off.
  *
- * JSPDLOG_TRACE to JSPDLOG_CRITICAL and JSPDLOG_LOG take what the member functions of json_logger take, but evaluate
- * nothing besides the logger and the level when the level is off. JSPDLOG_ACTIVE_LEVEL removes the macros below a level
- * at compile time: define it before including this header, or on the command line. Nothing in jspdlog/jspdlog.h needs
- * these macros.
+ * JSPDLOG_TRACE to JSPDLOG_CRITICAL and JSPDLOG_LOG take the same arguments as the member functions of json_logger.
+ * When the level is off, they evaluate only the logger and the level. JSPDLOG_ACTIVE_LEVEL removes the macros below a
+ * level at compile time. The core header jspdlog/jspdlog.h does not need these macros.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -16,22 +15,24 @@
 
 #ifndef JSPDLOG_ACTIVE_LEVEL
 /**
- * @brief The lowest level that the JSPDLOG_* macros keep, one of the SPDLOG_LEVEL_* values from trace (0) to off (6).
+ * @brief The lowest level that the JSPDLOG_* macros keep, as one of the SPDLOG_LEVEL_* values from trace (0) to off
+ * (6).
  *
- * A macro below it is removed at compile time: its arguments are type-checked but never run, and optimizing compilers
- * emit nothing for it. Define it before including jspdlog/macros.h, or on the command line, for example as a compile
- * definition of a release build. It is independent of SPDLOG_ACTIVE_LEVEL, which jspdlog does not read, and only the
- * macros read it, so translation units with different values link together without violating the one definition rule.
+ * A macro below this level is removed at compile time. The compiler still checks its arguments, but they never run, and
+ * an optimizing compiler emits no code for it. Define it before including jspdlog/macros.h, or on the command line, for
+ * example for release builds. It is independent of SPDLOG_ACTIVE_LEVEL, which jspdlog does not read. Only the macros
+ * read it, so translation units with different values can be linked together without breaking the one definition rule.
  */
 #define JSPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_TRACE
 #endif
 
-// Unique local names, so a macro inside a lazy value of another macro does not shadow the outer one. __COUNTER__ gives
-// each macro its own name, also when both are on one line, where GCC's -Wshadow would report a shared one. Clang
-// versions with -Wc2y-extensions report __COUNTER__ under -Wpedantic, and a pragma in the macro cannot cover a nested
-// macro, whose __COUNTER__ is expanded with the arguments of the outer one. They use __LINE__: Clang reports the
-// shadowing of a local that the lambda does not capture only under -Wshadow-uncaptured-local, which -Wshadow does not
-// include.
+// Unique local names, so that a macro inside a lazy value of another macro does not shadow the locals of the outer
+// macro.
+// __COUNTER__ gives each macro its own names, even when both are on one line, where GCC's -Wshadow would report shared
+// names. Clang versions that have -Wc2y-extensions report __COUNTER__ under -Wpedantic. A pragma in the macro cannot
+// silence this for a nested macro, because its __COUNTER__ is expanded with the arguments of the outer macro. So these
+// versions use __LINE__. Clang reports the shadowing of a local that the lambda does not capture only under
+// -Wshadow-uncaptured-local, which -Wshadow does not include.
 #if defined(__clang__) && defined(__has_warning)
 #if __has_warning("-Wc2y-extensions")
 #define JSPDLOG_DETAIL_UNIQUE __LINE__
@@ -43,8 +44,8 @@
 #define JSPDLOG_DETAIL_CAT2(a, b) a##b
 #define JSPDLOG_DETAIL_CAT(a, b) JSPDLOG_DETAIL_CAT2(a, b)
 
-// MSVC reports a condition that is constant once the level is known (C4127), which is the point of these macros, and
-// the code it guards as unreachable (C4702).
+// MSVC reports a condition that is constant once the level is known (C4127), which is the purpose of these macros. It
+// also reports the code behind that condition as unreachable (C4702).
 #ifdef _MSC_VER
 #define JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION __pragma(warning(push)) __pragma(warning(disable : 4127 4702))
 #define JSPDLOG_DETAIL_END_CONSTANT_CONDITION __pragma(warning(pop))
@@ -53,15 +54,15 @@
 #define JSPDLOG_DETAIL_END_CONSTANT_CONDITION
 #endif
 
-// A macro and not a function: a function whose body depends on JSPDLOG_ACTIVE_LEVEL would differ between translation
-// units compiled with different values, which violates the one definition rule.
+// This is a macro, not a function. A function whose body depends on JSPDLOG_ACTIVE_LEVEL would differ between
+// translation units compiled with different values, which breaks the one definition rule.
 #if JSPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_TRACE
 #define JSPDLOG_DETAIL_ENABLED(lvl) true
 #else
 #define JSPDLOG_DETAIL_ENABLED(lvl) (static_cast<int>(lvl) >= JSPDLOG_ACTIVE_LEVEL)
 #endif
 
-// The logger and the level are evaluated once. Nothing else in the call runs unless the level is on, or the spdlog v1
+// The logger and the level are evaluated once. Nothing else in the call runs, unless the level is on or the spdlog v1
 // backtrace stores the call.
 #define JSPDLOG_DETAIL_LOG(id, logger, lvl, ...)                                                                       \
     do                                                                                                                 \
@@ -80,8 +81,8 @@
         JSPDLOG_DETAIL_END_CONSTANT_CONDITION                                                                          \
     } while (false)
 
-// A level below JSPDLOG_ACTIVE_LEVEL: the call is type-checked and its arguments count as used, but it never runs.
-// This is if (false) and not an empty statement, so a variable that only logging uses does not become unused.
+// For a level below JSPDLOG_ACTIVE_LEVEL. The call is type-checked and its arguments count as used, but it never runs.
+// It is if (false) and not an empty statement, so that a variable used only for logging does not become unused.
 #define JSPDLOG_DETAIL_REMOVED(logger, lvl, ...)                                                                       \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -94,14 +95,17 @@
     } while (false)
 
 /**
- * @brief Logs through a json_logger at a level that may be a variable, evaluating nothing else when it is off.
+ * @brief Logs through a json_logger at a level that can be a variable, and evaluates nothing else when the level is
+ * off.
  *
- * The logger is a json_logger, or what json_logger::at returns. The arguments after the level are anything that
- * json_logger::log takes: a format string and its arguments, a runtime string, or a braced list of fields with or
- * without a message. None of them is evaluated when the level is below JSPDLOG_ACTIVE_LEVEL, or below the logger's
- * level without spdlog v1's backtrace enabled, which stores such calls. So use it for format arguments that are costly
- * to build. The logger and the level are evaluated once. The macro is a statement. The recorded source line is the line
- * of the macro, or the call site given to at.
+ * The logger is a json_logger, or what json_logger::at returns. The arguments after the level are the same as for
+ * json_logger::log, such as a format string with its arguments, a plain string, or a braced list of fields with or
+ * without a message. None of them is evaluated when the level is below JSPDLOG_ACTIVE_LEVEL or below the logger's
+ * level. The exception is spdlog v1 with backtrace enabled, which stores calls below the logger's level, so their
+ * arguments are evaluated. Use the macro when arguments are costly to build.
+ *
+ * The logger and the level are evaluated once, and the macro is a single statement. The recorded source line is the
+ * line of the macro, or the call site given to at.
  *
  * @code
  * JSPDLOG_LOG(logger, level, {"plan", explain(q)}, "planned {}", describe(q));

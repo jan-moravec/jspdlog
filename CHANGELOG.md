@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The README is reorganized for users, with requirements, a generated table of contents and one section on duplicate
+  keys. DESIGN.md explains the internals and the design decisions.
+
 - **Breaking:** CMake fetches spdlog v1.17.0 when your project has no spdlog, instead of a commit of spdlog's unreleased
   v2.x branch. Set `JSPDLOG_SPDLOG_GIT_TAG` to such a commit for v2; the README names the one CI tests.
 

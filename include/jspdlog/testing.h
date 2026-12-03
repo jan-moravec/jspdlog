@@ -2,10 +2,10 @@
  * @file
  * @brief A sink that keeps lines in memory, so that tests can check what code logs.
  *
- * Give the code under test a logger made by jspdlog::testing::make_capture_logger and compare the lines of its
- * capture_sink with what you expect. The default options leave out the header fields that change from run to run, so a
- * line can be compared as a whole. The header needs nothing beyond spdlog. It does not parse the lines: use a JSON
- * library for that.
+ * Give the code under test a logger from jspdlog::testing::make_capture_logger, then compare the lines of its
+ * capture_sink with what you expect. The default options leave out the header fields that change from run to run, so
+ * you can compare whole lines. The header needs nothing beyond spdlog. It does not parse lines, so use a JSON library
+ * to check single values.
  *
  * @code
  * #include <jspdlog/testing.h>
@@ -38,11 +38,11 @@ namespace jspdlog::testing
 {
 
 /**
- * @brief A sink that keeps every formatted line in memory, without the line terminator.
+ * @brief A sink that keeps every formatted line in memory, without the line ending.
  *
- * It keeps what its formatter writes. make_capture_logger gives it a json_formatter; give a sink that you create on its
- * own one with install_json_formatter, or let a json_logger constructor install it. Carriage returns and line feeds at
- * the end of a line are removed. Every member may be called while other threads log.
+ * It keeps what its formatter writes. make_capture_logger gives it a json_formatter. For a sink that you create
+ * yourself, install one with install_json_formatter, or let a json_logger constructor install it. Carriage returns and
+ * line feeds at the end of a line are removed. Every member can be called while other threads log.
  */
 class capture_sink : public spdlog::sinks::base_sink<std::mutex>
 {
@@ -87,14 +87,15 @@ protected:
     void flush_() override {}
 
 private:
-    /** @brief Guards lines_. The mutex of base_sink cannot be locked in a const member. */
+    /** @brief Guards lines_. It is separate from the mutex of base_sink, which a const member cannot lock. */
     mutable std::mutex lines_mutex_;
     /** @brief The lines, oldest first. */
     std::vector<std::string> lines_;
 };
 
 /**
- * @brief The default json_options without the fields that change from run to run: no timestamp, process or thread.
+ * @brief The default json_options without the fields that change from run to run, which are the timestamp, process and
+ * thread.
  */
 [[nodiscard]] inline json_options stable_options()
 {
@@ -115,9 +116,9 @@ struct capture
 };
 
 /**
- * @brief A logger at level trace, which writes every call, with a new capture_sink.
+ * @brief Returns a logger at level trace, so that it writes every call, together with a new capture_sink.
  *
- * Throws std::invalid_argument when the options would write a key twice or hold a key that escaping would change.
+ * Throws std::invalid_argument if the options would write a key twice, or contain a key that escaping would change.
  */
 [[nodiscard]] inline capture
 make_capture_logger(std::string name = "test", const json_options &options = stable_options())
