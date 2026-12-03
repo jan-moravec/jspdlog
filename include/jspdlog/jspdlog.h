@@ -225,13 +225,14 @@ using level = spdlog::level::level_enum;
         {
             return false;
         }
-        for (std::size_t i = 0; i < name.size(); ++i)
+        std::size_t at = 0;
+        for (const char c : name)
         {
-            const char c = name[i];
-            if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != lower[i])
+            if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != lower[at])
             {
                 return false;
             }
+            ++at;
         }
         return true;
     };
