@@ -116,8 +116,8 @@ jobs:
           database: build/clang-coverage
           extensions: cpp,hpp,h,cc
           # compile_fail must not compile. The package consumers build against an installed package with their own
-          # definitions. The compile database has none of these.
-          ignore: ".github|test/compile_fail|test/install_smoke|packaging"
+          # definitions. windows_h.cpp is built on Windows only. The compile database has none of these.
+          ignore: ".github|test/compile_fail|test/install_smoke|packaging|test/windows_h.cpp"
           files-changed-only: true
           lines-changed-only: true
           tidy-review: false
@@ -217,11 +217,13 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   build-and-test:
-    # Release preset (warnings as errors) across compilers, C++17/20, spdlog v1/v2 and spdlog's std::format mode.
+    # Release preset (warnings as errors) across compilers, C++17/20, spdlog v1/v2 and spdlog's std::format mode, and
+    # the debug preset, so that the assertions of JSPDLOG_ASSERT run too.
     needs: pre-commit
     name: >-
       ${{ matrix.os }} / ${{ matrix.cxx }} / C++${{ matrix.std }} /
-      spdlog ${{ matrix.spdlog || 'default' }}${{ matrix.std_format && ' + std::format' || '' }}
+      spdlog ${{ matrix.spdlog || 'default' }}${{ matrix.std_format && ' + std::format' || '' }}${{
+      matrix.preset && format(' / {0}', matrix.preset) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -249,6 +251,9 @@ jobs:
           # spdlog v1 with std::format instead of {fmt}, which needs C++20. spdlog v2 has no such mode.
           - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, spdlog: v1.17.0, std_format: true}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, spdlog: v1.17.0, std_format: true}
+          # Debug builds, which keep the assertions that every other row compiles out.
+          - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 17, preset: debug}
+          - {os: windows-latest, cc: msvc, cxx: msvc, std: 17, preset: debug}
     defaults:
       run:
         shell: bash
@@ -256,6 +261,7 @@ jobs:
       CXX_STD: ${{ matrix.std }}
       SPDLOG_TAG: ${{ matrix.spdlog }}
       STD_FORMAT: ${{ matrix.std_format && 'ON' || '' }}
+      PRESET: ${{ matrix.preset || 'release' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -284,21 +290,21 @@ jobs:
           CXX: ${{ runner.os != 'Windows' && matrix.cxx || 'cl' }}
         run: |
           if [ "$SPDLOG_TAG" = v2 ]; then SPDLOG_TAG="$SPDLOG_V2_COMMIT"; fi
-          cmake --preset release -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG} \
+          cmake --preset "$PRESET" -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG} \
             ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON}
 
       - name: Build
-        run: cmake --build --preset release
+        run: cmake --build --preset "$PRESET"
 
       - name: Test
-        run: ctest --preset release
+        run: ctest --preset "$PRESET"
 
       - name: Run examples and check the output is JSON lines
         run: |
           set -euo pipefail
           PY=python
           if command -v python3 >/dev/null; then PY=python3; fi
-          for exe in build/release/example/example_*; do
+          for exe in build/"$PRESET"/example/example_*; do
             case "$exe" in *.pdb | *.ilk | *.manifest) continue ;; esac
             [ -x "$exe" ] && [ -f "$exe" ] || continue
             echo "::group::$exe"

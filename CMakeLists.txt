@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(
     jspdlog
     VERSION 0.8.0
-    DESCRIPTION "JSON-line logging on top of spdlog."
+    DESCRIPTION "JSON-lines logging for C++ with typed fields and explicit context, on spdlog's sinks."
     HOMEPAGE_URL "https://github.com/jan-moravec/jspdlog"
     LANGUAGES CXX
 )
@@ -51,10 +51,17 @@ if(spdlog_FOUND AND spdlog_VERSION VERSION_LESS 1.12)
 endif()
 if(NOT TARGET spdlog::spdlog)
     include(FetchContent)
+    # A shallow clone needs a tag or branch name: git cannot clone a commit hash at depth 1.
+    if(JSPDLOG_SPDLOG_GIT_TAG MATCHES "^[0-9a-fA-F]+$")
+        set(JSPDLOG_SPDLOG_SHALLOW FALSE)
+    else()
+        set(JSPDLOG_SPDLOG_SHALLOW TRUE)
+    endif()
     FetchContent_Declare(
         spdlog
         GIT_REPOSITORY https://github.com/gabime/spdlog.git
         GIT_TAG ${JSPDLOG_SPDLOG_GIT_TAG}
+        GIT_SHALLOW ${JSPDLOG_SPDLOG_SHALLOW}
         ${JSPDLOG_FETCH_SYSTEM}
     )
     # Ship spdlog alongside jspdlog on `cmake --install` when we fetched it.

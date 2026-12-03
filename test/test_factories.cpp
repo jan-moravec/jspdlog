@@ -289,6 +289,25 @@ TEST_CASE("factories: the console loggers write through spdlog's thread-safe sin
     CHECK(std::dynamic_pointer_cast<spdlog::sinks::stderr_sink_mt>(err_sink) != nullptr);
 }
 
+TEST_CASE("factories: the file logger appends, or truncates when asked", "[factories]")
+{
+    const temp_directory dir;
+    const auto path = dir.path() / "sub" / "app.log";
+    const auto write = [&](int n, jspdlog::file_options file) {
+        const auto logger = jspdlog::make_file_logger("app", path.string(), file, deterministic_options());
+        logger.info({"n", n}, "line");
+    };
+
+    write(0, {}); // creates the missing directory
+    write(1, {});
+    CHECK(read_lines(path) == std::vector<std::string>{numbered_line(0), numbered_line(1)});
+
+    jspdlog::file_options truncate;
+    truncate.truncate = true;
+    write(2, truncate);
+    CHECK(read_lines(path) == std::vector<std::string>{numbered_line(2)});
+}
+
 TEST_CASE("factories: the rotating file logger writes JSON lines and rotates", "[factories]")
 {
     const temp_directory dir;
@@ -329,11 +348,23 @@ TEST_CASE("factories: rotate_on_open rotates a file that exists when the logger 
     CHECK(read_lines(dir.path() / "app.1.log") == std::vector<std::string>{numbered_line(0), numbered_line(1)});
 }
 
-TEST_CASE("factories: the rotating file logger needs a size", "[factories]")
+TEST_CASE("factories: the rotating file logger has default sizes and rejects a size of 0", "[factories]")
 {
     const temp_directory dir;
     const std::string base = (dir.path() / "app.log").string();
-    CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {}), spdlog::spdlog_ex);
+    const jspdlog::rotating_options defaults;
+    CHECK(defaults.max_size == std::size_t{10} * 1024 * 1024);
+    CHECK(defaults.max_files == 5);
+    CHECK_FALSE(defaults.rotate_on_open);
+    {
+        const auto logger = jspdlog::make_rotating_file_logger("app", base);
+        logger.info("line");
+    }
+    CHECK(read_lines(dir.path() / "app.log").size() == 1);
+
+    jspdlog::rotating_options no_size;
+    no_size.max_size = 0;
+    CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, no_size), spdlog::spdlog_ex);
 }
 
 namespace
@@ -459,6 +490,8 @@ TEST_CASE("factories: every sync factory reports a failing sink as JSON on stand
     CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", options); }).find(expected) == 0);
     CHECK(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", options); }).find(expected) == 0);
     const auto rotating = [&] { return jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options); };
+    const auto file = [&] { return jspdlog::make_file_logger("app", base, {}, options); };
+    CHECK(report_of_failing_sink(file).find(expected) == 0);
     CHECK(report_of_failing_sink(rotating).find(expected) == 0);
 }
 
@@ -472,6 +505,8 @@ TEST_CASE("factories: a do-nothing error_handler silences a sync factory", "[fac
     CHECK(report_of_failing_sink([&] { return jspdlog::make_stdout_logger("app", {}, factory); }).empty());
     CHECK(report_of_failing_sink([&] { return jspdlog::make_stderr_logger("app", {}, factory); }).empty());
     const auto rotating = [&] { return jspdlog::make_rotating_file_logger("app", base, {1024, 1}, {}, factory); };
+    const auto file = [&] { return jspdlog::make_file_logger("app", base, {}, {}, factory); };
+    CHECK(report_of_failing_sink(file).empty());
     CHECK(report_of_failing_sink(rotating).empty());
 }
 
@@ -511,6 +546,7 @@ TEST_CASE("factories: every factory rejects options that write a key twice", "[f
     CHECK_THROWS_AS(jspdlog::make_stdout_logger("app", options), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_stderr_logger("app", options, silent), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", base, {1024, 1}, options), std::invalid_argument);
+    CHECK_THROWS_AS(jspdlog::make_file_logger("app", base, {}, options), std::invalid_argument);
     CHECK_THROWS_AS(jspdlog::make_async_logger("app", {}, options), std::invalid_argument);
 }
 

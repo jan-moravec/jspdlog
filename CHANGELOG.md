@@ -10,32 +10,61 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** CMake fetches spdlog v1.17.0 when your project has no spdlog, instead of a commit of spdlog's unreleased
   v2.x branch. Set `JSPDLOG_SPDLOG_GIT_TAG` to such a commit for v2; the README names the one CI tests.
+
 - CMake uses an `spdlog::spdlog` target that your project added before jspdlog with `add_subdirectory`, instead of
   fetching a second spdlog that failed on the duplicate target.
+
 - `parse_traceparent` reads the version 00 parts of a header of a later version, as W3C Trace Context asks.
+
 - **Breaking:** the level macros are in `jspdlog/macros.h`, the schema presets in `jspdlog/presets.h`, and
   `error_handler` and `error_report_options` in `jspdlog/error_handler.h`.
+
 - **Breaking:** `json_logger::attach` is `json_logger::wrap`, and `adopt` is gone: call `install_json_formatter`, then
   `wrap`.
+
 - **Breaking:** the call-site options are `json_options::source`, switched on by `source.enabled`, and the exception
   keys are `json_options::exception`.
+
 - **Breaking:** `hex_value_of` and `base64_value_of` are `hex_value` and `base64_value`.
+
 - **Breaking:** `basic_message` is internal; `message_t` stays the message parameter type.
+
 - **Breaking:** `presets::level_name_table` is `jspdlog::level_name_table`, the type of `json_options::level_names`.
+
 - **Breaking:** a `fields` object throws `std::invalid_argument` for a key with a quote, a backslash, a control
   character or invalid UTF-8, instead of escaping it. So does `static_fields`, at once rather than when a formatter is
   made. A braced list still escapes such a key.
+
 - **Breaking:** the timestamp settings are the group `json_options::timestamp`: `timestamp_key` is `timestamp.key`,
   `timestamp_style` is `timestamp.format` and `time_type` is `timestamp.time_type`.
+
 - Logging calls, `flush`, `flush_on` and `set_level` are `noexcept`, on spdlog v1 and v2.
+
 - A message whose formatting throws is written as `"<jspdlog: message format threw: what()>"`, with the fields and
   exception of the line, instead of going to the error handler.
+
 - **Breaking:** the class `error_handler`, which has `error_count()`, replaces `make_error_handler`.
+
 - **Breaking:** `factory_options::error_handler`, an `spdlog::err_handler`, replaces `json_errors`.
+
 - **Breaking:** `json_options::eol` is a `std::string` that defaults to `"\n"` on every platform, instead of following
   `SPDLOG_EOL`, which is `"\r\n"` on Windows. The presets and `testing::stable_options()` no longer set it.
 
+- **Breaking:** `rotating_options` defaults to 10 MiB files and 5 old ones, and `make_rotating_file_logger` takes it as
+  an optional argument.
+
+- **Breaking:** `presets::datadog()` leaves the thread out, because Datadog's `logger.thread_name` holds a name, not
+  jspdlog's numeric id.
+
+### Added
+
+- `level_from_name`, which reads a level from its name in any case. It returns an empty `std::optional` for an unknown
+  name.
+- `make_file_logger` and `file_options`, for one file that is appended to or truncated.
+
 ### Fixed
+
+- The headers compile after `<windows.h>` without `NOMINMAX`.
 
 - An `error_handler` writing to a stream ends each report in one line feed. On Windows a report to stderr ended in
   `\r\r\n`.

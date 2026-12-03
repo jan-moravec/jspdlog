@@ -106,6 +106,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -204,6 +205,68 @@ using spdlog::level;
 using level = spdlog::level::level_enum;
 #endif
 
+/**
+ * @brief Reads a level from its name, such as one set in an environment variable or a configuration file.
+ *
+ * Accepts trace, debug, info, warn, warning, err, error, critical and off, in any ASCII case, and returns an empty
+ * optional for anything else, so a typo cannot turn logging off as spdlog's from_str does. The same on spdlog v1 and
+ * v2.
+ *
+ * @code
+ * const char *name = std::getenv("APP_LOG_LEVEL");
+ * logger.set_level(jspdlog::level_from_name(name ? name : "").value_or(jspdlog::level::info));
+ * @endcode
+ */
+[[nodiscard]] constexpr std::optional<level> level_from_name(std::string_view name) noexcept
+{
+    // Whether name equals lower, a lowercase name, in any ASCII case.
+    const auto is = [name](std::string_view lower) {
+        if (name.size() != lower.size())
+        {
+            return false;
+        }
+        std::size_t at = 0;
+        for (const char c : name)
+        {
+            if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != lower[at])
+            {
+                return false;
+            }
+            ++at;
+        }
+        return true;
+    };
+    if (is("trace"))
+    {
+        return level::trace;
+    }
+    if (is("debug"))
+    {
+        return level::debug;
+    }
+    if (is("info"))
+    {
+        return level::info;
+    }
+    if (is("warn") || is("warning"))
+    {
+        return level::warn;
+    }
+    if (is("err") || is("error"))
+    {
+        return level::err;
+    }
+    if (is("critical"))
+    {
+        return level::critical;
+    }
+    if (is("off"))
+    {
+        return level::off;
+    }
+    return std::nullopt;
+}
+
 /** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
@@ -247,7 +310,8 @@ namespace detail
 {
 /**
  * @brief How a wrapper such as masked holds its argument: a reference to an lvalue, and a temporary by value, moved in,
- * so a wrapper that a lazy value returns does not refer to something that is gone.
+ * so a wrapper that a lazy value returns around a temporary does not refer to something that is gone. Copying an lvalue
+ * as well would cost a copy on every call, also at a disabled level, where the wrapper is still made.
  */
 template <typename T>
 using held_t = std::conditional_t<
@@ -292,7 +356,9 @@ struct masked_value
  * It counts code points, so a character of several bytes is never cut, and each byte of invalid UTF-8 counts as one
  * character. A text of keep_last characters or fewer is written whole, so keep_last must be smaller than the shortest
  * secret. The length of the text shows in the line. An lvalue is referred to and must outlive the result, which a
- * logging call needs no care for; a temporary is moved into the result. A null C string is written as null.
+ * logging call needs no care for; a temporary is moved into the result. A null C string is written as null. A lazy
+ * value that returns the result must therefore wrap a temporary, as in masked(load_card(), 4), or a variable that
+ * outlives the call, never a local variable of its own.
  *
  * @code
  * logger.info({"card", jspdlog::masked(card, 4)}, "charged"); // "card":"************4242"
@@ -349,7 +415,8 @@ inline constexpr bool is_byte_range_v<
  * Takes any contiguous range of std::byte, unsigned char or char, such as a std::vector, a std::array, a std::span or a
  * std::string. Every element is a byte, so a char array is written whole, with its null characters. An lvalue is
  * referred to and must outlive the result, which a logging call needs no care for; a temporary is moved into the
- * result.
+ * result. A lazy value that returns the result must therefore wrap a temporary or a variable that outlives the call,
+ * never a local variable of its own.
  *
  * @code
  * logger.debug({"frame", jspdlog::as_hex(bytes)}); // "frame":"0a1bff"
@@ -929,7 +996,7 @@ inline std::size_t skip_value(std::string_view text, std::size_t at) noexcept
     if (text[at] != '{' && text[at] != '[')
     {
         // A number or a literal ends where the next entry or the enclosing container goes on.
-        const std::size_t end = std::min(text.find_first_of(",}]", at), text.size());
+        const std::size_t end = (std::min)(text.find_first_of(",}]", at), text.size());
         return end != at ? end : std::string_view::npos;
     }
     std::size_t depth = 0;
@@ -2143,10 +2210,10 @@ constexpr T saturating_mul(T a, T factor) noexcept
     {
         if (a < 0)
         {
-            return a < std::numeric_limits<T>::min() / factor ? std::numeric_limits<T>::min() : a * factor;
+            return a < (std::numeric_limits<T>::min)() / factor ? (std::numeric_limits<T>::min)() : a * factor;
         }
     }
-    return a > std::numeric_limits<T>::max() / factor ? std::numeric_limits<T>::max() : a * factor;
+    return a > (std::numeric_limits<T>::max)() / factor ? (std::numeric_limits<T>::max)() : a * factor;
 }
 
 /** @brief Whether an enum has a formatter, as opposed to {fmt} 9 formatting every unscoped enum as an int. */
@@ -2219,7 +2286,7 @@ void write_duration(json_writer &w, std::chrono::duration<Rep, Period> d)
 }
 
 /** @brief The most milliseconds floor_milliseconds returns, far outside the years 0 to 9999. */
-inline constexpr long long MAX_TIME_POINT_MS = std::numeric_limits<long long>::max() / 2;
+inline constexpr long long MAX_TIME_POINT_MS = LLONG_MAX / 2;
 
 /** @brief Whole milliseconds of a duration, rounded toward negative infinity, stopping at MAX_TIME_POINT_MS. */
 template <typename Rep, typename Period>
@@ -2456,7 +2523,7 @@ void write_base64(json_writer &w, const R &bytes)
     const std::size_t size = std::size(bytes);
     for (std::size_t at = 0; at < size; at += GROUP)
     {
-        const std::size_t count = std::min(size - at, GROUP);
+        const std::size_t count = (std::min)(size - at, GROUP);
         unsigned bits = byte_value(data[at]) << 16U;
         if (count > 1)
         {
@@ -3359,7 +3426,7 @@ private:
     json_formatter(json_options options, const detail::payload_token &token)
         : opts_(std::move(options)),
           token_(token),
-          max_line_size_(opts_.max_line_size.value_or(std::numeric_limits<std::size_t>::max())),
+          max_line_size_(opts_.max_line_size.value_or(SIZE_MAX)),
           message_key_(quote_key_(opts_.message_key))
     {
         detail::validate(opts_);
@@ -4491,7 +4558,7 @@ private:
  *
  * Copies share the underlying spdlog::logger, so its level, sinks and error handler apply to every copy. They also
  * share the bound fields, which are immutable: with returns a child that adds fields to every line it writes, which is
- * how inner code adds context without affecting its caller. Copying a json_logger copies two pointers. A
+ * how inner code adds context without affecting its caller. Copying a json_logger copies two shared pointers. A
  * default-constructed or moved-from json_logger is a null logger, which writes nothing.
  *
  * The logging calls are const and only read the json_logger, so inner code can take a const reference, and several

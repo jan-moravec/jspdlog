@@ -84,11 +84,12 @@
         {
             "name": "clang-fuzz",
             "displayName": "Clang libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer",
-            "description": "Builds the libFuzzer targets under build/clang-fuzz/test/fuzz. The test preset replays the saved inputs only.",
+            "description": "Builds the libFuzzer targets under build/clang-fuzz/test/fuzz, optimized but without NDEBUG, so JSPDLOG_ASSERT runs. The test preset replays the saved inputs only.",
             "inherits": "_clang_ci_base",
             "cacheVariables": {
                 "JSPDLOG_BUILD_FUZZERS": "ON",
                 "JSPDLOG_BUILD_EXAMPLES": "OFF",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g",
                 "CMAKE_CXX_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
                 "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
             }

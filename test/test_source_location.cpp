@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 using test_support::fixture;
 
@@ -47,6 +48,13 @@ void audit_caller(const jspdlog::json_logger &log, int &line)
 {
     line = __LINE__ + 1;
     log_every_form(log);
+}
+
+// A wrapper of its own that forwards a checked format string with its arguments, and adds a field.
+template <typename... Args>
+void audit(const jspdlog::json_logger &log, jspdlog::message_t<Args...> message, Args &&...args)
+{
+    log.warn({"audit", true}, message, std::forward<Args>(args)...);
 }
 
 } // namespace
@@ -229,4 +237,21 @@ TEST_CASE("source location: written between the header and the fields, and only 
     fixture off;
     off.logger.info("m");
     CHECK(off.last() == R"({"logger":"t","level":"info","message":"m"})");
+}
+
+TEST_CASE("source location: a wrapper that takes message_t records its caller's line", "[source]")
+{
+    const fixture f("t", source_options());
+    const int count = 3;
+    const int formatted_line = __LINE__ + 1;
+    audit(f.logger, "{} items, {}", count, std::string("temporary"));
+    const std::string formatted = f.last();
+    const int plain_line = __LINE__ + 1;
+    audit(f.logger, std::string("braces {} stay"));
+    const std::string plain = f.last();
+
+    CHECK(formatted.find(R"("line":)" + std::to_string(formatted_line) + ",") != std::string::npos);
+    CHECK(formatted.find(R"("audit":true,"message":"3 items, temporary"})") != std::string::npos);
+    CHECK(plain.find(R"("line":)" + std::to_string(plain_line) + ",") != std::string::npos);
+    CHECK(plain.find(R"("audit":true,"message":"braces {} stay"})") != std::string::npos);
 }
