@@ -9,7 +9,7 @@ if(NOT Catch2_FOUND)
     FetchContent_Declare(
         Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-        GIT_TAG v3.5.4
+        GIT_TAG v3.16.1
         GIT_SHALLOW TRUE
         ${JSPDLOG_FETCH_SYSTEM}
     )
@@ -25,7 +25,7 @@ if(JSPDLOG_TEST_WITH_NLOHMANN)
         FetchContent_Declare(
             nlohmann_json
             GIT_REPOSITORY https://github.com/nlohmann/json.git
-            GIT_TAG v3.11.3
+            GIT_TAG v3.12.0
             GIT_SHALLOW TRUE
             ${JSPDLOG_FETCH_SYSTEM}
         )
@@ -55,6 +55,10 @@ add_executable(
     test_testing.cpp
 )
 target_link_libraries(jspdlog_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
+if(WIN32)
+    # The headers after <windows.h> without NOMINMAX, whose min and max macros they must survive.
+    target_sources(jspdlog_tests PRIVATE windows_h.cpp)
+endif()
 # One unit with another active level in the same executable, which checks that only the macros read the setting.
 set_source_files_properties(test_active_level.cpp PROPERTIES COMPILE_DEFINITIONS JSPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
 # Lets a test check that the header's version macros match project(VERSION).

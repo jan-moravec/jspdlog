@@ -980,9 +980,9 @@ TEST_CASE("formatter: reserved_keys of every preset", "[formatter]")
     CHECK(reserved_keys(gcp) == gcp_source);
 
     auto datadog = jspdlog::presets::datadog();
-    CHECK(reserved_keys(datadog) == keys{"timestamp", "logger.name", "status", "logger.thread_name", "message"});
+    CHECK(reserved_keys(datadog) == keys{"timestamp", "logger.name", "status", "message"});
     datadog.source.enabled = true;
-    const keys datadog_source{"timestamp", "logger.name", "status", "logger.thread_name", "source", "message"};
+    const keys datadog_source{"timestamp", "logger.name", "status", "source", "message"};
     CHECK(reserved_keys(datadog) == datadog_source);
 
     auto otel = jspdlog::presets::otel();

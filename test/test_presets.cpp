@@ -133,13 +133,12 @@ TEST_CASE("presets: gcp", "[presets]")
 TEST_CASE("presets: datadog", "[presets]")
 {
     const std::string expected =
-        R"({"timestamp":1795602030123,"logger.name":"name","status":"error","logger.thread_name":77,)"
-        R"("message":"hello"})";
+        R"({"timestamp":1795602030123,"logger.name":"name","status":"error","message":"hello"})";
     CHECK(format_fixed(jspdlog::presets::datadog()) == expected);
 #ifdef JSPDLOG_TEST_NLOHMANN
     CHECK(
         keys_of(format_fixed(jspdlog::presets::datadog())) ==
-        std::set<std::string>{"timestamp", "logger.name", "status", "logger.thread_name", "message"}
+        std::set<std::string>{"timestamp", "logger.name", "status", "message"}
     );
 #endif
 }

@@ -1,7 +1,7 @@
 /**
  * @file
- * @brief Factory functions that make a json_logger with a stdout, stderr, rotating file, daily file or asynchronous
- * sink.
+ * @brief Factory functions that make a json_logger with a stdout, stderr, file, rotating file, daily file or
+ * asynchronous sink.
  *
  * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog and
  * no default logger or global thread pool is used, so everything lives exactly as long as the logger and its copies.
@@ -27,6 +27,7 @@
 #include <jspdlog/error_handler.h>
 #include <jspdlog/jspdlog.h>
 
+#include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/daily_file_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
@@ -63,13 +64,20 @@ struct factory_options
     spdlog::err_handler error_handler;
 };
 
+/** @brief How make_file_logger opens its file. */
+struct file_options
+{
+    /** @brief Whether a file that exists is emptied when it is opened, instead of appended to. */
+    bool truncate = false;
+};
+
 /** @brief When make_rotating_file_logger starts a new file, and how many old ones it keeps. */
 struct rotating_options
 {
-    /** @brief The size in bytes past which the file is rotated. spdlog throws for 0, so set it. */
-    std::size_t max_size = 0;
+    /** @brief The size in bytes past which the file is rotated, 10 MiB unless set. spdlog throws for 0. */
+    std::size_t max_size = std::size_t{10} * 1024 * 1024;
     /** @brief The number of old files kept besides the current one, numbered from 1, the newest. */
-    std::size_t max_files = 0;
+    std::size_t max_files = 5;
     /** @brief Whether a file that exists is rotated when the logger is made, so each run starts an empty one. */
     bool rotate_on_open = false;
 };
@@ -155,6 +163,29 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
 }
 
 /**
+ * @brief A logger writing JSON lines to one file that grows without limit, for a short-lived program or a file that
+ * logrotate or a log shipper rotates.
+ *
+ * The sink is spdlog's thread-safe basic_file_sink_mt. It creates missing directories and appends to an existing file,
+ * unless file.truncate empties it first. Like spdlog's sink it throws spdlog::spdlog_ex when the file cannot be opened.
+ *
+ * @code
+ * const auto logger = jspdlog::make_file_logger("app", "logs/app.log");
+ * @endcode
+ */
+[[nodiscard]] inline json_logger make_file_logger(
+    std::string name,
+    const spdlog::filename_t &path,
+    const file_options &file = {},
+    const json_options &options = {},
+    const factory_options &factory = {}
+)
+{
+    auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path, file.truncate);
+    return detail::make_sync_logger(std::move(name), std::move(sink), options, factory);
+}
+
+/**
  * @brief A logger writing JSON lines to a file that is rotated when it would grow past rotation.max_size bytes.
  *
  * The sink is thread-safe and keeps rotation.max_files old files besides the current one. It creates missing
@@ -162,13 +193,14 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
  * spdlog::spdlog_ex when the file cannot be opened or max_size is 0.
  *
  * @code
- * const auto logger = jspdlog::make_rotating_file_logger("app", "app.log", {10 * 1024 * 1024, 5});
+ * const auto logger = jspdlog::make_rotating_file_logger("app", "app.log"); // 10 MiB files, 5 old ones kept
+ * const auto big = jspdlog::make_rotating_file_logger("big", "big.log", {100 * 1024 * 1024, 3});
  * @endcode
  */
 [[nodiscard]] inline json_logger make_rotating_file_logger(
     std::string name,
     const spdlog::filename_t &path,
-    const rotating_options &rotation,
+    const rotating_options &rotation = {},
     const json_options &options = {},
     const factory_options &factory = {}
 )

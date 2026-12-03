@@ -672,6 +672,28 @@ constexpr bool calls_are_noexcept()
 
 } // namespace
 
+static_assert(jspdlog::level_from_name("Warning") == jspdlog::level::warn, "level_from_name is constexpr");
+
+TEST_CASE("json_logger: level_from_name reads every level name in any case", "[json_logger]")
+{
+    using jspdlog::level;
+    CHECK(jspdlog::level_from_name("trace") == level::trace);
+    CHECK(jspdlog::level_from_name("DEBUG") == level::debug);
+    CHECK(jspdlog::level_from_name("Info") == level::info);
+    CHECK(jspdlog::level_from_name("warn") == level::warn);
+    CHECK(jspdlog::level_from_name("WARNING") == level::warn);
+    CHECK(jspdlog::level_from_name("err") == level::err);
+    CHECK(jspdlog::level_from_name("error") == level::err);
+    CHECK(jspdlog::level_from_name("critical") == level::critical);
+    CHECK(jspdlog::level_from_name("off") == level::off);
+    // Anything else is empty, where spdlog's from_str would return off.
+    CHECK_FALSE(jspdlog::level_from_name("").has_value());
+    CHECK_FALSE(jspdlog::level_from_name("inf").has_value());
+    CHECK_FALSE(jspdlog::level_from_name(" info").has_value());
+    CHECK_FALSE(jspdlog::level_from_name("fatal").has_value());
+    CHECK_FALSE(jspdlog::level_from_name(std::string_view("info\0", 5)).has_value());
+}
+
 TEST_CASE("json_logger: the logging calls are noexcept", "[json_logger]")
 {
     STATIC_CHECK(calls_are_noexcept<jspdlog::json_logger>());

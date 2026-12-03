@@ -77,9 +77,12 @@ inline json_options gcp()
 }
 
 /**
- * @brief Datadog log attributes: the status that Datadog remaps, the date as epoch milliseconds, logger.name and
- * logger.thread_name, and exceptions under error with kind and message. To write the call site, set source.enabled,
- * and source.key to the name you want.
+ * @brief Datadog log attributes: the status that Datadog remaps, the date as epoch milliseconds, logger.name, and
+ * exceptions under error with kind and message. To write the call site, set source.enabled, and source.key to the name
+ * you want.
+ *
+ * The thread is left out: Datadog's logger.thread_name holds a name, and jspdlog has only the numeric id. Set
+ * thread_key to write the id under a key of your own.
  */
 inline json_options datadog()
 {
@@ -89,7 +92,7 @@ inline json_options datadog()
     o.level_key = "status";
     o.level_names = level_name_table{{"trace", "debug", "info", "warn", "error", "critical", "off"}};
     o.logger_key = "logger.name";
-    o.thread_key = "logger.thread_name";
+    o.thread_key = std::nullopt;
     o.process_key = std::nullopt;
     o.exception.type = "kind";
     return o;
