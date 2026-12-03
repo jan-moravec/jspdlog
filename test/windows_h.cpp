@@ -1,7 +1,10 @@
 // Includes <windows.h> without NOMINMAX before every header of jspdlog that needs no other library, as many Windows
 // programs do. Its min and max macros must not break the headers. Built on Windows only.
 
+// windows.h must come first, so include sorting must not move it.
+// clang-format off
 #include <windows.h>
+// clang-format on
 
 #include <jspdlog/error_handler.h>
 #include <jspdlog/factories.h>
