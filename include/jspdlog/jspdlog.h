@@ -106,6 +106,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -218,14 +219,15 @@ using level = spdlog::level::level_enum;
  */
 [[nodiscard]] constexpr std::optional<level> level_from_name(std::string_view name) noexcept
 {
-    constexpr auto equals = [](std::string_view text, std::string_view lower) {
-        if (text.size() != lower.size())
+    // Whether name equals lower, a lowercase name, in any ASCII case.
+    const auto is = [name](std::string_view lower) {
+        if (name.size() != lower.size())
         {
             return false;
         }
-        for (std::size_t i = 0; i < text.size(); ++i)
+        for (std::size_t i = 0; i < name.size(); ++i)
         {
-            const char c = text[i];
+            const char c = name[i];
             if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != lower[i])
             {
                 return false;
@@ -233,28 +235,33 @@ using level = spdlog::level::level_enum;
         }
         return true;
     };
-    struct entry
+    if (is("trace"))
     {
-        std::string_view name;
-        level value;
-    };
-    constexpr std::array<entry, 9> names{{
-        {"trace", level::trace},
-        {"debug", level::debug},
-        {"info", level::info},
-        {"warn", level::warn},
-        {"warning", level::warn},
-        {"err", level::err},
-        {"error", level::err},
-        {"critical", level::critical},
-        {"off", level::off},
-    }};
-    for (const entry &e : names)
+        return level::trace;
+    }
+    if (is("debug"))
     {
-        if (equals(name, e.name))
-        {
-            return e.value;
-        }
+        return level::debug;
+    }
+    if (is("info"))
+    {
+        return level::info;
+    }
+    if (is("warn") || is("warning"))
+    {
+        return level::warn;
+    }
+    if (is("err") || is("error"))
+    {
+        return level::err;
+    }
+    if (is("critical"))
+    {
+        return level::critical;
+    }
+    if (is("off"))
+    {
+        return level::off;
     }
     return std::nullopt;
 }
@@ -2278,7 +2285,7 @@ void write_duration(json_writer &w, std::chrono::duration<Rep, Period> d)
 }
 
 /** @brief The most milliseconds floor_milliseconds returns, far outside the years 0 to 9999. */
-inline constexpr long long MAX_TIME_POINT_MS = (std::numeric_limits<long long>::max)() / 2;
+inline constexpr long long MAX_TIME_POINT_MS = LLONG_MAX / 2;
 
 /** @brief Whole milliseconds of a duration, rounded toward negative infinity, stopping at MAX_TIME_POINT_MS. */
 template <typename Rep, typename Period>
@@ -3418,7 +3425,7 @@ private:
     json_formatter(json_options options, const detail::payload_token &token)
         : opts_(std::move(options)),
           token_(token),
-          max_line_size_(opts_.max_line_size.value_or((std::numeric_limits<std::size_t>::max)())),
+          max_line_size_(opts_.max_line_size.value_or(SIZE_MAX)),
           message_key_(quote_key_(opts_.message_key))
     {
         detail::validate(opts_);

@@ -116,8 +116,8 @@ jobs:
           database: build/clang-coverage
           extensions: cpp,hpp,h,cc
           # compile_fail must not compile. The package consumers build against an installed package with their own
-          # definitions. The compile database has none of these.
-          ignore: ".github|test/compile_fail|test/install_smoke|packaging"
+          # definitions. windows_h.cpp is built on Windows only. The compile database has none of these.
+          ignore: ".github|test/compile_fail|test/install_smoke|packaging|test/windows_h.cpp"
           files-changed-only: true
           lines-changed-only: true
           tidy-review: false

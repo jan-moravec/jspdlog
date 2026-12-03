@@ -74,10 +74,15 @@ struct file_options
 /** @brief When make_rotating_file_logger starts a new file, and how many old ones it keeps. */
 struct rotating_options
 {
-    /** @brief The size in bytes past which the file is rotated, 10 MiB unless set. spdlog throws for 0. */
-    std::size_t max_size = std::size_t{10} * 1024 * 1024;
+    /** @brief The default of max_size: 10 MiB. */
+    static constexpr std::size_t DEFAULT_MAX_SIZE = std::size_t{10} * 1024 * 1024;
+    /** @brief The default of max_files. */
+    static constexpr std::size_t DEFAULT_MAX_FILES = 5;
+
+    /** @brief The size in bytes past which the file is rotated. spdlog throws for 0. */
+    std::size_t max_size = DEFAULT_MAX_SIZE;
     /** @brief The number of old files kept besides the current one, numbered from 1, the newest. */
-    std::size_t max_files = 5;
+    std::size_t max_files = DEFAULT_MAX_FILES;
     /** @brief Whether a file that exists is rotated when the logger is made, so each run starts an empty one. */
     bool rotate_on_open = false;
 };
