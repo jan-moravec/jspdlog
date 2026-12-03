@@ -761,7 +761,6 @@ TEST_CASE("exceptions: the call exception and a value of it, under every preset"
         options.thread_key = std::nullopt;
         options.level_key = std::nullopt;
         options.severity_key = std::nullopt;
-        options.eol = "\n";
         const fixture f("t", options);
         // The members of the call's exception have the names of the options.
         std::string type = R"(")";

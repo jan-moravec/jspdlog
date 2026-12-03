@@ -21,6 +21,8 @@
  * logger.info({"items", items}, "loaded");
  * // {...,"items":["alpha","beta"],"message":"loaded"}
  * @endcode
+ *
+ * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
 
 #pragma once

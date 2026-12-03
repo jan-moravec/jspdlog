@@ -22,7 +22,6 @@ int main()
 {
     const auto sink = std::make_shared<spdlog::sinks::stdout_sink_mt>();
     jspdlog::json_options options;
-    options.eol = "\n";
     options.source.enabled = true;
 
     const jspdlog::json_logger app("app", sink, options);

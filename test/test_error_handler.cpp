@@ -454,13 +454,15 @@ TEST_CASE("error handler: with neither a sink nor a stream, reports are discarde
     CHECK_NOTHROW(logger.info("y"));
 }
 
-TEST_CASE("error handler: a stream line ends in a newline even when eol is empty", "[error_handler]")
+TEST_CASE("error handler: a stream line ends in one line feed whatever eol is", "[error_handler]")
 {
+    const std::string eol = GENERATE(as<std::string>{}, "", "\n", "\r\n", "\n\r\n");
+    CAPTURE(eol);
     std::FILE *file = open_temp_file();
     REQUIRE(file != nullptr);
     jspdlog::error_report_options options;
     options.format = deterministic_options();
-    options.format.eol = "";
+    options.format.eol = eol;
     options.stream = file;
     options.min_interval = std::chrono::milliseconds{0};
     const auto handler = jspdlog::error_handler("app", options);

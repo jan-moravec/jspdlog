@@ -222,7 +222,6 @@ TEST_CASE("presets: an exception call is written under the key of the schema", "
         options.process_key = std::nullopt;
         options.thread_key = std::nullopt;
         options.logger_key = std::nullopt;
-        options.eol = "\n";
         const auto sink = std::make_shared<test_support::capture_sink>();
         const jspdlog::json_logger logger("t", sink, options);
         logger.error(ex, {"k", 1}, "m");

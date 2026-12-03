@@ -2997,10 +2997,11 @@ struct json_options
     exception_options exception;
 
     /**
-     * @brief Line terminator. An empty optional keeps spdlog's platform default, which is CR LF on Windows. Set a
-     * single LF for portable JSON-lines files, or an empty string for sinks that frame messages themselves.
+     * @brief Line terminator: a line feed on every platform, as JSON Lines asks, whatever SPDLOG_EOL says. spdlog's
+     * sinks write it unchanged, so set a carriage return and a line feed for CR LF, or an empty string for sinks that
+     * frame messages themselves.
      */
-    std::optional<std::string> eol;
+    std::string eol = "\n";
 
     /**
      * @brief The longest line in bytes, without the line terminator. An empty optional, the default, sets no limit.
@@ -3342,7 +3343,7 @@ public:
         {
             shrink_line_(dest, line_start, header_end, header_empty, parsed, payload);
         }
-        detail::append(dest, eol_);
+        detail::append(dest, opts_.eol);
     }
 
     /** @brief Returns a copy with the same options and token and an empty timestamp cache. */
@@ -3358,7 +3359,6 @@ private:
     json_formatter(json_options options, const detail::payload_token &token)
         : opts_(std::move(options)),
           token_(token),
-          eol_(opts_.eol.value_or(spdlog::details::os::default_eol)),
           max_line_size_(opts_.max_line_size.value_or(std::numeric_limits<std::size_t>::max())),
           message_key_(quote_key_(opts_.message_key))
     {
@@ -3663,8 +3663,6 @@ private:
     json_options opts_;
     /** @brief The token that marks payloads written by a json_logger. */
     detail::payload_token token_;
-    /** @brief The line terminator. */
-    std::string eol_;
     /** @brief The longest line, without the terminator; the largest size_t when there is no limit. */
     std::size_t max_line_size_;
     /** @brief The message key, quoted and followed by a colon. */

@@ -95,7 +95,6 @@ private:
 
 /**
  * @brief The default json_options without the fields that change from run to run: no timestamp, process or thread.
- * Lines end in a line feed on every platform.
  */
 [[nodiscard]] inline json_options stable_options()
 {
@@ -103,7 +102,6 @@ private:
     options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
-    options.eol = "\n";
     return options;
 }
 

@@ -55,7 +55,6 @@ inline json_options ecs()
     o.source.file = "log.origin.file.name";
     o.source.line = "log.origin.file.line";
     o.source.function = "log.origin.function";
-    o.eol = "\n";
     return o;
 }
 
@@ -74,7 +73,6 @@ inline json_options gcp()
     o.timestamp.format = timestamp_format::rfc3339_nanos;
     o.level_key = "severity";
     o.level_names = level_name_table{{"DEBUG", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "DEFAULT"}};
-    o.eol = "\n";
     return o;
 }
 
@@ -94,7 +92,6 @@ inline json_options datadog()
     o.thread_key = "logger.thread_name";
     o.process_key = std::nullopt;
     o.exception.type = "kind";
-    o.eol = "\n";
     return o;
 }
 
@@ -122,7 +119,6 @@ inline json_options otel()
     o.source.line = "code.line.number";
     o.source.function = "code.function.name";
     o.exception.key = "exception";
-    o.eol = "\n";
     return o;
 }
 
