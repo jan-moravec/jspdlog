@@ -2,10 +2,10 @@
  * @file
  * @brief Ready-made json_options for common log ingestion schemas.
  *
- * jspdlog::presets has one function per schema: Elastic Common Schema, Google Cloud Logging, Datadog and OpenTelemetry.
- * The function names are stable. The keys and values follow the current version of each schema, so a change of the keys
- * that a preset writes is a minor release with a CHANGELOG entry. jspdlog/trace.h has the presets for the keys of a
- * trace context.
+ * jspdlog::presets has one function each for Elastic Common Schema, Google Cloud Logging, Datadog and OpenTelemetry.
+ * The function names are stable. The keys follow the current version of each schema, so a change in the keys that a
+ * preset writes is a minor release with a CHANGELOG entry. The trace context functions for these schemas are in
+ * jspdlog/trace.h.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -19,11 +19,10 @@
 /**
  * @brief Ready-made json_options for the field names of common log ingestion schemas.
  *
- * A preset is a function that returns a filled json_options, so change any member afterwards. Each one leaves the call
- * site off: set source.enabled to write it, and see each preset for its keys. The exception of an exception call goes
- * under the key the schema uses for it, in an object with the member names of the schema. Put schema fields that are
- * not per call, such as ecs.version, into static_fields, which every preset leaves empty. jspdlog/trace.h gives the
- * trace context a form per schema too.
+ * A preset is a function that returns a filled json_options, so you can change any member afterwards. Every preset
+ * leaves the call site off. Set source.enabled to write it, under the keys that each preset lists. The exception of an
+ * exception call goes under the key that the schema uses, in an object with the schema's member names. Put schema
+ * fields that do not change per call, such as ecs.version, into static_fields, which every preset leaves empty.
  *
  * @code
  * auto options = jspdlog::presets::ecs();
@@ -35,11 +34,14 @@ namespace jspdlog::presets
 {
 
 /**
- * @brief Elastic Common Schema: \@timestamp in UTC, log.level, log.logger, process.pid, process.thread.id, the call
- * site as log.origin.file.name, log.origin.file.line and log.origin.function, and exceptions under error with type and
- * message, which are error.type and error.message once Elasticsearch expands the dotted keys. ECS requires ecs.version
- * in every event; set it in static_fields, since only you know which version your index templates use. Set
- * source.enabled to write the call site.
+ * @brief Options for the Elastic Common Schema (ECS).
+ *
+ * The header fields are \@timestamp in UTC, log.logger, log.level, process.pid and process.thread.id. With
+ * source.enabled set, the call site goes to log.origin.file.name, log.origin.file.line and log.origin.function.
+ * Exceptions go under error, with type and message, which Elasticsearch expands to error.type and error.message.
+ *
+ * ECS requires ecs.version in every event. Set it in static_fields, because only you know which version your index
+ * templates use.
  */
 inline json_options ecs()
 {
@@ -59,11 +61,15 @@ inline json_options ecs()
 }
 
 /**
- * @brief Google Cloud Logging structured logs, as read from stdout by Cloud Run, GKE and the Ops Agent: severity, time
- * as an RFC 3339 string with nanoseconds in UTC, and the message. The logger, process and thread fields stay, as fields
- * of the JSON payload. The call site is off. To write it where Cloud Logging looks, set source.enabled and source.key =
- * "logging.googleapis.com/sourceLocation": the default key source is not where Cloud Logging looks, and the file, line
- * and function members already have the names of that field.
+ * @brief Options for the structured logs of Google Cloud Logging, which Cloud Run, GKE and the Ops Agent read from
+ * stdout.
+ *
+ * The header fields are time, as an RFC 3339 string in UTC with nanoseconds, and severity. The logger, process and
+ * thread fields stay as ordinary fields of the JSON payload.
+ *
+ * To write the call site where Cloud Logging looks for it, set source.enabled, and set source.key to
+ * "logging.googleapis.com/sourceLocation". The file, line and function members already have the names that Cloud
+ * Logging expects.
  */
 inline json_options gcp()
 {
@@ -77,12 +83,14 @@ inline json_options gcp()
 }
 
 /**
- * @brief Datadog log attributes: the status that Datadog remaps, the date as epoch milliseconds, logger.name, and
- * exceptions under error with kind and message. To write the call site, set source.enabled, and source.key to the name
- * you want.
+ * @brief Options for Datadog log attributes.
  *
- * The thread is left out: Datadog's logger.thread_name holds a name, and jspdlog has only the numeric id. Set
- * thread_key to write the id under a key of your own.
+ * The header fields are timestamp, as epoch milliseconds, logger.name, and status, which Datadog remaps to the log
+ * level. Exceptions go under error, with kind and message. To write the call site, set source.enabled, and set
+ * source.key to the name you want.
+ *
+ * The process and the thread are left out. Datadog's logger.thread_name holds a thread name, and jspdlog only has the
+ * numeric thread ID. To write the ID anyway, set thread_key to a key of your own.
  */
 inline json_options datadog()
 {
@@ -99,10 +107,11 @@ inline json_options datadog()
 }
 
 /**
- * @brief The OpenTelemetry log data model as flat JSON, for a collector's filelog receiver: timestamp, severity_text,
- * severity_number and body, with the call site as code.file.path (the base name), code.line.number and
- * code.function.name, process.pid, thread.id and exceptions under exception with type and message. Set source.enabled
- * to write the call site.
+ * @brief Options for the OpenTelemetry log data model as flat JSON, for the filelog receiver of a collector.
+ *
+ * The header fields are timestamp in UTC with nanoseconds, logger, severity_text, severity_number, process.pid and
+ * thread.id, and the message is body. With source.enabled set, the call site goes to code.file.path (the base name),
+ * code.line.number and code.function.name. Exceptions go under exception, with type and message.
  */
 inline json_options otel()
 {

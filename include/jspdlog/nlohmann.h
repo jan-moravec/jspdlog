@@ -1,17 +1,16 @@
 /**
  * @file
- * @brief Makes nlohmann::json, nlohmann::ordered_json and every other nlohmann::basic_json a field value.
+ * @brief Makes every nlohmann::basic_json, such as nlohmann::json and nlohmann::ordered_json, a field value.
  *
  * Include it to log a JSON value of nlohmann/json 3.10 or newer as it is, in a braced list, a fields object, a
- * container or a serializer of your own. The value is dumped to compact text and written into the line unchanged, so it
- * is not escaped again, and an nlohmann::ordered_json keeps its order. A discarded value, the result of a failed parse
- * without exceptions, is written as null; a discarded value nested inside another one is not looked for and makes the
- * line invalid.
+ * container or your own serializer. The value is dumped as compact text and written into the line unchanged, so it is
+ * not escaped twice, and an nlohmann::ordered_json keeps its order. Invalid UTF-8 in its strings is replaced by U+FFFD,
+ * as in every string jspdlog writes.
  *
- * Invalid UTF-8 inside the strings of the value is replaced by U+FFFD when it is dumped, as in every string jspdlog
- * writes.
+ * A discarded value, which a failed parse without exceptions returns, is written as null. A discarded value nested
+ * inside another value is not detected, and makes the line invalid.
  *
- * Include this header in every translation unit that logs such values: without it jspdlog has no JSON form for them,
+ * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
  * and the logging call does not compile.
  *
  * @code
@@ -33,11 +32,11 @@
 
 #include <type_traits>
 
-/** @brief Writes any nlohmann::basic_json as its compact text. */
+/** @brief Writes any nlohmann::basic_json as compact text. */
 template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<nlohmann::detail::is_basic_json<T>::value>>
 {
-    /** @brief Dumps the value without indentation, keeping valid UTF-8 as it is. */
+    /** @brief Dumps the value without indentation. Valid UTF-8 stays as it is, and invalid UTF-8 is replaced. */
     static void write(json_writer &w, const T &j)
     {
         if (j.is_discarded())

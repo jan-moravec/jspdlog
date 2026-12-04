@@ -1,12 +1,12 @@
 /**
  * @file
- * @brief W3C Trace Context for jspdlog: parse a traceparent header and bind the trace and span ids to a logger.
+ * @brief Reads a W3C traceparent header, and binds the trace and span IDs to a logger.
  *
- * parse_traceparent reads the header of an incoming request into a trace_context; a tracing library fills one from its
- * active span just as well, since the ids are the same bytes. trace_fields turns it into fields to bind with
- * json_logger::with, under the names OpenTelemetry gives for log formats other than OTLP, and the presets namespace has
- * the names of Elastic, Google Cloud and Datadog. A context that is not valid, such as the one a tracing library
- * returns when no span is active, gives no fields. The header needs nothing beyond jspdlog/jspdlog.h.
+ * parse_traceparent reads the header of an incoming request into a trace_context. A tracing library can fill one from
+ * its active span just as well, because the IDs are the same bytes. trace_fields turns the context into fields to bind
+ * with json_logger::with, under the names that OpenTelemetry gives for log formats other than OTLP. The presets
+ * namespace has the names for Elastic, Google Cloud and Datadog. A context that is not valid, such as the one a tracing
+ * library returns when no span is active, gives no fields. The header needs nothing beyond jspdlog/jspdlog.h.
  *
  * @code
  * #include <jspdlog/trace.h>
@@ -40,9 +40,9 @@ namespace jspdlog
 namespace detail
 {
 
-/** @brief The number of bytes of a W3C trace id. */
+/** @brief The number of bytes in a W3C trace ID. */
 inline constexpr std::size_t TRACE_ID_SIZE = 16;
-/** @brief The number of bytes of a W3C span id, which traceparent calls parent-id. */
+/** @brief The number of bytes in a W3C span ID, which traceparent calls parent-id. */
 inline constexpr std::size_t SPAN_ID_SIZE = 8;
 
 /** @brief Whether every byte is zero. */
@@ -67,7 +67,7 @@ std::array<char, 2 * N> lower_hex(const std::array<std::uint8_t, N> &bytes) noex
     return out;
 }
 
-/** @brief Fills out from the first 2 * N characters of text. False when one of them is not a lowercase hex digit. */
+/** @brief Fills out from the first 2 * N characters of text. Returns false if one is not a lowercase hex digit. */
 template <std::size_t N>
 bool read_lower_hex(std::string_view text, std::array<std::uint8_t, N> &out) noexcept
 {
@@ -95,22 +95,22 @@ void insert_hex(fields &f, std::string_view key, const std::array<std::uint8_t, 
 } // namespace detail
 
 /**
- * @brief A W3C Trace Context: a 16-byte trace id, an 8-byte span id and the trace flags.
+ * @brief A W3C Trace Context, which is a 16-byte trace ID, an 8-byte span ID and the trace flags.
  *
- * Get one from a request header with parse_traceparent, or fill it from your tracing library, whose ids are the same
- * bytes. Bind it to a child logger with trace_fields, or with the preset form that your log backend reads.
+ * Get one from a request header with parse_traceparent, or fill it from your tracing library, whose IDs are the same
+ * bytes. Bind it to a child logger with trace_fields, or with the preset function for your log backend.
  */
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): plain data that a tracing library's ids are copied into
 struct trace_context
 {
-    /** @brief The trace id, most significant byte first. */
+    /** @brief The trace ID, most significant byte first. */
     std::array<std::uint8_t, detail::TRACE_ID_SIZE> trace_id{};
-    /** @brief The span id, which traceparent calls parent-id, most significant byte first. */
+    /** @brief The span ID, which traceparent calls parent-id, most significant byte first. */
     std::array<std::uint8_t, detail::SPAN_ID_SIZE> span_id{};
-    /** @brief The trace flags. Bit 0 is set when the caller sampled the trace. */
+    /** @brief The trace flags. Bit 0 is set if the caller sampled the trace. */
     std::uint8_t trace_flags = 0;
 
-    /** @brief Whether both ids are non-zero, as W3C requires of a valid context. */
+    /** @brief Whether both IDs are non-zero, which W3C requires of a valid context. */
     [[nodiscard]] bool valid() const noexcept;
 };
 // NOLINTEND(misc-non-private-member-variables-in-classes)
@@ -121,13 +121,13 @@ inline bool trace_context::valid() const noexcept
 }
 
 /**
- * @brief Parses a W3C traceparent header: "<2 hex>-<32 hex>-<16 hex>-<2 hex>", the version, the trace id, the span id
- * and the flags.
+ * @brief Parses a W3C traceparent header, which has the form "<2 hex>-<32 hex>-<16 hex>-<2 hex>" for the version, the
+ * trace ID, the span ID and the flags.
  *
- * A header of version 00 must be exactly these 55 characters. A later version may append more parts, each after a dash,
- * and only the parts that version 00 defines are read from it, as W3C Trace Context asks of a receiver. Every hex digit
- * must be lowercase, the version must not be ff and neither id may be all zeros; pass the value without surrounding
- * whitespace. Anything else gives an empty optional.
+ * A header of version 00 must be exactly these 55 characters. A later version can append more parts, each after a dash.
+ * From such a header, only the parts that version 00 defines are read, as W3C Trace Context requires of a receiver.
+ * Every hex digit must be lowercase, the version must not be ff, and neither ID may be all zeros. Pass the value
+ * without surrounding whitespace. Any other input gives an empty optional.
  *
  * See https://www.w3.org/TR/trace-context/#traceparent-header
  */
@@ -167,23 +167,24 @@ inline bool trace_context::valid() const noexcept
     return ctx;
 }
 
-/** @brief Key names for trace_fields. The defaults are the ones OpenTelemetry gives for log formats other than OTLP. */
+/** @brief Key names for trace_fields. The defaults are the names OpenTelemetry gives for log formats other than OTLP.
+ */
 struct trace_keys
 {
-    /** @brief Key of the trace id. */
+    /** @brief The key of the trace ID. */
     std::string trace_id = "trace_id";
-    /** @brief Key of the span id. */
+    /** @brief The key of the span ID. */
     std::string span_id = "span_id";
-    /** @brief Key of the trace flags. An empty optional leaves them out. */
+    /** @brief The key of the trace flags. An empty optional leaves the flags out. */
     std::optional<std::string> trace_flags = std::string{"trace_flags"};
 };
 
 /**
- * @brief The trace context as fields, to bind with json_logger::with: the ids in lowercase hex and the flags as two hex
- * digits, in this order.
+ * @brief Returns the trace context as fields to bind with json_logger::with.
  *
- * A context that is not valid, such as the one a tracing library returns when no span is active, gives no fields. Like
- * fields::insert, it throws std::invalid_argument for a key of keys that is not written as it is given.
+ * The IDs are written in lowercase hex, and the flags as two hex digits, in this order. A context that is not valid,
+ * such as the one a tracing library returns when no span is active, gives no fields. Like fields::insert, it throws
+ * std::invalid_argument for a key in keys that escaping would change.
  *
  * @code
  * if (const auto ctx = jspdlog::parse_traceparent(request.header("traceparent")))
@@ -215,8 +216,9 @@ namespace presets
 {
 
 /**
- * @brief The trace context under the names of the Elastic Common Schema, trace.id and span.id, in lowercase hex. ECS
- * has no field for the flags. A context that is not valid gives no fields.
+ * @brief Returns the trace context under the Elastic Common Schema names trace.id and span.id, in lowercase hex.
+ *
+ * ECS has no field for the flags. A context that is not valid gives no fields.
  *
  * See https://www.elastic.co/docs/reference/ecs/ecs-tracing
  */
@@ -226,13 +228,14 @@ namespace presets
 }
 
 /**
- * @brief The trace context as Google Cloud Logging reads it from a structured log: logging.googleapis.com/trace,
- * logging.googleapis.com/spanId and logging.googleapis.com/trace_sampled, which is bit 0 of the flags as a boolean. A
- * context that is not valid gives no fields.
+ * @brief Returns the trace context in the fields that Google Cloud Logging reads from a structured log.
  *
- * Without a project_id the trace is the bare trace id, which Google prefers. With one it is the resource name
- * "projects/<project_id>/traces/<trace id>", which Google calls the legacy format and which names the project the trace
- * belongs to.
+ * The fields are logging.googleapis.com/trace, logging.googleapis.com/spanId and logging.googleapis.com/trace_sampled,
+ * which is bit 0 of the flags as a boolean. A context that is not valid gives no fields.
+ *
+ * @param project_id Empty, to write the bare trace ID, which Google prefers. Otherwise the trace is written as the
+ * resource name "projects/<project_id>/traces/<trace id>", which Google calls the legacy format, and which names the
+ * project that the trace belongs to.
  *
  * See https://cloud.google.com/trace/docs/trace-log-integration and
  * https://cloud.google.com/logging/docs/structured-logging
@@ -257,9 +260,10 @@ namespace presets
 }
 
 /**
- * @brief The trace context as Datadog reads it from the logs of an OpenTelemetry or W3C context: trace_id, the whole
- * 128-bit id as 32 lowercase hex digits, and span_id as 16. Datadog needs no flags. A context that is not valid gives
- * no fields.
+ * @brief Returns the trace context in the fields that Datadog reads from logs with an OpenTelemetry or W3C context.
+ *
+ * trace_id holds the whole 128-bit ID as 32 lowercase hex digits, and span_id holds 16 hex digits. Datadog needs no
+ * flags. A context that is not valid gives no fields.
  *
  * See https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/opentelemetry/
  */
