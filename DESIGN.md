@@ -251,6 +251,9 @@ optional header next to it.
 | `trace.h`         | Only programs with distributed tracing need it.                          |
 | `testing.h`       | Only tests need it, and it includes spdlog's `base_sink`.                |
 | `nlohmann.h`      | It needs nlohmann/json, which the user provides.                         |
+| `rapidjson.h`     | It needs RapidJSON, which the user provides.                             |
+| `boost_json.h`    | It needs Boost.JSON, which the user provides.                            |
+| `glaze.h`         | It needs glaze and C++23, which the user provides.                       |
 
 The code follows spdlog's naming, and every public declaration has a Doxygen comment. [AGENTS.md](AGENTS.md) holds the
 comment and style rules. [CONTRIBUTING.md](CONTRIBUTING.md) describes the tests, fuzzers, sanitizers and benchmarks

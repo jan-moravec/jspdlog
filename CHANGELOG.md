@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `jspdlog/rapidjson.h`, `jspdlog/boost_json.h` and `jspdlog/glaze.h` make the values of RapidJSON, Boost.JSON and glaze
+  field values, as `jspdlog/nlohmann.h` does for nlohmann/json. The glaze header replaces the README recipe.
+
 ## [0.9.0] - 2026-12-04
 
 ### Changed
