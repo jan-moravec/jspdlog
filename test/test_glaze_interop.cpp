@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+// MSVC cannot reflect the members of a type with internal linkage, so these types are in a named namespace.
+// NOLINTBEGIN(misc-use-internal-linkage)
 namespace glaze_test
 {
 // Reflected by glaze, as an aggregate.
@@ -36,9 +38,9 @@ struct own_form
     int value = 1;
 };
 
-inline void jspdlog_serialize(jspdlog::json_writer &w, const own_form &v)
+inline void jspdlog_serialize(jspdlog::json_writer &w, const own_form & /*unused*/)
 {
-    w.value(v.value * 2);
+    w.raw(R"("own form")");
 }
 
 // A string that is not valid UTF-8.
@@ -47,18 +49,24 @@ struct text
     std::string value;
 };
 } // namespace glaze_test
+// NOLINTEND(misc-use-internal-linkage)
+
+using glaze_test::limits;
+using glaze_test::own_form;
+using glaze_test::renamed;
+using glaze_test::text;
 
 template <>
-struct glz::meta<glaze_test::renamed>
+struct glz::meta<renamed>
 {
-    using T = glaze_test::renamed;
+    using T = renamed;
     static constexpr auto value = object("renamed_value", &T::value);
 };
 
 TEST_CASE("glaze: reflected aggregates and glz::meta types are written as glaze writes them", "[glaze]")
 {
     const test_support::fixture f;
-    f.logger.info({"limits", glaze_test::limits{}, "renamed", glaze_test::renamed{}}, "ok");
+    f.logger.info({"limits", limits{}, "renamed", renamed{}}, "ok");
     CHECK(
         f.last() == R"({"logger":"t","level":"info","limits":{"soft":10,"hard":100,"names":["a","b"]},)"
                     R"("renamed":{"renamed_value":7},"message":"ok"})"
@@ -76,12 +84,12 @@ TEST_CASE("glaze: glz::generic is written as JSON", "[glaze]")
 
 TEST_CASE("glaze: types jspdlog writes keep jspdlog's form", "[glaze]")
 {
-    const std::vector<glaze_test::limits> list(1);
-    const std::map<std::string, glaze_test::renamed> map = {{"r", {}}};
-    const std::optional<glaze_test::renamed> empty;
-    const jspdlog::fields f{"own", glaze_test::own_form{}, "list", list, "map", map, "empty", empty};
+    const std::vector<limits> list(1);
+    const std::map<std::string, renamed> map = {{"r", {}}};
+    const std::optional<renamed> empty;
+    const jspdlog::fields f{"own", own_form{}, "list", list, "map", map, "empty", empty};
     CHECK(
-        f.to_json() == R"({"own":2,"list":[{"soft":10,"hard":100,"names":["a","b"]}],)"
+        f.to_json() == R"({"own":"own form","list":[{"soft":10,"hard":100,"names":["a","b"]}],)"
                        R"("map":{"r":{"renamed_value":7}},"empty":null})"
     );
 }
@@ -89,12 +97,13 @@ TEST_CASE("glaze: types jspdlog writes keep jspdlog's form", "[glaze]")
 TEST_CASE("glaze: invalid UTF-8 in the text glaze writes is replaced", "[glaze]")
 {
     const std::string u = "\xEF\xBF\xBD";
-    const jspdlog::fields f{
-        "t",
-        glaze_test::text{"\xC3\xA9 a\xFF"
-                         "b\xE2\x82"},
-        "valid",
-        glaze_test::text{"\xC3\xA9"}
-    };
-    CHECK(f.to_json() == "{\"t\":{\"value\":\"\xC3\xA9 a" + u + "b" + u + "\"},\"valid\":{\"value\":\"\xC3\xA9\"}}");
+    text invalid;
+    invalid.value = "\xC3\xA9 a\xFF"
+                    "b\xE2\x82";
+    text valid;
+    valid.value = "\xC3\xA9";
+    const jspdlog::fields f{"t", invalid, "valid", valid};
+    std::string expected = "{\"t\":{\"value\":\"\xC3\xA9 a";
+    expected.append(u).append("b").append(u).append("\"},\"valid\":{\"value\":\"\xC3\xA9\"}}");
+    CHECK(f.to_json() == expected);
 }

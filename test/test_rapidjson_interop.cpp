@@ -27,14 +27,14 @@ TEST_CASE("rapidjson: objects, arrays and scalars are written as JSON", "[rapidj
 {
     const test_support::fixture f;
     const auto object = parse(R"({"zebra":true,"limit":10,"note":"a \"quote\"\n"})");
-    const auto array = parse(R"([1,-2,2.5,"a",null,[],{}])");
+    const auto array = parse(R"([1,-2,2.5,"a",null,false,[],{}])");
     const auto numbers = parse(R"([18446744073709551615,-9223372036854775808,1e300])");
 
     f.logger.info({"object", object, "array", array, "numbers", numbers}, "ok");
     // A local, because MSVC mis-stringifies raw literals with backslashes inside assertion macros.
     const std::string expected =
         R"({"logger":"t","level":"info","object":{"zebra":true,"limit":10,"note":"a \"quote\"\n"},)"
-        R"("array":[1,-2,2.5,"a",null,[],{}],)"
+        R"("array":[1,-2,2.5,"a",null,false,[],{}],)"
         R"("numbers":[18446744073709551615,-9223372036854775808,1e+300],"message":"ok"})";
     CHECK(f.last() == expected);
 }
@@ -45,6 +45,11 @@ TEST_CASE("rapidjson: a value, a document and views of an object and an array", 
     const rapidjson::Value &a = d["a"];
     const jspdlog::fields f{"doc", d, "value", a, "object", a.GetObject(), "array", a["b"].GetArray()};
     CHECK(f.to_json() == R"({"doc":{"a":{"b":[1,2]}},"value":{"b":[1,2]},"object":{"b":[1,2]},"array":[1,2]})");
+
+    // The views of a value that is not const are other types.
+    auto mutable_doc = parse(R"({"b":[1,2]})");
+    const jspdlog::fields m{"object", mutable_doc.GetObject(), "array", mutable_doc["b"].GetArray()};
+    CHECK(m.to_json() == R"({"object":{"b":[1,2]},"array":[1,2]})");
 }
 
 TEST_CASE("rapidjson: values work in bound fields and containers", "[rapidjson]")
@@ -88,7 +93,9 @@ TEST_CASE("rapidjson: invalid UTF-8 in a string is replaced", "[rapidjson]")
     auto &allocator = d.GetAllocator();
     d.AddMember(rapidjson::Value(bad.c_str(), allocator), rapidjson::Value(bad.c_str(), allocator), allocator);
     const jspdlog::fields f{"d", d};
-    CHECK(f.to_json() == R"({"d":{"a)" + u + R"(b":"a)" + u + R"(b"}})");
+    std::string expected = R"({"d":{"a)";
+    expected.append(u).append(R"(b":"a)").append(u).append(R"(b"}})");
+    CHECK(f.to_json() == expected);
 }
 
 TEST_CASE("rapidjson: NaN and infinity are null", "[rapidjson]")

@@ -20,7 +20,10 @@ TEST_CASE("boost_json: objects, arrays and scalars are written as JSON", "[boost
     const boost::json::value object = boost::json::parse(R"({"zebra":true,"limit":10,"note":"a \"quote\"\n"})");
     const boost::json::value array = {1, -2, 2.5, "a", nullptr, boost::json::array{}, boost::json::object{}};
     const boost::json::value numbers = {
-        std::numeric_limits<std::uint64_t>::max(), std::numeric_limits<std::int64_t>::min(), 1.0, 1e300
+        std::numeric_limits<std::uint64_t>::max(),
+        std::numeric_limits<std::int64_t>::min(),
+        1.0,
+        1e300,
     };
 
     f.logger.info({"object", object, "array", array, "numbers", numbers}, "ok");
@@ -66,5 +69,7 @@ TEST_CASE("boost_json: invalid UTF-8 is replaced, and NaN and infinity are null"
     object["nan"] = std::numeric_limits<double>::quiet_NaN();
     object["inf"] = std::numeric_limits<double>::infinity();
     const jspdlog::fields f{"o", object};
-    CHECK(f.to_json() == R"({"o":{"a)" + u + R"(b":"a)" + u + R"(b","nan":null,"inf":null}})");
+    std::string expected = R"({"o":{"a)";
+    expected.append(u).append(R"(b":"a)").append(u).append(R"(b","nan":null,"inf":null}})");
+    CHECK(f.to_json() == expected);
 }

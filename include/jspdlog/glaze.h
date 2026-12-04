@@ -35,7 +35,7 @@
 
 #pragma once
 
-#if defined(_MSVC_LANG)
+#ifdef _MSVC_LANG
 #if _MSVC_LANG <= 202002L
 #error "jspdlog/glaze.h needs C++23, as glaze does"
 #endif

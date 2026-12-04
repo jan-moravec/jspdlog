@@ -11,6 +11,8 @@ OBJECTS=(
     "$BUILD_DIR/test/jspdlog_tests"
     -object "$BUILD_DIR/test/jspdlog_nlohmann_interop_test"
     -object "$BUILD_DIR/test/jspdlog_rapidjson_interop_test"
+    -object "$BUILD_DIR/test/jspdlog_boost_json_interop_test"
+    -object "$BUILD_DIR/test/jspdlog_glaze_interop_test"
     -object "$BUILD_DIR/test/jspdlog_error_handler_tests"
 )
 llvm-cov-23 export -format=lcov \
