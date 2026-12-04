@@ -48,7 +48,7 @@ inline void jspdlog_serialize(jspdlog::json_writer &w, const own_form & /*unused
 enum class color
 {
     red,
-    green
+    green,
 };
 
 inline std::string_view format_as(color c)
