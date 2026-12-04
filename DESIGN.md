@@ -34,12 +34,13 @@ jspdlog uses spdlog for sinks, levels and async logging, and adds the JSON encod
 Principles:
 
 1. **No macros required.** Every feature works through ordinary function calls, including the call site.
-1. **No global state.** jspdlog never uses spdlog's registry, default logger or global thread pool. Everything belongs
-   to a logger object that the application owns. The only exception is the payload token. It is chosen at random once
-   per run and never changes.
+1. **No spdlog global state.** jspdlog does not use spdlog's registry, default logger or global thread pool. The
+   payload token is a function-local static, initialized once per copy of the library.
 1. **Context is explicit.** Inner code receives a logger and creates a child with more fields.
-1. **Every line is valid JSON**, whatever is passed in. This includes messages that bypass jspdlog.
-1. **Nothing happens when a level is off.** The level check comes before any formatting or serialization.
+1. **Valid JSON output.** Messages that bypass jspdlog are escaped too. Raw JSON and custom serializers must supply
+   valid values.
+1. **Skip serialization when a level is off.** The level check comes first, except when spdlog v1 backtrace needs the
+   call. C++ still evaluates arguments before the call.
 1. **One core header, spdlog v1 and v2, C++17.** Anything that needs more goes into an optional header.
 1. **No JSON library dependency.** `raw_json` and serializers connect jspdlog to a JSON library.
 
@@ -76,7 +77,8 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 Some messages do not come from a `json_logger`. Examples are `spdlog_logger()->info(...)`, `SPDLOG_INFO`, third-party
 code and spdlog itself. Their text is not a valid payload, so the formatter escapes it whole into the message field.
-The line is still valid JSON, and a crafted message can never add fields.
+The line is still valid JSON. Recognizing a payload requires the formatter's token; raw payloads must not be exposed
+to untrusted parties.
 
 ## The payload
 
@@ -92,30 +94,29 @@ The payload is the text that a `json_logger` passes to spdlog:
 | message   | the rest         | the message as a quoted JSON string, or nothing for a line without a message |
 
 - The sizes are first written as zeros. Once the fields and the exception are written, the real sizes replace the
-  zeros. So the payload is built in one pass. Each part can be at most 4 GiB. A larger part throws `std::length_error`,
-  which goes to the error handler.
+  zeros. The payload is built in one pass. Each of those two sections can hold at most 2^32 - 1 bytes; a larger section
+  throws `std::length_error`, which goes to the error handler.
 - The exception section is not JSON. It holds two values per exception, outermost first, and at most eight causes
   (`MAX_EXCEPTION_DEPTH`). The formatter turns it into an object, using the exception keys of its own options. That is
   why the exception has its own section and is not a field. Each sink can name its members differently.
 - The message is escaped once, in the payload, however many sinks the logger has.
-- `detail::parse_payload` accepts a payload only if it matches the format exactly. It needs the token, a known version
-  byte, sizes that fit, fields that start with a comma, a well-formed exception section and a quoted message. Anything
-  else, including a damaged payload, is treated as foreign text and escaped into the message.
+- `detail::parse_payload` checks the token, version, section sizes, leading field comma, exception section and message
+  quotes. It is not a JSON validator. A payload that fails these checks is treated as foreign text and escaped into
+  the message.
 - Change `PAYLOAD_VERSION` whenever the layout changes. Some payloads have the form of a token and of the sizes, but a
   different version byte. They come from another jspdlog version, and debug builds report them.
 
 ## The token
 
 `detail::process_token()` creates the token once and keeps it in a function-local static. It seeds `std::mt19937_64`
-from `std::random_device`, the steady clock and the address of a local variable. So the token is different in every
-run, even when `random_device` is deterministic. Text from outside jspdlog is accepted as a payload only if it starts
-with the token, and outside code cannot know the token. That is also why the raw payload must never reach a place where
-untrusted parties can read it.
+from `std::random_device`, the steady clock and the address of a local variable. The latter two also vary the seed when
+`random_device` is deterministic, but uniqueness and secrecy are not guaranteed. Text from outside jspdlog is accepted
+as a payload only if it starts with the token. Do not expose raw payloads to untrusted parties.
 
 The static lives in an inline function. So every copy of the header that the linker does not merge has its own token.
 A Windows DLL has its own copy. So does a Linux or macOS shared library built with hidden visibility, `-Bsymbolic` or a
-version script. A formatter accepts fields only from payloads with its own token. So two such modules cannot exchange
-fields through a sink, and no module can be tricked into accepting another module's text.
+version script. A formatter accepts fields only from payloads with its own token. Two such modules therefore need to
+share a logger's token to exchange fields through a sink.
 
 For this reason the token travels with the logger. `json_logger` stores the token in its context, and the formatter
 that a `json_logger` constructor installs gets the same token. Copies, children and clones keep it. The README's rule
@@ -138,14 +139,16 @@ A `json_logger` is two shared pointers. One points to the `spdlog::logger`. The 
 `context_data`, which holds the bound fields and the token. Copying a logger copies the two pointers.
 
 `with()` creates a new `context_data`. It contains the parent's fields merged with the new ones, and the parent does
-not change. Because nothing that loggers share ever changes, loggers need no locks.
+not change. Bound contexts are immutable, though the underlying spdlog logger and its sinks have their own
+thread-safety requirements.
 
 `clone()` creates a new `spdlog::logger` with `spdlog::logger::clone`. It holds the new logger through an aliasing
 shared pointer, which also owns the original logger. So a clone keeps the worker thread of an async logger alive.
 
 A `fields` object serializes each value when it is inserted. All fields live in one `std::string`, and each field
-starts with its comma. A small index stores the offset, size and key size of each field. Building a set costs two
-allocations, however many fields it has. Adding the bound fields to a line is a single copy. A lookup scans the keys
+starts with its comma. A small index stores the offset, size and key size of each field. The variadic constructor
+reserves space for the index and estimates the text size, but large values can require additional allocations. Adding
+the bound fields to a line is a single copy. A lookup scans the keys
 one by one, which is faster than a map for the few keys a line usually has. Inserting a key that already exists
 replaces its value in place, so keys keep the order of their first insertion. If a value throws while it is being
 written, a guard removes the half-written field, so the object stays as it was.
@@ -202,7 +205,8 @@ Logging calls are `noexcept`, and a failure should lose as little as possible.
   catch and discard whatever comes out. spdlog v2 does not rethrow.
 
 `error_handler` never logs through spdlog, so a failing sink cannot make it call itself again. It uses its own
-`std::mutex`, not one of spdlog's, so a report never waits for spdlog. To write a report to a sink, it builds a payload
+`std::mutex` to serialize reports. A report sent to a sink also takes that sink's locks, so the report sink must not
+be a sink of the logger reporting the error. To write a report to a sink, it builds a payload
 with the process token and passes the sink a log message. The sink's formatter then writes the report with the sink's
 own options. To write a report to a stream, it formats the line with its own `json_formatter`. The error count is an
 atomic outside the mutex, so reading it never waits for a report.

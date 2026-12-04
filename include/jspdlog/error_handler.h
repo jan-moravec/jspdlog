@@ -153,8 +153,7 @@ public:
     }
 
 private:
-    /** @brief Serializes reports from several threads. It is not an spdlog mutex, so a report never waits for spdlog.
-     */
+    /** @brief Serializes reports from several threads independently of spdlog's error-handler mutex. */
     std::mutex mutex_;
     /** @brief Writes the line to a stream. */
     json_formatter formatter_;

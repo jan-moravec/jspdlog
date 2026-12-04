@@ -2,9 +2,9 @@
  * @file
  * @brief JSON-lines logging on top of spdlog, in a single header.
  *
- * A json_logger wraps an spdlog::logger so that every call made through it writes one JSON object per line, with typed
- * fields that the caller adds per call or binds to a child logger. It works with spdlog v1.x (1.12 or newer) and v2.x,
- * and keeps spdlog's sinks, levels and async support.
+ * A json_logger wraps an spdlog::logger and writes JSON objects with typed fields, one per line. The caller adds fields
+ * per call or binds them to a child logger. It works with spdlog v1.x (1.12 or newer) and v2.x, and keeps spdlog's
+ * sinks, levels and async support.
  *
  * @code
  * jspdlog::json_logger logger("app", std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
@@ -32,10 +32,10 @@
  *
  * The json_options belong to a sink, and only its json_formatter applies them. That is why the payload keeps the
  * exception of a call apart from the fields, and the formatter writes it under the exception keys of its options. So
- * every line that a json_formatter writes is one valid JSON object, whoever logged it. It is also valid UTF-8, because
- * invalid bytes in any string are replaced by U+FFFD. install_json_formatter gives the same guarantee to loggers and
- * sinks that jspdlog does not wrap. A sink that writes the raw payload instead of the formatted line shows the payload
- * protocol, which is not JSON.
+ * json_formatter writes valid JSON and UTF-8, replacing invalid bytes in escaped strings with U+FFFD. Raw JSON and
+ * custom serializers must supply valid values. install_json_formatter also formats lines from loggers that jspdlog
+ * does not wrap. A sink that writes the raw payload instead of the formatted line shows the payload protocol, which is
+ * not JSON.
  *
  * Logging calls are noexcept. A sink, flush or allocation error goes to the error handler of the spdlog::logger, and
  * the line is dropped. A value, exception or message that fails becomes a placeholder.
@@ -1154,8 +1154,8 @@ struct parsed_payload
 /**
  * @brief Splits a payload into its parts, or reports that it is not a payload of this process.
  *
- * Anything that does not match the protocol exactly is reported as foreign, so a damaged payload ends up escaped in the
- * message instead of breaking the line.
+ * The token, version, sizes and section boundaries are checked, but the field values are not validated as JSON.
+ * Payloads that fail these checks are escaped into the message as foreign text.
  */
 inline parsed_payload parse_payload(std::string_view p, const payload_token &token) noexcept
 {
@@ -1749,13 +1749,11 @@ private:
  *
  * A key is written exactly as it is given. So it must be valid UTF-8, with no quote, backslash or control character,
  * and the constructor and insert throw std::invalid_argument for any other key. Names that come from data belong in a
- * map value, whose keys are escaped. A braced list passed to a logging call cannot throw, so it escapes such a key
- * instead.
+ * map value, whose keys are escaped. A braced list passed to a logging call escapes such a key instead.
  *
  * Fields are meant to be small. A lookup scans the keys, which is faster than a map for the handful of keys a log line
- * carries. The serialized text of all fields lives in one string, so building a set costs two allocations however many
- * fields it has. A braced list passed to a logging call is not a fields object. It is serialized only when the line is
- * written.
+ * carries. The serialized text of all fields lives in one string, with a separate index. A braced list passed to a
+ * logging call is not a fields object. It is serialized only when the line is written.
  *
  * A field with a reserved key of the sink writes that key twice in the line. Examples are the message key, and the
  * error key in a line with the exception of an exception call. A call field whose key is already bound, or that a
@@ -3303,8 +3301,8 @@ inline void validate(const json_options &o)
  * A payload written by a json_logger is split into fields, the exception of an exception call and the message. The
  * exception becomes an object under exception.key of these options, after the fields, with the member names of these
  * options. So a line follows one set of options, however many loggers share the sink. Any other message is escaped
- * whole into the message field, so the line is valid JSON whoever logged it. A line longer than max_line_size is
- * written in short form, as json_options::max_line_size describes, and is valid JSON too.
+ * whole into the message field. Raw JSON and custom serializers must supply valid values. A line longer than
+ * max_line_size is written in short form, as json_options::max_line_size describes.
  *
  * Debug builds check through JSPDLOG_ASSERT that no key appears twice in a line. So no field may repeat another field,
  * one of the reserved_keys of these options, or the error key in a line with the exception of an exception call.
@@ -4642,7 +4640,8 @@ private:
  * exception.cause. A std::exception_ptr to something else is written with the type unknown and no message, and one that
  * holds nothing is written as null. The exception comes after the fields of the line, just before the message. The
  * exception key is a reserved key in such a line, so a field with that key writes it twice. Avoiding that is up to the
- * caller. The exception is written only when the line is, so a call at a disabled level computes nothing.
+ * caller. The exception is serialized only when the line is processed, though its argument expression is evaluated
+ * before the call.
  *
  * @code
  * try { connect(); }
@@ -4880,8 +4879,8 @@ public:
      */
     [[nodiscard]] bool should_log(level lvl) const noexcept { return logger_ != nullptr && logger_->should_log(lvl); }
     /**
-     * @brief Flushes every sink. On an async logger it only queues the request behind the waiting lines, and returns at
-     * once.
+     * @brief Flushes every sink. On an async logger it queues the request behind the waiting lines without waiting for
+     * the sinks to flush.
      *
      * It changes no setting, so unlike set_level and flush_on it is const, and code that only has a const json_logger
      * can call it.

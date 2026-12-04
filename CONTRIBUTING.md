@@ -61,8 +61,8 @@ cmake --workflow --preset release
 | `clang-coverage`   | `RelWithDebInfo` | Clang 23, source-based coverage.                           |
 | `bench`            | `Release`        | The benchmark program only, no tests or examples.          |
 
-Every configure preset has matching build, test and workflow presets. All presets treat warnings in the tests and
-examples as errors (`JSPDLOG_WARNINGS_AS_ERRORS=ON`).
+Every configure preset has a matching build preset. All except `bench` also have a test preset, and all except `bench`
+and `relwithdebinfo` have a workflow preset. All presets treat warnings in the tests and examples as errors (`JSPDLOG_WARNINGS_AS_ERRORS=ON`).
 
 ### Without presets
 
@@ -136,8 +136,9 @@ only; dependencies, tests and examples are filtered out.
 
 ## Fuzzing
 
-jspdlog promises that every line is one valid JSON object, whatever the input. The fuzz targets in
-[test/fuzz](test/fuzz) test that with inputs nobody writes by hand. There are six libFuzzer targets:
+For supported inputs, jspdlog formats each line as a valid JSON object. The fuzz targets in [test/fuzz](test/fuzz)
+test this with inputs nobody writes by hand. Raw JSON and custom serializers must supply valid values. There are six
+libFuzzer targets:
 
 | Target            | What it checks                                                                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

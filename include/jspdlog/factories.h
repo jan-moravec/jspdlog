@@ -336,8 +336,9 @@ struct owned_async_logger
  * pool or registry is used, so spdlog::shutdown does not affect the logger.
  *
  * Values and format arguments are serialized on the calling thread, so nothing captured by reference reaches the
- * worker. flush only queues a request behind the waiting lines, and returns at once. Throws std::invalid_argument if a
- * sink is null, if queue_size is 0 or above the limit of spdlog v2, or if the overflow policy is not available.
+ * worker. flush queues a request behind the waiting lines; it does not wait for the sinks to flush. Throws
+ * std::invalid_argument if a sink is null, if queue_size is 0 or above the limit of spdlog v2, or if the overflow
+ * policy is not available.
  *
  * @code
  * auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("app.log", 10 * 1024 * 1024, 5);
