@@ -89,11 +89,17 @@ jobs:
           clang-tidy-23 --version
           llvm-cov-23 --version
 
+      - name: Install Boost.JSON
+        # The tests of jspdlog/boost_json.h, which clang-tidy also needs to check the header.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-json-dev
+
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
 
       - name: Configure
-        run: cmake --preset "clang-$MODE"
+        run: cmake --preset "clang-$MODE" -DJSPDLOG_TEST_WITH_BOOST_JSON=ON -DJSPDLOG_TEST_WITH_GLAZE=ON
         env:
           MODE: ${{ matrix.mode }}
 
@@ -234,13 +240,15 @@ jobs:
           # so that the compiler install finds them preinstalled instead of downloading them.
           - {os: ubuntu-22.04, cc: gcc-11, cxx: g++-11, std: 17}
           - {os: ubuntu-22.04, cc: clang-15, cxx: clang++-15, std: 17}
-          - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20}
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 20}
+          # boost_json and glaze: also the tests of those headers. Boost comes from the distribution. glaze needs
+          # std::expected, which Clang 18 does not get from this libstdc++.
+          - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, boost_json: true, glaze: true}
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 20, boost_json: true}
           - {os: macos-latest, cc: clang, cxx: clang++, std: 17}
           - {os: macos-latest, cc: clang, cxx: clang++, std: 20}
           # MSVC comes from the developer environment; cc/cxx are labels for the job name.
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 17}
-          - {os: windows-latest, cc: msvc, cxx: msvc, std: 20}
+          - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, glaze: true}
           # The oldest supported spdlog release; the rows above use the default of CMakeLists.txt.
           - {os: ubuntu-22.04, cc: gcc-11, cxx: g++-11, std: 17, spdlog: v1.12.0}
           # spdlog v2 at SPDLOG_V2_COMMIT, on each platform.
@@ -262,6 +270,8 @@ jobs:
       SPDLOG_TAG: ${{ matrix.spdlog }}
       STD_FORMAT: ${{ matrix.std_format && 'ON' || '' }}
       PRESET: ${{ matrix.preset || 'release' }}
+      BOOST_JSON: ${{ matrix.boost_json && 'ON' || '' }}
+      GLAZE: ${{ matrix.glaze && 'ON' || '' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,7 +285,7 @@ jobs:
           CXX_PKG: ${{ matrix.cxx }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y "$CC_PKG" "${CXX_PKG/clang++/clang}"
+          sudo apt-get install -y "$CC_PKG" "${CXX_PKG/clang++/clang}" ${BOOST_JSON:+libboost-json-dev}
 
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
@@ -291,7 +301,8 @@ jobs:
         run: |
           if [ "$SPDLOG_TAG" = v2 ]; then SPDLOG_TAG="$SPDLOG_V2_COMMIT"; fi
           cmake --preset "$PRESET" -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG} \
-            ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON}
+            ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON} ${GLAZE:+-DJSPDLOG_TEST_WITH_GLAZE=ON} \
+            ${BOOST_JSON:+-DJSPDLOG_TEST_WITH_BOOST_JSON=ON}
 
       - name: Build
         run: cmake --build --preset "$PRESET"

@@ -99,7 +99,7 @@ gets lost when work moves to another thread or a coroutine. A logger that you pa
   Logging or Datadog. Long lines can be shortened to fit a size limit, subject to a minimum for required fields.
 - **Logging never throws.** Logging calls are `noexcept`, so you can log in destructors and `catch` blocks.
 - **One header.** The core needs only spdlog, v1.x (1.12 or newer) or v2.x. Small optional headers add factories,
-  presets, macros, trace context, test helpers and nlohmann/json support.
+  presets, macros, trace context, test helpers and support for nlohmann/json, RapidJSON, Boost.JSON and glaze.
 
 ## Quick start
 
@@ -167,6 +167,9 @@ one feature:
 | [`jspdlog/testing.h`](include/jspdlog/testing.h)             | A sink that [keeps lines for tests](#testing-your-logging)       | spdlog's `base_sink`                           |
 | [`jspdlog/trace.h`](include/jspdlog/trace.h)                 | W3C [trace context](#trace-context) as fields                    | nothing                                        |
 | [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)           | `nlohmann::json` as a [field value](#json-libraries)             | nlohmann/json 3.10 or newer, which you provide |
+| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](#json-libraries)           | RapidJSON, which you provide                   |
+| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](#json-libraries)         | Boost.JSON 1.75 or newer, which you provide    |
+| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](#json-libraries)       | glaze and C++23, which you provide             |
 
 Choose one way to add jspdlog to your project:
 
@@ -848,16 +851,51 @@ logger.info({"items", items}, "loaded {} items", items.size());
 
 Example: [06_nlohmann_raw_json.cpp](example/06_nlohmann_raw_json.cpp).
 
-**Glaze** needs only a serializer, and no jspdlog header. The serializer below is for glaze 9.1 and C++23. It writes
-every type that glaze can reflect or that has `glz::meta`. As with `raw_json`, the text is not checked.
+**RapidJSON.** With [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h), a `rapidjson::Value`, a `rapidjson::Document`
+and the views that `GetObject()` and `GetArray()` return work as values. Only the UTF-8 encoding is supported. Members
+keep their order, also when a name repeats.
 
 ```cpp
-template <typename T>
-struct jspdlog::serializer<T, std::enable_if_t<glz::reflectable<T> || glz::glaze_t<T>>>
-{
-    static void write(jspdlog::json_writer &w, const T &v) { w.raw(glz::write_json(v).value_or("null")); }
-};
+#include <jspdlog/rapidjson.h>
+
+rapidjson::Document config;
+config.Parse(text);
+logger.info({"config", config}, "loaded");
 ```
+
+**Boost.JSON.** With [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h), `boost::json::value`, `object`, `array` and
+`string` work as values. The header needs only the headers of Boost.JSON 1.75 or newer.
+
+```cpp
+#include <jspdlog/boost_json.h>
+
+const boost::json::value config = boost::json::parse(text);
+logger.info({"config", config}, "loaded");
+```
+
+Both headers write the value part by part through `json_writer`. So the strings are escaped and checked as jspdlog's own
+are, integers stay integers, and NaN and infinity are written as `null`.
+
+**glaze.** With [`jspdlog/glaze.h`](include/jspdlog/glaze.h), every type that glaze can reflect or that has `glz::meta`
+works as a value, and so does `glz::generic`. The header needs C++23, as glaze does, and is tested with glaze 9.1. It
+writes the value with `glz::write_json`, so it looks as glaze writes it, and replaces invalid UTF-8 in that text. Types
+that jspdlog already writes, such as standard containers, enums or types with a `jspdlog_serialize` function, keep
+jspdlog's form. An enum with `glz::meta` is still written by glaze when it is a member of a type that glaze writes.
+
+```cpp
+#include <jspdlog/glaze.h>
+
+struct limits
+{
+    int soft = 10;
+    int hard = 100;
+};
+
+logger.info({"limits", limits{}}, "loaded");
+// ...,"limits":{"soft":10,"hard":100},"message":"loaded"}
+```
+
+Include each of these headers in every source file that logs the values of its library.
 
 ## Errors and the error handler
 
@@ -1224,6 +1262,9 @@ in namespace `jspdlog`.
 | `presets::ecs_trace_fields`, `gcp_trace_fields`, `datadog_trace_fields`                                               | `trace.h`         | Trace context under a schema's names                             | [Trace context](#trace-context)                     |
 | `testing::capture_sink`, `make_capture_logger`, `stable_options`, `capture`                                           | `testing.h`       | Keep lines for tests                                             | [Testing](#testing-your-logging)                    |
 | `serializer<nlohmann::basic_json>`                                                                                    | `nlohmann.h`      | nlohmann/json values                                             | [JSON libraries](#json-libraries)                   |
+| `serializer<rapidjson::GenericValue>`                                                                                 | `rapidjson.h`     | RapidJSON values                                                 | [JSON libraries](#json-libraries)                   |
+| `serializer<boost::json::value>`                                                                                      | `boost_json.h`    | Boost.JSON values                                                | [JSON libraries](#json-libraries)                   |
+| `serializer` for glaze types                                                                                          | `glaze.h`         | Types that glaze writes                                          | [JSON libraries](#json-libraries)                   |
 
 ## Versioning
 

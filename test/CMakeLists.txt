@@ -3,6 +3,10 @@ include(FetchContent)
 # Declared here (rather than in the top-level CMakeLists) so the default
 # tracks the current value of JSPDLOG_BUILD_TESTS even across reconfigures.
 option(JSPDLOG_TEST_WITH_NLOHMANN "Build the tests that need nlohmann/json: interop and fuzz replay (fetches it)" ON)
+option(JSPDLOG_TEST_WITH_RAPIDJSON "Build the tests of jspdlog/rapidjson.h (fetches RapidJSON)" ON)
+# Off by default: Boost is a large download when it is not installed, and glaze needs a C++23 compiler.
+option(JSPDLOG_TEST_WITH_BOOST_JSON "Build the tests of jspdlog/boost_json.h (finds Boost, or fetches it)" OFF)
+option(JSPDLOG_TEST_WITH_GLAZE "Build the tests of jspdlog/glaze.h (fetches glaze, needs C++23)" OFF)
 
 find_package(Catch2 3 CONFIG QUIET)
 if(NOT Catch2_FOUND)
@@ -214,6 +218,85 @@ if(JSPDLOG_TEST_WITH_NLOHMANN)
     )
     jspdlog_set_warnings(jspdlog_nlohmann_interop_test)
     catch_discover_tests(jspdlog_nlohmann_interop_test)
+endif()
+
+# The other JSON library headers, each in its own executable with a unit that includes only the header.
+# Files extracted from a downloaded archive get the time of the extraction, so a new archive rebuilds what uses them.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+if(JSPDLOG_TEST_WITH_RAPIDJSON)
+    find_package(RapidJSON CONFIG QUIET)
+    add_library(jspdlog_test_rapidjson INTERFACE)
+    if(TARGET rapidjson)
+        target_link_libraries(jspdlog_test_rapidjson INTERFACE rapidjson)
+    elseif(RapidJSON_FOUND)
+        target_include_directories(jspdlog_test_rapidjson SYSTEM INTERFACE ${RAPIDJSON_INCLUDE_DIRS})
+    else()
+        # The last release, 1.1.0, is from 2016 and warns on current compilers, so a commit of master is fetched. Its
+        # CMakeLists.txt builds tests and documentation; the headers are all that is needed, so it is not added.
+        FetchContent_Declare(
+            rapidjson
+            URL https://github.com/Tencent/rapidjson/archive/297637bc0a0f00dc504dbc1a47ebdaa577f8ae19.tar.gz
+            URL_HASH SHA256=104f57d1512da80740a3eca7d7b2acee7f749d79dbf15328ad1869c5c962011b
+            SOURCE_SUBDIR no-cmake
+        )
+        FetchContent_MakeAvailable(rapidjson)
+        target_include_directories(jspdlog_test_rapidjson SYSTEM INTERFACE ${rapidjson_SOURCE_DIR}/include)
+    endif()
+    add_executable(jspdlog_rapidjson_interop_test test_rapidjson_interop.cpp rapidjson.cpp)
+    target_link_libraries(
+        jspdlog_rapidjson_interop_test
+        PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain jspdlog_test_rapidjson
+    )
+    jspdlog_set_warnings(jspdlog_rapidjson_interop_test)
+    catch_discover_tests(jspdlog_rapidjson_interop_test)
+endif()
+
+if(JSPDLOG_TEST_WITH_BOOST_JSON)
+    find_package(Boost 1.75 CONFIG QUIET COMPONENTS json)
+    if(NOT TARGET Boost::json)
+        # The release archive for CMake, of which only Boost.JSON and the libraries it needs are configured.
+        set(BOOST_INCLUDE_LIBRARIES json)
+        set(BOOST_ENABLE_CMAKE ON)
+        FetchContent_Declare(
+            Boost
+            URL https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-cmake.tar.xz
+            URL_HASH SHA256=9bed76128d4e46755dbe818487788c6fceb6f72b378f4daa49b7e1e600d9088d
+            ${JSPDLOG_FETCH_SYSTEM}
+        )
+        FetchContent_MakeAvailable(Boost)
+    endif()
+    add_executable(jspdlog_boost_json_interop_test test_boost_json_interop.cpp boost_json.cpp)
+    target_link_libraries(jspdlog_boost_json_interop_test PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain Boost::json)
+    jspdlog_set_warnings(jspdlog_boost_json_interop_test)
+    catch_discover_tests(jspdlog_boost_json_interop_test)
+endif()
+
+if(JSPDLOG_TEST_WITH_GLAZE)
+    find_package(glaze CONFIG QUIET)
+    add_library(jspdlog_test_glaze INTERFACE)
+    if(TARGET glaze::glaze)
+        target_link_libraries(jspdlog_test_glaze INTERFACE glaze::glaze)
+    else()
+        # glaze's CMakeLists.txt needs CMake 3.31. The headers are all that is needed, so it is not added, and the
+        # target below sets the include path and the MSVC conformance flags that glaze's target would.
+        FetchContent_Declare(
+            glaze
+            GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+            GIT_TAG v9.1.0
+            GIT_SHALLOW TRUE
+            SOURCE_SUBDIR no-cmake
+        )
+        FetchContent_MakeAvailable(glaze)
+        target_include_directories(jspdlog_test_glaze SYSTEM INTERFACE ${glaze_SOURCE_DIR}/include)
+        target_compile_options(jspdlog_test_glaze INTERFACE "$<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor;/Zc:lambda>")
+    endif()
+    add_executable(jspdlog_glaze_interop_test test_glaze_interop.cpp glaze.cpp)
+    target_link_libraries(jspdlog_glaze_interop_test PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain jspdlog_test_glaze)
+    target_compile_features(jspdlog_glaze_interop_test PRIVATE cxx_std_23)
+    jspdlog_set_warnings(jspdlog_glaze_interop_test)
+    catch_discover_tests(jspdlog_glaze_interop_test)
 endif()
 
 # install_smoke is a separate standalone project (see install_smoke/CMakeLists.txt)

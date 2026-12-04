@@ -28,8 +28,9 @@ This is the developer reference for jspdlog: building, testing, code style, pull
 - CMake 3.25 or newer for the [presets](CMakePresets.json); the minimum to build at all is 3.16.
 - Ninja, used by every preset. On Windows, run `.\scripts\Enter-DevShell.ps1` in the PowerShell session first, so Ninja
   finds the MSVC compiler.
-- An internet connection on the first configure: spdlog, Catch2 and nlohmann/json are fetched with `FetchContent` unless
-  an installed package is found. spdlog defaults to v1.17.0; pass another tag from 1.12 on, or the v2 commit that
+- An internet connection on the first configure: spdlog, Catch2, nlohmann/json and RapidJSON are fetched with
+  `FetchContent` unless an installed package is found. Boost and glaze are fetched only for the options that test them.
+  spdlog defaults to v1.17.0; pass another tag from 1.12 on, or the v2 commit that
   [spdlog v2](#spdlog-v2) names, with `-DJSPDLOG_SPDLOG_GIT_TAG=...`.
 - For the checks: Python 3.10+ and `pip install pre-commit==4.7.0`, the version CI uses.
 
@@ -82,16 +83,19 @@ With the Visual Studio generator, add `-G "Visual Studio 17 2022" -A x64` to the
 `JSPDLOG_BUILD_TESTS`, `JSPDLOG_BUILD_EXAMPLES` and `JSPDLOG_INSTALL` default to `ON` only when jspdlog is the top-level
 project, so an embedding project gets a quiet build.
 
-| Option                       | Description                                                                               |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `JSPDLOG_BUILD_TESTS`        | Build the Catch2 tests.                                                                   |
-| `JSPDLOG_BUILD_EXAMPLES`     | Build the programs under `example/`.                                                      |
-| `JSPDLOG_INSTALL`            | Generate install rules for the headers and the CMake package.                             |
-| `JSPDLOG_TEST_WITH_NLOHMANN` | Build the tests that need nlohmann/json: interop and fuzz replay. Default `ON`.           |
-| `JSPDLOG_BUILD_FUZZERS`      | Build the libFuzzer targets (Clang only). Default `OFF`; the `clang-fuzz` preset sets it. |
-| `JSPDLOG_BUILD_BENCH`        | Build the benchmark program. Default `OFF`; the `bench` preset sets it.                   |
-| `JSPDLOG_WARNINGS_AS_ERRORS` | Treat warnings in the tests and examples as errors. Default `OFF`; presets set it.        |
-| `JSPDLOG_SPDLOG_GIT_TAG`     | spdlog tag or commit to fetch when no installed spdlog is found.                          |
+| Option                         | Description                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `JSPDLOG_BUILD_TESTS`          | Build the Catch2 tests.                                                                                            |
+| `JSPDLOG_BUILD_EXAMPLES`       | Build the programs under `example/`.                                                                               |
+| `JSPDLOG_INSTALL`              | Generate install rules for the headers and the CMake package.                                                      |
+| `JSPDLOG_TEST_WITH_NLOHMANN`   | Build the tests that need nlohmann/json: interop and fuzz replay. Default `ON`.                                    |
+| `JSPDLOG_TEST_WITH_RAPIDJSON`  | Build the tests of `jspdlog/rapidjson.h`. Default `ON`.                                                            |
+| `JSPDLOG_TEST_WITH_BOOST_JSON` | Build the tests of `jspdlog/boost_json.h`. Default `OFF`: without an installed Boost, it fetches a 100 MB archive. |
+| `JSPDLOG_TEST_WITH_GLAZE`      | Build the tests of `jspdlog/glaze.h`. Default `OFF`, because glaze needs a C++23 compiler.                         |
+| `JSPDLOG_BUILD_FUZZERS`        | Build the libFuzzer targets (Clang only). Default `OFF`; the `clang-fuzz` preset sets it.                          |
+| `JSPDLOG_BUILD_BENCH`          | Build the benchmark program. Default `OFF`; the `bench` preset sets it.                                            |
+| `JSPDLOG_WARNINGS_AS_ERRORS`   | Treat warnings in the tests and examples as errors. Default `OFF`; presets set it.                                 |
+| `JSPDLOG_SPDLOG_GIT_TAG`       | spdlog tag or commit to fetch when no installed spdlog is found.                                                   |
 
 The tests and examples compile with a strict warning set ([cmake/CompilerWarnings.cmake](cmake/CompilerWarnings.cmake)):
 `/W4 /permissive-` on MSVC, and `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast` and
@@ -314,7 +318,7 @@ Once a registry has merged the package, add its install instructions to the READ
 - **One JSON object per line.** `json_formatter` renders every line; a sink without it shows the payload protocol.
 - **No new runtime dependencies.** spdlog, and {fmt} through it, is the only one of the core header. What needs more
   goes into an optional header next to it: `jspdlog/nlohmann.h` includes nlohmann/json, which the build fetches only
-  for the tests and examples.
+  for the tests and examples. `jspdlog/rapidjson.h`, `jspdlog/boost_json.h` and `jspdlog/glaze.h` work the same way.
 
 Run every hook locally before pushing:
 
