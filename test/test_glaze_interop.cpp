@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // MSVC cannot reflect the members of a type with internal linkage, so these types are in a named namespace.
@@ -43,6 +44,24 @@ inline void jspdlog_serialize(jspdlog::json_writer &w, const own_form & /*unused
     w.raw(R"("own form")");
 }
 
+// An enum that glaze writes by name through its glz::meta, and jspdlog through format_as.
+enum class color
+{
+    red,
+    green
+};
+
+inline std::string_view format_as(color c)
+{
+    return c == color::red ? "RED" : "GREEN";
+}
+
+// A member of a type that glaze writes is written by glaze.
+struct paint
+{
+    color shade = color::green;
+};
+
 // A string that is not valid UTF-8.
 struct text
 {
@@ -51,8 +70,10 @@ struct text
 } // namespace glaze_test
 // NOLINTEND(misc-use-internal-linkage)
 
+using glaze_test::color;
 using glaze_test::limits;
 using glaze_test::own_form;
+using glaze_test::paint;
 using glaze_test::renamed;
 using glaze_test::text;
 
@@ -62,6 +83,13 @@ struct glz::meta<renamed>
     // glaze looks up these names.
     using T = renamed;                                                // NOLINT(readability-identifier-naming)
     static constexpr auto value = object("renamed_value", &T::value); // NOLINT(readability-identifier-naming)
+};
+
+template <>
+struct glz::meta<color>
+{
+    using enum color;
+    static constexpr auto value = enumerate(red, green); // NOLINT(readability-identifier-naming)
 };
 
 TEST_CASE("glaze: reflected aggregates and glz::meta types are written as glaze writes them", "[glaze]")
@@ -88,10 +116,12 @@ TEST_CASE("glaze: types jspdlog writes keep jspdlog's form", "[glaze]")
     const std::vector<limits> list(1);
     const std::map<std::string, renamed> map = {{"r", {}}};
     const std::optional<renamed> empty;
-    const jspdlog::fields f{"own", own_form{}, "list", list, "map", map, "empty", empty};
+    const jspdlog::fields f{
+        "own", own_form{}, "list", list, "map", map, "empty", empty, "color", color::green, "paint", paint{}
+    };
     CHECK(
         f.to_json() == R"({"own":"own form","list":[{"soft":10,"hard":100,"names":["a","b"]}],)"
-                       R"("map":{"r":{"renamed_value":7}},"empty":null})"
+                       R"("map":{"r":{"renamed_value":7}},"empty":null,"color":"GREEN","paint":{"shade":"green"}})"
     );
 }
 

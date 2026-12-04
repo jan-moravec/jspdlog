@@ -11,7 +11,8 @@
  * glaze needs C++23, and so does this header. It is tested with glaze 9.1.
  *
  * Types that jspdlog already writes keep jspdlog's form: standard containers, strings, optionals, variants, tuples,
- * durations, time points, paths, exceptions and your own types with a jspdlog_serialize function. A type that has a
+ * durations, time points, paths, exceptions, enums and your own types with a jspdlog_serialize function. An enum with
+ * glz::meta is written by jspdlog on its own, and by glaze as a member of a type glaze writes. A type that has a
  * jspdlog::serializer specialization of its own must not also match this one, or the two are ambiguous.
  *
  * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
@@ -61,9 +62,10 @@ namespace jspdlog::detail
  */
 template <typename T>
 inline constexpr bool is_glaze_value_v =
-    (glz::reflectable<T> || glz::glaze_t<T>) && !has_adl_serialize_v<T> && !std::is_base_of_v<std::exception, T> &&
-    !std::is_convertible_v<const T &, std::string_view> && !is_optional_v<T> && !is_variant_v<T> && !is_duration_v<T> &&
-    !is_time_point_v<T> && !is_path_v<T> && !is_tuple_like_v<T> && !is_string_keyed_map_v<T> && !is_range_v<T>;
+    (glz::reflectable<T> || glz::glaze_t<T>) && !std::is_enum_v<T> && !has_adl_serialize_v<T> &&
+    !std::is_base_of_v<std::exception, T> && !std::is_convertible_v<const T &, std::string_view> && !is_optional_v<T> &&
+    !is_variant_v<T> && !is_duration_v<T> && !is_time_point_v<T> && !is_path_v<T> && !is_tuple_like_v<T> &&
+    !is_string_keyed_map_v<T> && !is_range_v<T>;
 
 /**
  * @brief Replaces each maximal invalid UTF-8 subsequence of JSON text with U+FFFD. Bytes of 0x80 or more appear only

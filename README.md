@@ -879,8 +879,8 @@ are, integers stay integers, and NaN and infinity are written as `null`.
 **glaze.** With [`jspdlog/glaze.h`](include/jspdlog/glaze.h), every type that glaze can reflect or that has `glz::meta`
 works as a value, and so does `glz::generic`. The header needs C++23, as glaze does, and is tested with glaze 9.1. It
 writes the value with `glz::write_json`, so it looks as glaze writes it, and replaces invalid UTF-8 in that text. Types
-that jspdlog already writes, such as standard containers or types with a `jspdlog_serialize` function, keep jspdlog's
-form.
+that jspdlog already writes, such as standard containers, enums or types with a `jspdlog_serialize` function, keep
+jspdlog's form. An enum with `glz::meta` is still written by glaze when it is a member of a type that glaze writes.
 
 ```cpp
 #include <jspdlog/glaze.h>
