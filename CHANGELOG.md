@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
 ### Changed
 
 - Reorganized the README around common tasks, added requirements and a table of contents, and consolidated the guidance
@@ -177,4 +179,5 @@ First tagged version.
 [0.6.1]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.6.1
 [0.7.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.7.0
 [0.8.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.8.0
-[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.8.0...HEAD
+[0.9.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.9.0
+[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.9.0...HEAD

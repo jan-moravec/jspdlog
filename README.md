@@ -18,9 +18,8 @@ logger.info({"user_id", 42}, "hello {}", "world");
 {"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"user_id":42,"message":"hello world"}
 ```
 
-The latest release is 0.8.0. This README describes the current development version, which includes unreleased API
-changes; see the [0.8.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.8.0#readme) when using that release.
-Until 1.0, a release may change the API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog
+The latest release is 0.9.0. This README follows the main branch. For a release, read the README at its tag, such as
+the [0.9.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.9.0#readme). Until 1.0, a release may change the API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog
 follows [semantic versioning](#versioning).
 
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=2 --minlevel=2 -->
@@ -108,13 +107,13 @@ Add jspdlog to a CMake project:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.8.0)
+FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.9.0)
 FetchContent_MakeAvailable(jspdlog)
 target_link_libraries(my_app PRIVATE jspdlog::jspdlog)
 ```
 
-This pins the latest release. To use the unreleased APIs described below, add a checkout of the current development
-version instead, for example with `add_subdirectory`.
+This pins the latest release. To use changes that are not released yet, add a checkout of the main branch instead, for
+example with `add_subdirectory`.
 
 Create a logger and log:
 
