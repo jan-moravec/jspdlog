@@ -59,8 +59,9 @@ using glaze_test::text;
 template <>
 struct glz::meta<renamed>
 {
-    using T = renamed;
-    static constexpr auto value = object("renamed_value", &T::value);
+    // glaze looks up these names.
+    using T = renamed;                                                // NOLINT(readability-identifier-naming)
+    static constexpr auto value = object("renamed_value", &T::value); // NOLINT(readability-identifier-naming)
 };
 
 TEST_CASE("glaze: reflected aggregates and glz::meta types are written as glaze writes them", "[glaze]")

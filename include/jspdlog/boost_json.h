@@ -49,6 +49,7 @@ template <>
 struct jspdlog::serializer<boost::json::array>
 {
     /** @brief Writes the elements in order. */
+    // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::array &a)
     {
         w.begin_array();
@@ -65,6 +66,7 @@ template <>
 struct jspdlog::serializer<boost::json::object>
 {
     /** @brief Writes the members in order. */
+    // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::object &o)
     {
         w.begin_object();
@@ -83,6 +85,7 @@ template <>
 struct jspdlog::serializer<boost::json::value>
 {
     /** @brief Writes the value. Integers stay integers, and a double that is NaN or infinite is null. */
+    // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::value &v)
     {
         switch (v.kind())
