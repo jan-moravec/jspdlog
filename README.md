@@ -54,13 +54,17 @@ follows [semantic versioning](#versioning).
 
 ## Why jspdlog
 
-spdlog writes text lines and has no JSON output. You can set a pattern that looks like JSON, such as
-`{"message":"%v"}`, but spdlog does not escape the message. A double quote or a line break in a message breaks the
-line, and every value ends up as text inside the message.
+A plain text log line is written for people. To search it, a log tool needs a parser for each format, and the parser
+breaks when the text changes. A structured line is a JSON object with named fields, so tools read it as it is:
 
-jspdlog writes real JSON on top of spdlog. Its main idea is that context belongs to a logger object. When you handle a
-request, bind the request ID to a child logger and pass that logger on. Every line written through it, in any function
-and on any thread, carries the request ID:
+- **Search by field.** Filter on `user_id = 42` or `status >= 500` instead of matching text.
+- **Typed values.** Numbers stay numbers, so you can sum, average and chart them.
+- **Correlation.** A shared field, such as a request ID or a trace ID, joins the lines of one request across functions,
+  threads and services.
+- **No parsing rules.** Elasticsearch, Google Cloud Logging, Datadog and CloudWatch read JSON lines directly.
+
+With jspdlog you bind the context once. When you handle a request, bind the request ID to a child logger and pass that
+logger on. Every line written through it, in any function and on any thread, carries the request ID:
 
 ```cpp
 void handle(const jspdlog::json_logger &logger, const request &req)
@@ -71,12 +75,20 @@ void handle(const jspdlog::json_logger &logger, const request &req)
 }
 ```
 
-To find everything that happened to one request, filter on `request_id`. Other C++ loggers handle context differently.
-spdlog has no fields at all. Quill writes JSON, but it takes field names from placeholders in the message and keeps
+To find everything that happened to one request, filter on `request_id`.
+
+### Why not plain spdlog
+
+spdlog writes text lines and has no JSON output. You can set a pattern that looks like JSON, such as
+`{"message":"%v"}`, but spdlog does not escape the message. A double quote or a line break in a message breaks the
+line, and every value ends up as text inside the message.
+
+jspdlog writes real JSON on top of spdlog, and context belongs to a logger object that you pass on. Other C++ loggers
+handle context differently. Quill writes JSON, but it takes field names from placeholders in the message and keeps
 context in thread-local storage. Boost.Log attaches context as attributes of a scope or a thread. Thread-local context
 gets lost when work moves to another thread or a coroutine. A logger that you pass along keeps it.
 
-What else you get:
+### What else you get
 
 - **JSON and UTF-8 output.** The formatter escapes messages from both jspdlog and other code using the same sinks.
   Custom serializers and raw JSON must also produce valid output; see [Guarantees and limits](#guarantees-and-limits).
