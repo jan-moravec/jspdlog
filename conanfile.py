@@ -14,7 +14,7 @@ required_conan_version = ">=2.0"
 
 class JspdlogConan(ConanFile):
     name = "jspdlog"
-    version = "0.8.0"
+    version = "0.9.0"
     license = "MIT"
     url = "https://github.com/jan-moravec/jspdlog"
     homepage = "https://github.com/jan-moravec/jspdlog"
