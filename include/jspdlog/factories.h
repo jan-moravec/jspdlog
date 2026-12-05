@@ -386,7 +386,7 @@ struct owned_async_logger
     return logger;
 #else
     const auto policy = detail::to_spdlog_policy<spdlog::async_overflow_policy>(async.overflow);
-    auto owner = std::make_shared<detail::owned_async_logger>();
+    const auto owner = std::make_shared<detail::owned_async_logger>();
     owner->pool = std::make_shared<spdlog::details::thread_pool>(async.queue_size, std::size_t{1});
     owner->logger =
         std::make_shared<spdlog::async_logger>(std::move(name), sinks.begin(), sinks.end(), owner->pool, policy);

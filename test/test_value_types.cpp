@@ -798,6 +798,7 @@ struct chain
     const chain *next = nullptr;
 };
 
+// NOLINTNEXTLINE(misc-no-recursion): the recursion is what the test needs
 void jspdlog_serialize(jspdlog::json_writer &w, const chain &c)
 {
     w.begin_array();
@@ -844,19 +845,19 @@ TEST_CASE("value types: nesting is limited to json_writer::MAX_DEPTH", "[value_t
 
 TEST_CASE("value types: format strings need a field for each argument", "[value_types]")
 {
-    constexpr auto uses_all = [](std::string_view format, std::size_t arg_count) {
+    constexpr auto USES_ALL = [](std::string_view format, std::size_t arg_count) {
         return jspdlog::detail::uses_all_arguments(format.data(), format.size(), arg_count);
     };
-    static_assert(uses_all("{} and {:>4}", 2));
-    static_assert(uses_all("{:{}.{}f}", 3));
-    static_assert(uses_all("{0} {0}", 2));
-    static_assert(uses_all("{name}", 2));
-    static_assert(uses_all("{{}} {}", 1));
-    static_assert(uses_all("{{{}}}", 1));
-    static_assert(!uses_all("user_id", 1));
-    static_assert(!uses_all("", 1));
-    static_assert(!uses_all("{{}}", 1));
-    static_assert(!uses_all("failed for {}", 2));
+    static_assert(USES_ALL("{} and {:>4}", 2));
+    static_assert(USES_ALL("{:{}.{}f}", 3));
+    static_assert(USES_ALL("{0} {0}", 2));
+    static_assert(USES_ALL("{name}", 2));
+    static_assert(USES_ALL("{{}} {}", 1));
+    static_assert(USES_ALL("{{{}}}", 1));
+    static_assert(!USES_ALL("user_id", 1));
+    static_assert(!USES_ALL("", 1));
+    static_assert(!USES_ALL("{{}}", 1));
+    static_assert(!USES_ALL("failed for {}", 2));
 
     const test_support::fixture f;
     f.logger.info("{{{0}}} {1} {0}", 1, 2);

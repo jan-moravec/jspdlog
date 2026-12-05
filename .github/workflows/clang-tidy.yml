@@ -39,13 +39,17 @@ jobs:
         uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
 
       - name: Configure
-        # The coverage preset, for its compile database. Nothing needs to be built.
+        # The coverage preset, for its compile database. Nothing needs to be built. The glaze tests are left out:
+        # their C++23 unit makes clang-tidy ask for newer features than the C++17 headers can use.
         run: >-
-          cmake --preset clang-coverage -DJSPDLOG_TEST_WITH_BOOST_JSON=ON -DJSPDLOG_TEST_WITH_GLAZE=ON
+          cmake --preset clang-coverage -DJSPDLOG_TEST_WITH_BOOST_JSON=ON
           -DJSPDLOG_BUILD_BENCH=ON
 
       - name: Run clang-tidy
         # The sources of this repository only, not those of the fetched dependencies. compile_fail must not compile.
+        # The disabled checks report inside Catch2, RapidJSON and spdlog, which the header filter does not hide.
         run: >-
           run-clang-tidy-23 -p build/clang-coverage -quiet -warnings-as-errors='*'
+          -header-filter="^$PWD/(include|bench|example|test)/"
+          -checks='-clang-analyzer-optin.core.EnumCastOutOfRange,-clang-analyzer-security.ArrayBound,-portability-template-virtual-member-function'
           "^$PWD/(bench|example|test/(?!compile_fail))"

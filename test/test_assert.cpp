@@ -13,14 +13,7 @@ std::vector<std::string> &failures()
 }
 } // namespace
 
-#define JSPDLOG_ASSERT(cond, msg)                                                                                      \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(cond))                                                                                                   \
-        {                                                                                                              \
-            failures().emplace_back(msg);                                                                              \
-        }                                                                                                              \
-    } while (false)
+#define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : void(failures().emplace_back(msg)))
 
 #include <jspdlog/jspdlog.h>
 
@@ -36,7 +29,7 @@ TEST_CASE("assert: field keys that clash with header keys are reported", "[asser
     auto opts = test_support::deterministic_options();
     opts.source.enabled = true;
     opts.source.key = "src";
-    fixture f("t", opts);
+    const fixture f("t", opts);
 
     SECTION("clean keys")
     {

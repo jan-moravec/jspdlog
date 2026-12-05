@@ -59,7 +59,8 @@ void write_rapidjson_string(json_writer &w, const Value &s)
 
 /** @brief Writes the members of a RapidJSON object in their order, from the begin and end of its member iterators. */
 template <typename It>
-void write_rapidjson_members(json_writer &w, It first, It last)
+// NOLINTNEXTLINE(misc-no-recursion): nested values recurse, and json_writer limits their depth
+void write_rapidjson_members(json_writer &w, It first, const It &last)
 {
     w.begin_object();
     for (; first != last; ++first)
@@ -76,6 +77,7 @@ template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<jspdlog::detail::is_rapidjson_utf8_value_v<T>>>
 {
     /** @brief Writes each part of the value. An object keeps its member order. */
+    // NOLINTNEXTLINE(misc-no-recursion): nested values recurse, and json_writer limits their depth
     static void write(json_writer &w, const T &v)
     {
         // A value of a type that derives from GenericValue is written as the GenericValue it is.

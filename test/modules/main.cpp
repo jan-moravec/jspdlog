@@ -17,14 +17,7 @@ std::vector<std::string> &failures()
 
 } // namespace
 
-#define JSPDLOG_ASSERT(cond, msg)                                                                                      \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(cond))                                                                                                   \
-        {                                                                                                              \
-            failures().emplace_back(msg);                                                                              \
-        }                                                                                                              \
-    } while (false)
+#define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : void(failures().emplace_back(msg)))
 
 #include <jspdlog/testing.h>
 

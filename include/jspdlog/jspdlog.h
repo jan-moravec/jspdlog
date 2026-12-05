@@ -2161,6 +2161,7 @@ std::false_type detect(...);
 
 /** @brief Calls the jspdlog_serialize that argument-dependent lookup finds. */
 template <typename T>
+// NOLINTNEXTLINE(misc-no-recursion): nested values recurse, and json_writer limits their depth
 void call(json_writer &w, const T &v)
 {
     jspdlog_serialize(w, v);
@@ -2227,6 +2228,7 @@ constexpr T saturating_mul(T a, T factor) noexcept
     {
         return 0;
     }
+    // NOLINTBEGIN(readability-redundant-parentheses): they keep the min and max macros of windows.h out
     if constexpr (std::is_signed_v<T>)
     {
         if (a < 0)
@@ -2235,6 +2237,7 @@ constexpr T saturating_mul(T a, T factor) noexcept
         }
     }
     return a > (std::numeric_limits<T>::max)() / factor ? (std::numeric_limits<T>::max)() : a * factor;
+    // NOLINTEND(readability-redundant-parentheses)
 }
 
 /** @brief Whether an enum has a formatter, as opposed to {fmt} 9 formatting every unscoped enum as an int. */
@@ -2806,6 +2809,7 @@ inline constexpr bool is_lazy_value_v = std::is_class_v<T> && std::is_invocable_
  * the categories of the standard library, so a user type that is also a range can choose its own form.
  */
 template <typename T>
+// NOLINTNEXTLINE(misc-no-recursion): nested values recurse, and json_writer limits their depth
 void write_value(json_writer &w, const T &v)
 {
     using value_type = std::remove_cv_t<std::remove_reference_t<T>>;
@@ -2978,6 +2982,7 @@ void write_value(json_writer &w, const T &v)
 } // namespace detail
 
 template <typename T>
+// NOLINTNEXTLINE(misc-no-recursion): nested values recurse, and json_writer limits their depth
 void json_writer::value(const T &v)
 {
     detail::write_value(*this, v);
@@ -3450,6 +3455,11 @@ public:
         }
         detail::append(dest, opts_.eol);
     }
+
+    ~json_formatter() override = default;
+    json_formatter &operator=(const json_formatter &) = delete;
+    json_formatter(json_formatter &&) = delete;
+    json_formatter &operator=(json_formatter &&) = delete;
 
     /** @brief Returns a copy with the same options and token and an empty timestamp cache. */
     [[nodiscard]] std::unique_ptr<spdlog::formatter> clone() const override
@@ -4863,7 +4873,7 @@ public:
         {
             return {};
         }
-        auto holder = std::make_shared<cloned_logger>();
+        const auto holder = std::make_shared<cloned_logger>();
         holder->source = logger_;
         holder->logger = logger_->clone(std::move(name));
         json_logger copy = *this;
