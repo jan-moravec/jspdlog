@@ -22,6 +22,10 @@ The latest release is 0.9.0. This README follows the main branch. For a release,
 the [0.9.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.9.0#readme). Until 1.0, a release may change the API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog
 follows [semantic versioning](#versioning).
 
+> [!NOTE]
+> jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
+> before it is merged.
+
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=2 --minlevel=2 -->
 
 - [Why jspdlog](#why-jspdlog)
@@ -112,8 +116,9 @@ FetchContent_MakeAvailable(jspdlog)
 target_link_libraries(my_app PRIVATE jspdlog::jspdlog)
 ```
 
-This pins the latest release. To use changes that are not released yet, add a checkout of the main branch instead, for
-example with `add_subdirectory`.
+This pins the latest release. It does not have the headers that the [table below](#install) marks as unreleased.
+To use changes that are not released yet, add a checkout of the main branch instead, for example with
+`add_subdirectory`.
 
 Create a logger and log:
 
@@ -167,9 +172,9 @@ one feature:
 | [`jspdlog/testing.h`](include/jspdlog/testing.h)             | A sink that [keeps lines for tests](#testing-your-logging)       | spdlog's `base_sink`                           |
 | [`jspdlog/trace.h`](include/jspdlog/trace.h)                 | W3C [trace context](#trace-context) as fields                    | nothing                                        |
 | [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)           | `nlohmann::json` as a [field value](#json-libraries)             | nlohmann/json 3.10 or newer, which you provide |
-| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](#json-libraries)           | RapidJSON, which you provide                   |
-| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](#json-libraries)         | Boost.JSON 1.75 or newer, which you provide    |
-| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](#json-libraries)       | glaze and C++23, which you provide             |
+| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](#json-libraries)           | RapidJSON, which you provide. Unreleased       |
+| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](#json-libraries)         | Boost.JSON 1.75 or newer. Unreleased           |
+| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](#json-libraries)       | glaze and C++23, which you provide. Unreleased |
 
 Choose one way to add jspdlog to your project:
 
@@ -233,6 +238,9 @@ logger.log(jspdlog::level::warn, "disk {}% full", pct);
 
 - With arguments, the message is a format string. The compiler checks it where it can. In {fmt} mode, use
   `fmt::runtime(s)` for a format string known only at run time.
+- Each argument needs its own `{}`. So `info("user_id", 42)` does not compile instead of dropping the 42. Put typed
+  values in fields. A format string with explicit indexes or names, such as `{0}`, is not checked this way. Before C++20
+  the check runs at run time, through `JSPDLOG_ASSERT`.
 - Without arguments, the string is written as it is, braces included, as in spdlog. This works for a literal, a
   `std::string`, a `std::string_view`, a `const char*` and a `char` buffer. Convert other string types first, for
   example `info(fmt::to_string(buf))`.
@@ -332,7 +340,11 @@ exception. If you pass fields to exception calls, check `options.exception.key` 
 
 **On every line, in every build**, define your own `JSPDLOG_ASSERT` that also runs in release builds. Define it the same
 way in every source file, before you include jspdlog. jspdlog then checks every line for repeated keys, and checks
-that your serializers write exactly one value:
+that your serializers write exactly one value.
+
+The inline functions of jspdlog use `JSPDLOG_ASSERT`. So the macro and `NDEBUG` must be the same in every source file of
+a program, also in debug builds without your own macro. Otherwise the program breaks the one definition rule, as it does
+with `assert` in any inline function.
 
 ```cpp
 void report_misuse(const char *what);  // your function; it must not log through the sink that writes the line
@@ -343,8 +355,9 @@ void report_misuse(const char *what);  // your function; it must not log through
 
 ## Value types
 
-Values keep their JSON type, however deeply they are nested. So
-`std::map<std::string, std::optional<std::vector<int>>>` and `std::vector<jspdlog::fields>` work.
+Values keep their JSON type when they are nested. So
+`std::map<std::string, std::optional<std::vector<int>>>` and `std::vector<jspdlog::fields>` work. The
+[nesting limit](#guarantees-and-limits) is 256 objects and arrays.
 
 | C++ type                                                    | JSON                                                                     |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -839,8 +852,9 @@ logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded {} items", items
 ```
 
 **nlohmann/json.** With [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h), any `nlohmann::basic_json` works as a value,
-also inside containers and bound fields. Include the header in every source file that logs such values. Invalid UTF-8
-in its strings is replaced, and a discarded value is written as `null`.
+also inside containers and bound fields. Include the header in every source file that logs such values. The header
+writes the value part by part, as jspdlog writes its own values. Invalid UTF-8 in its strings is replaced, and a
+discarded value is written as `null`.
 
 ```cpp
 #include <jspdlog/nlohmann.h>
@@ -1173,9 +1187,13 @@ modules of a process should use the same jspdlog version. Example: [16_libraries
 ## Guarantees and limits
 
 Normally, a `json_formatter` writes a valid JSON object in UTF-8, whoever logged it. Custom serializers and `raw_json`
-must provide valid values, and nested discarded nlohmann/json values are not supported. With
-[`max_line_size`](#long-lines) set, a line fits unless its header, static fields, truncated field and closing brace
-already exceed the limit. The limit excludes the line ending.
+must provide valid values. With [`max_line_size`](#long-lines) set, a line fits unless its header, static fields,
+truncated field and closing brace already exceed the limit. The limit excludes the line ending.
+
+**Nesting.** One value can open at most 256 objects and arrays inside each other (`json_writer::MAX_DEPTH`). This stops a
+deeply nested value, for example one parsed from untrusted input, from overflowing the stack. A deeper value fails like
+a serializer that throws. In a braced list it becomes a placeholder, and `fields::insert` and `with()` throw
+`std::length_error`. The limit does not look inside `raw_json`.
 
 **Text encoding.** Strings escaped by jspdlog are valid UTF-8. This covers keys, string values, messages, logger names,
 level names, file and function names, and messages logged directly on the `spdlog::logger`. Invalid bytes are replaced
@@ -1192,7 +1210,6 @@ These can still produce invalid or surprising output:
 - a `std::multimap` value, which can write a key twice
 - two different invalid keys that are replaced by the same text, written by a serializer, a map or a braced list
 - a serializer that writes more or less than one value, which release builds do not check
-- a discarded nlohmann/json value nested inside another one
 - time points and timestamps outside the years 0000 to 9999, which are written as `null`
 - a `long double` beyond the range of `double`, which many JSON parsers cannot read
 - a sink shared by modules with their own copy of jspdlog. The line is still valid JSON, but the fields end up inside

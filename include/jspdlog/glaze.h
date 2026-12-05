@@ -6,7 +6,9 @@
  * Include it to log such a value as it is, in a braced list, a fields object, a container or your own serializer. The
  * header writes the value with glz::write_json and its default options, so the value looks as glaze writes it, and
  * inserts the text into the line. Invalid UTF-8 in that text is replaced by U+FFFD, as in every string jspdlog writes.
- * If glaze reports an error, the value is the placeholder of a serializer that threw, with glaze's error message.
+ * If glaze reports an error, the serializer throws std::runtime_error with glaze's error message. In a braced list the
+ * value then becomes the placeholder of a serializer that threw, while fields::insert, json_logger::with and
+ * json_options::static_fields pass the exception on to the caller.
  *
  * glaze needs C++23, and so does this header. It is tested with glaze 9.1.
  *
@@ -114,7 +116,7 @@ inline void replace_invalid_utf8(std::string &text)
 template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<jspdlog::detail::is_glaze_value_v<T>>>
 {
-    /** @brief Writes the text from glz::write_json, or throws its error, which jspdlog turns into a placeholder. */
+    /** @brief Writes the text from glz::write_json, or throws its error. */
     static void write(json_writer &w, const T &v)
     {
         auto text = glz::write_json(v);

@@ -787,3 +787,78 @@ TEST_CASE("value types: as_hex and as_base64 take any contiguous range of bytes"
     static_assert(!jspdlog::detail::is_byte_range_v<std::vector<int>>);
     static_assert(!jspdlog::detail::is_byte_range_v<std::list<char>>);
 }
+
+namespace
+{
+
+// A user type that nests to a depth known only at run time. The nodes live in a vector, so none is destroyed
+// recursively.
+struct chain
+{
+    const chain *next = nullptr;
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const chain &c)
+{
+    w.begin_array();
+    if (c.next != nullptr)
+    {
+        w.value(*c.next);
+    }
+    w.end_array();
+}
+
+std::vector<chain> make_chain(std::size_t depth)
+{
+    std::vector<chain> nodes(depth);
+    for (std::size_t i = 0; i + 1 < depth; ++i)
+    {
+        nodes[i].next = &nodes[i + 1];
+    }
+    return nodes;
+}
+
+} // namespace
+
+TEST_CASE("value types: nesting is limited to json_writer::MAX_DEPTH", "[value_types]")
+{
+    const auto depth = static_cast<std::size_t>(jspdlog::json_writer::MAX_DEPTH);
+    const auto fits = make_chain(depth);
+    const auto too_deep = make_chain(100000);
+
+    const fields at_limit{"v", fits.front()};
+    CHECK(at_limit.to_json() == R"({"v":)" + std::string(depth, '[') + std::string(depth, ']') + "}");
+
+    fields f{"a", 1};
+    CHECK_THROWS_AS(f.insert("v", make_chain(depth + 1).front()), std::length_error);
+    CHECK_THROWS_AS(f.insert("v", too_deep.front()), std::length_error);
+    CHECK(f.to_json() == R"({"a":1})");
+
+    const test_support::fixture fixture;
+    fixture.logger.info({"v", too_deep.front(), "after", 1});
+    CHECK(
+        fixture.last() == R"({"logger":"t","level":"info",)"
+                          R"("v":"<jspdlog: serializer threw: jspdlog: objects and arrays nested too deep>","after":1})"
+    );
+}
+
+TEST_CASE("value types: format strings need a field for each argument", "[value_types]")
+{
+    constexpr auto uses_all = [](std::string_view format, std::size_t arg_count) {
+        return jspdlog::detail::uses_all_arguments(format.data(), format.size(), arg_count);
+    };
+    static_assert(uses_all("{} and {:>4}", 2));
+    static_assert(uses_all("{:{}.{}f}", 3));
+    static_assert(uses_all("{0} {0}", 2));
+    static_assert(uses_all("{name}", 2));
+    static_assert(uses_all("{{}} {}", 1));
+    static_assert(uses_all("{{{}}}", 1));
+    static_assert(!uses_all("user_id", 1));
+    static_assert(!uses_all("", 1));
+    static_assert(!uses_all("{{}}", 1));
+    static_assert(!uses_all("failed for {}", 2));
+
+    const test_support::fixture f;
+    f.logger.info("{{{0}}} {1} {0}", 1, 2);
+    CHECK(f.last() == R"({"logger":"t","level":"info","message":"{1} 2 1"})");
+}

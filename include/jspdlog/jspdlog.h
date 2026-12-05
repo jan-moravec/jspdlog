@@ -14,14 +14,15 @@
  * @endcode
  *
  * Field values keep their JSON type. Besides numbers, booleans, strings and null, that covers std::optional, enums,
- * durations and time points, ranges, maps, tuples and variants, nested to any depth. Add your own types with a
- * jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer.
+ * durations and time points, ranges, maps, tuples and variants, nested up to 256 objects and arrays deep. Add your own
+ * types with a jspdlog_serialize function next to the type, or a specialization of jspdlog::serializer.
  *
  * This header needs nothing but spdlog and defines no logging macros. Optional headers build on it. jspdlog/macros.h
  * has level macros that skip work, jspdlog/presets.h has options for common log schemas, jspdlog/error_handler.h
  * reports logging errors as JSON, jspdlog/factories.h creates loggers with a ready-made sink, jspdlog/trace.h binds a
- * W3C trace context to a logger, jspdlog/testing.h keeps lines in memory for tests, and jspdlog/nlohmann.h makes
- * nlohmann::json a field value.
+ * W3C trace context to a logger and jspdlog/testing.h keeps lines in memory for tests. jspdlog/nlohmann.h,
+ * jspdlog/rapidjson.h and jspdlog/boost_json.h make the values of those JSON libraries field values, and
+ * jspdlog/glaze.h the types that glaze writes.
  *
  * A json_formatter renders the whole line from the spdlog message. That is the header fields, the call site if enabled,
  * the static fields of its options, the fields of the call and the message. A json_logger hands it the fields, the
@@ -161,8 +162,13 @@
  * own handler, for example one that logs. With NDEBUG, the default expands to nothing and the condition is not
  * evaluated. A definition that evaluates its condition in every build compares every field of a line with every earlier
  * one, for each line and sink.
+ *
+ * Inline functions of the header use it, so as with assert, the macro and NDEBUG must be the same in every translation
+ * unit of a program. Otherwise the program breaks the one definition rule.
  */
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
+// Set where JSPDLOG_ASSERT is the default, which does nothing with NDEBUG.
+#define JSPDLOG_DETAIL_DEFAULT_ASSERT
 #endif
 
 // 1 when run-time type information is available, so the dynamic type of an exception can be named.
@@ -718,32 +724,10 @@ template <typename Buffer, typename T>
 void append_int(Buffer &out, T value)
 {
     static_assert(std::is_integral_v<T>, "append_int: expected an integer");
-#if JSPDLOG_DETAIL_STD_FORMAT
     std::array<char, 24> digits{}; // enough for the 20 digits and the sign of any 64-bit integer
-    const auto written = [&](auto number) {
-        const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), number);
-        out.append(digits.data(), result.ptr);
-    };
-    if constexpr (std::is_signed_v<T>)
-    {
-        written(static_cast<long long>(value));
-    }
-    else
-    {
-        written(static_cast<unsigned long long>(value));
-    }
-#else
-    if constexpr (std::is_signed_v<T>)
-    {
-        const spdlog::fmt_lib::format_int text(static_cast<long long>(value));
-        out.append(text.data(), text.data() + text.size());
-    }
-    else
-    {
-        const spdlog::fmt_lib::format_int text(static_cast<unsigned long long>(value));
-        out.append(text.data(), text.data() + text.size());
-    }
-#endif
+    using widest = std::conditional_t<std::is_signed_v<T>, long long, unsigned long long>;
+    const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), static_cast<widest>(value));
+    out.append(digits.data(), result.ptr);
 }
 
 /** @brief Views spdlog's string view type as a std::string_view. */
@@ -1582,6 +1566,12 @@ public:
     template <typename T>
     void value(const T &v);
 
+    /**
+     * @brief How many objects and arrays can be open at once. begin_object and begin_array throw std::length_error past
+     * it, so a deeper value fails like any value whose serializer throws. Containers count too. raw JSON does not.
+     */
+    static constexpr int MAX_DEPTH = 256;
+
     /** @brief Writes pre-serialized JSON unchanged, or null when it is empty. */
     void raw(std::string_view json) { scalar_(json.empty() ? std::string_view{"null"} : json); }
 
@@ -1707,9 +1697,14 @@ private:
         done_();
     }
 
-    /** @brief Opens an object or an array. */
+    /** @brief Opens an object or an array. Throws std::length_error past the nesting limit. */
     void open_(char bracket)
     {
+        // Values nest by recursion, so without a limit a deeply nested one would overflow the stack.
+        if (depth_ >= MAX_DEPTH)
+        {
+            throw std::length_error("jspdlog: objects and arrays nested too deep");
+        }
         separate_();
         out_->push_back(bracket);
         ++depth_;
@@ -3241,9 +3236,9 @@ inline void validate(const json_options &o)
 /**
  * @brief Returns the keys that a field must not use in a line of a sink with these options.
  *
- * They come in the order of the line. That is the enabled header keys, the call site key or its three keys when
- * source.flat is set, the keys of the static fields, the truncated key when max_line_size is set, and the message key.
- * It does not validate the options, which a json_formatter does.
+ * They come in the order of the line. That is the enabled header keys, then when source.enabled is set the call site
+ * key, or its three keys when source.flat is set too, the keys of the static fields, the truncated key when
+ * max_line_size is set, and the message key. It does not validate the options, which a json_formatter does.
  *
  * A field with one of these keys writes the key twice. Avoiding that is up to the caller. Release builds write the line
  * as it is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may
@@ -3459,11 +3454,16 @@ public:
     /** @brief Returns a copy with the same options and token and an empty timestamp cache. */
     [[nodiscard]] std::unique_ptr<spdlog::formatter> clone() const override
     {
-        return std::unique_ptr<spdlog::formatter>(new json_formatter(opts_, token_));
+        std::unique_ptr<json_formatter> copy(new json_formatter(*this));
+        copy->cached_second_.reset();
+        return copy;
     }
 
 private:
     friend class json_logger;
+
+    /** @brief Copies the prepared keys and tables, for clone, which saves validating and quoting them again. */
+    json_formatter(const json_formatter &) = default;
 
     /** @brief Creates a formatter that recognizes payloads with the given token, and quotes the keys once. */
     json_formatter(json_options options, const detail::payload_token &token)
@@ -3990,6 +3990,47 @@ template <typename S, std::size_t ArgCount>
 inline constexpr bool is_format_source_v =
     ArgCount != 0 && std::is_convertible_v<const S &, spdlog::fmt_lib::string_view>;
 
+/**
+ * @brief Whether a format string has a replacement field for each of arg_count arguments. A string with an explicit
+ * argument index or name passes, because it can use its arguments in any way.
+ *
+ * {fmt} and std::format accept arguments that no field uses, which would drop them from the line without a word.
+ */
+constexpr bool uses_all_arguments(const char *format, std::size_t size, std::size_t arg_count) noexcept
+{
+    std::size_t fields = 0;
+    for (std::size_t i = 0; i < size && fields < arg_count; ++i)
+    {
+        if (format[i] != '{')
+        {
+            continue;
+        }
+        const char next = i + 1 < size ? format[i + 1] : '\0';
+        if (next == '{')
+        {
+            ++i; // an escaped brace
+        }
+        else if (next == '}' || next == ':')
+        {
+            ++fields; // also a width or precision taken from an argument, which is a field inside a field
+        }
+        else
+        {
+            return true;
+        }
+    }
+    return fields >= arg_count;
+}
+
+/**
+ * @brief Called for a format string with fewer fields than arguments. It is not constexpr, so a compile-time check
+ * fails here and the error shows this name. A check at run time reports through JSPDLOG_ASSERT.
+ */
+inline void format_string_has_fewer_fields_than_arguments()
+{
+    JSPDLOG_ASSERT(false, "jspdlog: the format string has fewer {} than arguments; put typed values in fields");
+}
+
 /** @brief Whether a message is written as it is, which is the case for a string without arguments. */
 template <typename S, std::size_t ArgCount>
 inline constexpr bool is_plain_message_v = ArgCount == 0 && is_runtime_string_v<S>;
@@ -4032,8 +4073,7 @@ std::string_view message_view(const S &s) noexcept
     }
     else if constexpr (std::is_array_v<S>)
     {
-        const char *const end = std::find(std::begin(s), std::end(s), '\0');
-        return std::string_view{std::begin(s), static_cast<std::size_t>(end - std::begin(s))};
+        return char_array_view(s);
     }
     else
     {
@@ -4359,6 +4399,14 @@ public:
     JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site()) noexcept
         : fmt_(s), where_(where)
     {
+// Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it.
+#if defined(__cpp_consteval) || !defined(NDEBUG) || !defined(JSPDLOG_DETAIL_DEFAULT_ASSERT)
+        const spdlog::fmt_lib::string_view text = s;
+        if (!detail::uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
+        {
+            detail::format_string_has_fewer_fields_than_arguments();
+        }
+#endif
     }
 
     /** @brief Converts a message that is written as it is, capturing the call site of the logging function. */
@@ -4420,9 +4468,11 @@ private:
  *
  * With arguments, the message is a format string for them. That can be a string literal, which is checked at compile
  * time where {fmt} or std::format can check it, any other compile-time format string they accept, or
- * fmt::runtime(text), which is checked at run time. Without arguments, a string literal, std::string, std::string_view,
- * C string or char array is written as it is, not as a format string, so braces stay as they are. This matches spdlog.
- * A char array ends at its first null character.
+ * fmt::runtime(text), which is checked at run time. A compile-time format string needs a replacement field for each
+ * argument, unless it uses explicit argument indexes or names, so info("user_id", 42) does not compile instead of
+ * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT. Without
+ * arguments, a string literal, std::string, std::string_view, C string or char array is written as it is, not as a
+ * format string, so braces stay as they are. This matches spdlog. A char array ends at its first null character.
  *
  * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
  */

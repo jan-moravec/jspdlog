@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -158,4 +159,45 @@ TEST_CASE("serializer: a discarded nlohmann value is null", "[interop]")
     REQUIRE(discarded.is_discarded());
     const jspdlog::fields f{"j", discarded};
     CHECK(f.to_json() == R"({"j":null})");
+}
+
+TEST_CASE("serializer: a discarded nlohmann value inside another value is null", "[interop]")
+{
+    const nlohmann::json discarded = nlohmann::json::parse("{not json", nullptr, false);
+    nlohmann::json array = nlohmann::json::array();
+    array.push_back(discarded);
+    nlohmann::json object;
+    object["k"] = discarded;
+    const jspdlog::fields f{"array", array, "object", object};
+    CHECK(f.to_json() == R"({"array":[null],"object":{"k":null}})");
+}
+
+TEST_CASE("serializer: nlohmann numbers and binary values", "[interop]")
+{
+    const nlohmann::json numbers = {
+        std::numeric_limits<std::uint64_t>::max(),
+        std::numeric_limits<std::int64_t>::min(),
+        1.0,
+        std::numeric_limits<double>::infinity(),
+    };
+    const nlohmann::json binary = nlohmann::json::binary({1, 255}, 7);
+    const nlohmann::json untyped = nlohmann::json::binary({});
+    const jspdlog::fields f{"n", numbers, "b", binary, "u", untyped};
+    CHECK(
+        f.to_json() == R"({"n":[18446744073709551615,-9223372036854775808,1.0,null],)"
+                       R"("b":{"bytes":[1,255],"subtype":7},"u":{"bytes":[],"subtype":null}})"
+    );
+}
+
+TEST_CASE("serializer: a deeply nested nlohmann value fails instead of overflowing the stack", "[interop]")
+{
+    nlohmann::json deep = nlohmann::json::array();
+    for (int i = 0; i < 100000; ++i)
+    {
+        nlohmann::json outer = nlohmann::json::array();
+        outer.push_back(std::move(deep));
+        deep = std::move(outer);
+    }
+    jspdlog::fields f;
+    CHECK_THROWS_AS(f.insert("v", deep), std::length_error);
 }

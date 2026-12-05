@@ -425,3 +425,15 @@ TEST_CASE("assert: flat call site keys are reserved instead of the source key", 
     f.logger.info({"function", 1});
     CHECK(failures().size() == 3);
 }
+
+// With consteval the same call does not compile, which compile_fail covers.
+#ifndef __cpp_consteval
+TEST_CASE("assert: an argument without a replacement field is reported where the check runs at run time", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    f.logger.info("user_id", 42);
+    REQUIRE(failures().size() == 1);
+    CHECK(failures().front() == "jspdlog: the format string has fewer {} than arguments; put typed values in fields");
+}
+#endif

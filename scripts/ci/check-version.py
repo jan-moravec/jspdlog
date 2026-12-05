@@ -17,6 +17,7 @@ CMAKE = "CMakeLists.txt"
 HEADER = "include/jspdlog/jspdlog.h"
 VCPKG = "packaging/vcpkg/ports/jspdlog/vcpkg.json"
 CONAN = "conanfile.py"
+README = "README.md"
 
 
 def find(root: Path, name: str, pattern: str) -> str:
@@ -33,6 +34,8 @@ def versions(root: Path) -> dict[str, str]:
         HEADER: ".".join(macros),
         VCPKG: find(root, VCPKG, r'"version-semver":\s*"([^"]*)"'),
         CONAN: find(root, CONAN, r'^    version = "([^"]*)"$'),
+        # The tag that the Quick start tells readers to fetch.
+        README: find(root, README, r"^FetchContent_Declare\(jspdlog .*GIT_TAG v(\d+\.\d+\.\d+)\)$"),
     }
 
 

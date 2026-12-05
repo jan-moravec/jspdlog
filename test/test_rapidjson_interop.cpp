@@ -10,6 +10,7 @@
 
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 
 namespace
@@ -107,4 +108,18 @@ TEST_CASE("rapidjson: NaN and infinity are null", "[rapidjson]")
     d.PushBack(std::numeric_limits<double>::infinity(), allocator);
     const jspdlog::fields f{"d", d};
     CHECK(f.to_json() == R"({"d":[null,null]})");
+}
+
+TEST_CASE("rapidjson: a deeply nested value fails instead of overflowing the stack", "[rapidjson]")
+{
+    rapidjson::Document::AllocatorType allocator;
+    rapidjson::Value deep(rapidjson::kArrayType);
+    for (int i = 0; i < 100000; ++i)
+    {
+        rapidjson::Value outer(rapidjson::kArrayType);
+        outer.PushBack(deep, allocator);
+        deep = outer;
+    }
+    jspdlog::fields f;
+    CHECK_THROWS_AS(f.insert("v", deep), std::length_error);
 }
