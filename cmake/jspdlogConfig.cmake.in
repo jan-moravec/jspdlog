@@ -1,7 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(spdlog CONFIG)
+find_dependency(spdlog 1.12 CONFIG)
 
 # jspdlog is a single-header library, so the imported target is hand-rolled
 # here instead of going through install(EXPORT). This makes it work whether

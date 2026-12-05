@@ -8,6 +8,7 @@ import os
 from conan import ConanFile
 from conan.tools.build import check_min_cppstd
 from conan.tools.files import copy
+from conan.tools.microsoft import is_msvc
 
 required_conan_version = ">=2.0"
 
@@ -43,3 +44,6 @@ class JspdlogConan(ConanFile):
         self.cpp_info.libdirs = []
         self.cpp_info.set_property("cmake_file_name", "jspdlog")
         self.cpp_info.set_property("cmake_target_name", "jspdlog::jspdlog")
+        # {fmt} requires /utf-8 on MSVC. The CMake target and the installed package add it too.
+        if is_msvc(self):
+            self.cpp_info.cxxflags = ["/utf-8"]

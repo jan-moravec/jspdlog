@@ -11,6 +11,30 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jspdlog/rapidjson.h`, `jspdlog/boost_json.h` and `jspdlog/glaze.h` make the values of RapidJSON, Boost.JSON and glaze
   field values, as `jspdlog/nlohmann.h` does for nlohmann/json. The glaze header replaces the README recipe.
 
+### Changed
+
+- **Breaking:** a compile-time format string needs a replacement field for each argument, so `info("user_id", 42)` does
+  not compile instead of dropping the 42. A string with explicit argument indexes or names is not checked this way.
+  Before C++20 the check runs at run time through `JSPDLOG_ASSERT`.
+
+- **Breaking:** objects and arrays nest at most 256 deep (`json_writer::MAX_DEPTH`). A deeper value fails like a
+  serializer that throws.
+
+- **Breaking:** `jspdlog/nlohmann.h` writes a value part by part instead of inserting its dump. Floating-point numbers
+  are formatted as jspdlog formats its own.
+
+- **Breaking:** `json_formatter` can no longer be copied. Use `clone`.
+
+### Fixed
+
+- A deeply nested value no longer overflows the stack in a logging call.
+
+- A discarded nlohmann/json value inside another value is written as `null` instead of making the line invalid.
+
+- The installed CMake package asks for spdlog 1.12 or newer, and the Conan package adds `/utf-8` on MSVC.
+
+- `JSPDLOG_BUILD_FUZZERS=ON` without the tests or nlohmann/json is a CMake error instead of building nothing.
+
 ## [0.9.0] - 2026-12-04
 
 ### Changed

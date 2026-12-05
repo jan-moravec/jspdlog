@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -72,4 +73,19 @@ TEST_CASE("boost_json: invalid UTF-8 is replaced, and NaN and infinity are null"
     std::string expected = R"({"o":{"a)";
     expected.append(u).append(R"(b":"a)").append(u).append(R"(b","nan":null,"inf":null}})");
     CHECK(f.to_json() == expected);
+}
+
+TEST_CASE("boost_json: a deeply nested value fails instead of overflowing the stack", "[boost_json]")
+{
+    // The destructor of a Boost.JSON value recurses, except for a resource whose deallocation does nothing.
+    boost::json::monotonic_resource resource;
+    boost::json::value deep = boost::json::array(&resource);
+    for (int i = 0; i < 100000; ++i)
+    {
+        boost::json::array outer(&resource);
+        outer.push_back(std::move(deep));
+        deep = std::move(outer);
+    }
+    jspdlog::fields f;
+    CHECK_THROWS_AS(f.insert("v", deep), std::length_error);
 }

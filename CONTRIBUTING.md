@@ -337,6 +337,9 @@ versions.
 - Open the PR against `main`. Squash-merge is the default, so write the PR title as a commit subject.
 - Every job of the [CI workflow](.github/workflows/ci.yml) must pass: `pre-commit`, the `clang-ci` matrix (ASan + UBSan,
   TSan, coverage), `fuzz`, the `build-and-test` matrix, `install-smoke`, `vcpkg`, `conan` and `bench`.
+- CI runs clang-tidy on the changed lines only. The
+  [clang-tidy workflow](.github/workflows/clang-tidy.yml) checks the whole tree, weekly and for a pull request that
+  changes `.clang-tidy`.
 - Keep changes focused. A reformat, a dependency bump and a behavior change are three PRs.
 - If the change affects users, add a [CHANGELOG.md](CHANGELOG.md) entry under `## [Unreleased]`.
 
@@ -349,7 +352,8 @@ jspdlog is header-only; a release is a tag and a GitHub Release.
 1. Update the version in [CMakeLists.txt](CMakeLists.txt) (`project(jspdlog VERSION X.Y.Z)`), the
    `JSPDLOG_VERSION_MAJOR/MINOR/PATCH` macros in [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h),
    `version-semver` in the port's [vcpkg.json](packaging/vcpkg/ports/jspdlog/vcpkg.json) and `version` in
-   [conanfile.py](conanfile.py). Set the `GIT_TAG` of the README's FetchContent example to `vX.Y.Z`.
+   [conanfile.py](conanfile.py). Set the `GIT_TAG` of the README's FetchContent example to `vX.Y.Z`, and remove the
+   "Unreleased" marks in its table of headers. `scripts/ci/check-version.py` checks all but the marks.
 1. Rename `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add a new empty
    `## [Unreleased]` above it, and update the comparison links at the bottom.
 1. Merge a "Release vX.Y.Z" PR.

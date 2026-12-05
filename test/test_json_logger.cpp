@@ -39,7 +39,7 @@ TEST_CASE("json_logger: default header fields", "[json_logger]")
 
 TEST_CASE("json_logger: the five call shapes", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
 
     f.logger.info("plain");
     CHECK(f.last() == R"({"logger":"t","level":"info","message":"plain"})");
@@ -62,7 +62,7 @@ TEST_CASE("json_logger: the five call shapes", "[json_logger]")
 
 TEST_CASE("json_logger: runtime strings are messages, typed values are not", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     const char *c_string = "runtime";
     f.logger.info(c_string);
     CHECK(f.last() == R"({"logger":"t","level":"info","message":"runtime"})");
@@ -98,7 +98,7 @@ TEST_CASE("json_logger: a literal without arguments is the message as it is", "[
 
 TEST_CASE("json_logger: a writable char buffer is a runtime string", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     // Must stay writable: a const char array would be a format string.
     // NOLINTNEXTLINE(misc-const-correctness)
     char buffer[32] = "filled {} at run time";
@@ -115,7 +115,7 @@ TEST_CASE("json_logger: a writable char buffer is a runtime string", "[json_logg
 
 TEST_CASE("json_logger: log(level, ...) takes the level at runtime", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     const std::vector<jspdlog::level> levels{jspdlog::level::info, jspdlog::level::err};
     for (const auto lvl : levels)
     {
@@ -128,7 +128,7 @@ TEST_CASE("json_logger: log(level, ...) takes the level at runtime", "[json_logg
 
 TEST_CASE("json_logger: logging through a const reference", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     const jspdlog::json_logger &logger = f.logger;
     logger.info({"k", 1}, "const {}", "ref");
     CHECK(f.last() == R"({"logger":"t","level":"info","k":1,"message":"const ref"})");
@@ -284,7 +284,7 @@ TEST_CASE("json_logger: level filtering", "[json_logger]")
 
 TEST_CASE("json_logger: messages are escaped", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     // Expected values with backslashes live outside CHECK(): MSVC mis-stringifies
     // such raw literals inside Catch2's expression capture.
     f.logger.info("quote \" backslash \\ newline \n tab \t ctl \x01");
@@ -300,14 +300,14 @@ TEST_CASE("json_logger: logger names cannot break the pattern", "[json_logger]")
 {
     SECTION("JSON specials")
     {
-        fixture f("we\"ird\\name");
+        const fixture f("we\"ird\\name");
         f.logger.info("hi");
         const std::string expected = R"({"logger":"we\"ird\\name","level":"info","message":"hi"})";
         CHECK(f.last() == expected);
     }
     SECTION("spdlog pattern flags")
     {
-        fixture f("50%off-%v-%n");
+        const fixture f("50%off-%v-%n");
         f.logger.info("hi");
         CHECK(f.last() == R"({"logger":"50%off-%v-%n","level":"info","message":"hi"})");
     }
@@ -315,7 +315,7 @@ TEST_CASE("json_logger: logger names cannot break the pattern", "[json_logger]")
 
 TEST_CASE("json_logger: with", "[json_logger]")
 {
-    fixture f;
+    const fixture f;
     auto child = f.logger.with({"request_id", "abc", "user", 1});
 
     SECTION("child carries the bound fields, parent does not")
@@ -367,7 +367,7 @@ TEST_CASE("json_options: header fields can be renamed and omitted", "[json_optio
         auto opts = test_support::deterministic_options();
         opts.logger_key = "svc";
         opts.level_key = "severity";
-        fixture f("t", opts);
+        const fixture f("t", opts);
         f.logger.info("hi");
         CHECK(f.last() == R"({"svc":"t","severity":"info","message":"hi"})");
     }
@@ -376,7 +376,7 @@ TEST_CASE("json_options: header fields can be renamed and omitted", "[json_optio
         auto opts = test_support::deterministic_options();
         opts.logger_key = "{}";
         opts.level_key = "%v";
-        fixture f("t", opts);
+        const fixture f("t", opts);
         f.logger.info("hi");
         CHECK(f.last() == R"({"{}":"t","%v":"info","message":"hi"})");
     }
@@ -385,7 +385,7 @@ TEST_CASE("json_options: header fields can be renamed and omitted", "[json_optio
         auto opts = test_support::deterministic_options();
         opts.logger_key = std::nullopt;
         opts.level_key = std::nullopt;
-        fixture f("t", opts);
+        const fixture f("t", opts);
 
         f.logger.info("hi");
         CHECK(f.last() == R"({"message":"hi"})");
@@ -540,7 +540,7 @@ TEST_CASE("json_logger: one set of options writes the whole line of a shared sin
 TEST_CASE("json_logger: copies are small and share their context", "[json_logger]")
 {
     STATIC_CHECK(sizeof(jspdlog::json_logger) <= 4 * sizeof(void *));
-    fixture f;
+    const fixture f;
     const auto child = f.logger.with({"a", 1});
     auto copy = child;
     copy.set_level(copy.log_level());
