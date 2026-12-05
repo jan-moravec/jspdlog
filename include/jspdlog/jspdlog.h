@@ -204,8 +204,10 @@
 
 // 1 when JSPDLOG_DETAIL_FORMAT_CONSTEVAL is consteval. {fmt} leaves FMT_CONSTEVAL empty on some compilers that have
 // consteval, so __cpp_consteval does not tell. The expanded macro is pasted to a name that is defined for each value.
+// NOLINTBEGIN(readability-identifier-naming): each name ends in the keyword that is pasted to it
 #define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_consteval 1
 #define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_constexpr 0
+// NOLINTEND(readability-identifier-naming)
 #define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_ 0
 #define JSPDLOG_DETAIL_IS_CONSTEVAL_(keyword) JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_##keyword
 #define JSPDLOG_DETAIL_IS_CONSTEVAL(keyword) JSPDLOG_DETAIL_IS_CONSTEVAL_(keyword)
