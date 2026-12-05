@@ -202,6 +202,26 @@
 #define JSPDLOG_DETAIL_FORMAT_CONSTEVAL FMT_CONSTEVAL
 #endif
 
+// 1 when JSPDLOG_DETAIL_FORMAT_CONSTEVAL is consteval. {fmt} leaves FMT_CONSTEVAL empty on some compilers that have
+// consteval, so __cpp_consteval does not tell. The expanded macro is pasted to a name that is defined for each value.
+#define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_consteval 1
+#define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_constexpr 0
+#define JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_ 0
+#define JSPDLOG_DETAIL_IS_CONSTEVAL_(keyword) JSPDLOG_DETAIL_IS_CONSTEVAL_KEYWORD_##keyword
+#define JSPDLOG_DETAIL_IS_CONSTEVAL(keyword) JSPDLOG_DETAIL_IS_CONSTEVAL_(keyword)
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4003) // An empty macro argument is valid C++, which MSVC warns about.
+#endif
+#if JSPDLOG_DETAIL_IS_CONSTEVAL(JSPDLOG_DETAIL_FORMAT_CONSTEVAL)
+#define JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL 1
+#else
+#define JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL 0
+#endif
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
 namespace jspdlog
 {
 
@@ -4410,7 +4430,7 @@ public:
         : fmt_(s), where_(where)
     {
 // Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it.
-#if defined(__cpp_consteval) || !defined(NDEBUG) || !defined(JSPDLOG_DETAIL_DEFAULT_ASSERT)
+#if JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL || !defined(NDEBUG) || !defined(JSPDLOG_DETAIL_DEFAULT_ASSERT)
         const spdlog::fmt_lib::string_view text = s;
         if (!detail::uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
         {
