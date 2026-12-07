@@ -180,7 +180,7 @@ TEST_CASE("source location: what at returns may outlive the logger it came from"
 
 TEST_CASE("source location: every call form records its own line", "[source]")
 {
-    fixture f("t", source_options());
+    const fixture f("t", source_options());
     const std::string text = "runtime";
 
     int line = __LINE__ + 1;
@@ -212,7 +212,7 @@ TEST_CASE("source location: every call form records its own line", "[source]")
 
 TEST_CASE("source location: log(level, ...) and the level functions record their own lines", "[source]")
 {
-    fixture f("t", source_options());
+    const fixture f("t", source_options());
 
     const int log_line = __LINE__ + 1;
     f.logger.log(jspdlog::level::info, "x");
@@ -228,13 +228,13 @@ TEST_CASE("source location: log(level, ...) and the level functions record their
 
 TEST_CASE("source location: written between the header and the fields, and only when asked for", "[source]")
 {
-    fixture f("t", source_options());
+    const fixture f("t", source_options());
     f.logger.with({"a", 1}).info("m");
     const std::string line = f.last();
     CHECK(line.find(R"({"logger":"t","level":"info","src":{)") == 0);
     CHECK(line.find(R"(},"a":1,"message":"m"})") != std::string::npos);
 
-    fixture off;
+    const fixture off;
     off.logger.info("m");
     CHECK(off.last() == R"({"logger":"t","level":"info","message":"m"})");
 }

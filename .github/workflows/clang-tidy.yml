@@ -1,0 +1,55 @@
+name: clang-tidy
+
+# ci.yml runs clang-tidy on the changed lines of a pull request. This checks the whole tree, weekly, on demand and when
+# the checks change, so that a new rule or a clang-tidy upgrade is seen.
+on:
+  schedule:
+    - cron: "47 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/.clang-tidy"
+      - ".github/workflows/clang-tidy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Clang 23 + LLVM tools
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/llvm.sh
+          sudo ./scripts/ci/llvm.sh 23 all
+
+      - name: Install Boost.JSON
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-json-dev
+
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+
+      - name: Configure
+        # The coverage preset, for its compile database. Nothing needs to be built. The glaze tests are left out:
+        # their C++23 unit makes clang-tidy ask for newer features than the C++17 headers can use.
+        run: >-
+          cmake --preset clang-coverage -DJSPDLOG_TEST_WITH_BOOST_JSON=ON
+          -DJSPDLOG_BUILD_BENCH=ON
+
+      - name: Run clang-tidy
+        # The sources of this repository only, not those of the fetched dependencies. compile_fail must not compile.
+        # The disabled checks report inside Catch2, RapidJSON and spdlog, which the header filter does not hide.
+        run: >-
+          run-clang-tidy-23 -p build/clang-coverage -quiet -warnings-as-errors='*'
+          -header-filter="^$PWD/(include|bench|example|test)/"
+          -checks='-clang-analyzer-optin.core.EnumCastOutOfRange,-clang-analyzer-security.ArrayBound,-portability-template-virtual-member-function'
+          "^$PWD/(bench|example|test/(?!compile_fail))"

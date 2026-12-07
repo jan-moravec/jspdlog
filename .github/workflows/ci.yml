@@ -62,6 +62,8 @@ jobs:
 
   clang-ci:
     # Clang 23 builds: ASan + UBSan, TSan, and coverage. The coverage leg also runs clang-tidy and uploads to Codecov.
+    # The sanitizers run against spdlog v2 too, whose code paths, async among them, differ from v1's.
+    name: clang-ci (${{ matrix.mode }}${{ matrix.spdlog && ', spdlog v2' || '' }})
     needs: pre-commit
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -72,7 +74,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [asan-ubsan, tsan, coverage]
+        include:
+          - {mode: asan-ubsan}
+          - {mode: tsan}
+          - {mode: coverage}
+          - {mode: asan-ubsan, spdlog: v2}
+          - {mode: tsan, spdlog: v2}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,9 +106,14 @@ jobs:
         uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
 
       - name: Configure
-        run: cmake --preset "clang-$MODE" -DJSPDLOG_TEST_WITH_BOOST_JSON=ON -DJSPDLOG_TEST_WITH_GLAZE=ON
+        run: |
+          set -euo pipefail
+          SPDLOG_ARG=()
+          if [ "$SPDLOG" = v2 ]; then SPDLOG_ARG=("-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_V2_COMMIT"); fi
+          cmake --preset "clang-$MODE" -DJSPDLOG_TEST_WITH_BOOST_JSON=ON -DJSPDLOG_TEST_WITH_GLAZE=ON "${SPDLOG_ARG[@]}"
         env:
           MODE: ${{ matrix.mode }}
+          SPDLOG: ${{ matrix.spdlog }}
 
       - name: Build
         run: cmake --build --preset "clang-$MODE"
@@ -229,7 +241,7 @@ jobs:
     name: >-
       ${{ matrix.os }} / ${{ matrix.cxx }} / C++${{ matrix.std }} /
       spdlog ${{ matrix.spdlog || 'default' }}${{ matrix.std_format && ' + std::format' || '' }}${{
-      matrix.preset && format(' / {0}', matrix.preset) || '' }}
+      matrix.preset && format(' / {0}', matrix.preset) || '' }}${{ matrix.libcxx && ' / libc++' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -259,9 +271,12 @@ jobs:
           # spdlog v1 with std::format instead of {fmt}, which needs C++20. spdlog v2 has no such mode.
           - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, spdlog: v1.17.0, std_format: true}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, spdlog: v1.17.0, std_format: true}
+          # libc++ on Linux, and C++23.
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 23, libcxx: true}
           # Debug builds, which keep the assertions that every other row compiles out.
           - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 17, preset: debug}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 17, preset: debug}
+          - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, spdlog: v2, preset: debug}
     defaults:
       run:
         shell: bash
@@ -272,6 +287,7 @@ jobs:
       PRESET: ${{ matrix.preset || 'release' }}
       BOOST_JSON: ${{ matrix.boost_json && 'ON' || '' }}
       GLAZE: ${{ matrix.glaze && 'ON' || '' }}
+      LIBCXX: ${{ matrix.libcxx && 'ON' || '' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,7 +301,8 @@ jobs:
           CXX_PKG: ${{ matrix.cxx }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y "$CC_PKG" "${CXX_PKG/clang++/clang}" ${BOOST_JSON:+libboost-json-dev}
+          sudo apt-get install -y "$CC_PKG" "${CXX_PKG/clang++/clang}" ${BOOST_JSON:+libboost-json-dev} \
+            ${LIBCXX:+libc++-18-dev libc++abi-18-dev}
 
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
@@ -300,6 +317,8 @@ jobs:
           CXX: ${{ runner.os != 'Windows' && matrix.cxx || 'cl' }}
         run: |
           if [ "$SPDLOG_TAG" = v2 ]; then SPDLOG_TAG="$SPDLOG_V2_COMMIT"; fi
+          # CMake takes the flags of the first configure from CXXFLAGS, also for linking.
+          if [ -n "$LIBCXX" ]; then export CXXFLAGS=-stdlib=libc++; fi
           cmake --preset "$PRESET" -DCMAKE_CXX_STANDARD="$CXX_STD" ${SPDLOG_TAG:+-DJSPDLOG_SPDLOG_GIT_TAG=$SPDLOG_TAG} \
             ${STD_FORMAT:+-DSPDLOG_USE_STD_FORMAT=ON} ${GLAZE:+-DJSPDLOG_TEST_WITH_GLAZE=ON} \
             ${BOOST_JSON:+-DJSPDLOG_TEST_WITH_BOOST_JSON=ON}

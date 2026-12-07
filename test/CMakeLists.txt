@@ -1,7 +1,5 @@
 include(FetchContent)
 
-# Declared here (rather than in the top-level CMakeLists) so the default
-# tracks the current value of JSPDLOG_BUILD_TESTS even across reconfigures.
 option(JSPDLOG_TEST_WITH_NLOHMANN "Build the tests that need nlohmann/json: interop and fuzz replay (fetches it)" ON)
 option(JSPDLOG_TEST_WITH_RAPIDJSON "Build the tests of jspdlog/rapidjson.h (fetches RapidJSON)" ON)
 # Off by default: Boost is a large download when it is not installed, and glaze needs a C++23 compiler.
@@ -161,7 +159,7 @@ int main() { return 0; }"
 unset(CMAKE_REQUIRED_FLAGS)
 set(JSPDLOG_COMPILE_FAIL_EXTRA)
 if(JSPDLOG_TEST_HAS_CONSTEVAL)
-    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args)
+    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args unused_argument unused_second_argument)
 endif()
 foreach(
     case

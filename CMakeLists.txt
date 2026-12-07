@@ -22,9 +22,7 @@ option(JSPDLOG_INSTALL "Generate install rules for jspdlog" ${JSPDLOG_IS_TOP_LEV
 option(JSPDLOG_BUILD_FUZZERS "Build libFuzzer targets (Clang only)" OFF)
 option(JSPDLOG_BUILD_BENCH "Build the benchmark program" OFF)
 option(JSPDLOG_WARNINGS_AS_ERRORS "Treat warnings in jspdlog's tests and examples as errors" OFF)
-# JSPDLOG_TEST_WITH_NLOHMANN is declared inside test/CMakeLists.txt so its
-# default tracks the live value of JSPDLOG_BUILD_TESTS across reconfigures
-# (option()'s first-seen default would otherwise stick).
+# The JSPDLOG_TEST_WITH_* options are declared in test/CMakeLists.txt, next to the tests that use them.
 
 # Dependencies fetched with FetchContent are marked SYSTEM (CMake >= 3.25), so the strict warnings applied to the
 # tests and examples report jspdlog's header only, not spdlog's, {fmt}'s or Catch2's.
@@ -127,6 +125,10 @@ endif()
 if(JSPDLOG_BUILD_TESTS)
     enable_testing()
     add_subdirectory(test)
+endif()
+# The fuzz targets are part of the tests, and parse the lines with nlohmann/json.
+if(JSPDLOG_BUILD_FUZZERS AND (NOT JSPDLOG_BUILD_TESTS OR NOT JSPDLOG_TEST_WITH_NLOHMANN))
+    message(FATAL_ERROR "JSPDLOG_BUILD_FUZZERS needs JSPDLOG_BUILD_TESTS=ON and JSPDLOG_TEST_WITH_NLOHMANN=ON")
 endif()
 
 if(JSPDLOG_BUILD_EXAMPLES)

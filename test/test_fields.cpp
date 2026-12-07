@@ -112,7 +112,7 @@ TEST_CASE("fields: a key that would not be written as it is given is rejected at
     {
         try
         {
-            fields f{"k\"\n\xFF", 1};
+            const fields f{"k\"\n\xFF", 1};
             FAIL("no exception");
         }
         catch (const std::invalid_argument &ex)
@@ -200,7 +200,7 @@ TEST_CASE("fields: ordering, replacement and merge", "[fields]")
 {
     SECTION("keys keep insertion order and later inserts replace earlier ones in place")
     {
-        fields p{"b", 1, "a", 2, "b", 3};
+        const fields p{"b", 1, "a", 2, "b", 3};
         CHECK(p.size() == 2);
         CHECK(p.to_json() == R"({"b":3,"a":2})");
         CHECK(p.contains("a"));

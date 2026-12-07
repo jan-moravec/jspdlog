@@ -532,7 +532,8 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
     const auto capture = std::make_shared<test_support::capture_sink>();
     {
         auto pool = std::make_shared<spdlog::details::thread_pool>(64, 1);
-        auto async = std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
+        const auto async =
+            std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
         jspdlog::install_json_formatter(*async, test_support::deterministic_options());
         const auto logger = jspdlog::json_logger::wrap(async);
         {

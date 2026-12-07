@@ -183,7 +183,8 @@ TEST_CASE("interop: an async logger keeps the fields and the message", "[interop
     const auto capture = std::make_shared<capture_sink>();
     {
         auto pool = std::make_shared<spdlog::details::thread_pool>(64, 1);
-        auto async = std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
+        const auto async =
+            std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
         jspdlog::install_json_formatter(*async, deterministic_options());
         const auto logger = jspdlog::json_logger::wrap(async);
         logger.info({"k", 1}, "x");
@@ -269,7 +270,7 @@ TEST_CASE("interop: a lazy value below the level runs only with a backtrace", "[
 
 TEST_CASE("interop: spdlog::set_pattern on a registered logger replaces the formatter", "[interop]")
 {
-    test_support::fixture f("replaced");
+    const test_support::fixture f("replaced");
     spdlog::register_logger(f.logger.spdlog_logger());
     spdlog::set_pattern("%v");
 
@@ -304,7 +305,7 @@ TEST_CASE("interop: formatting errors leave a placeholder and do not reach the e
 #if !JSPDLOG_SPDLOG_V2
 TEST_CASE("interop: registering with the spdlog v1 registry keeps the JSON format", "[interop]")
 {
-    test_support::fixture f("registered");
+    const test_support::fixture f("registered");
     spdlog::register_logger(f.logger.spdlog_logger());
     CHECK(spdlog::get("registered") == f.logger.spdlog_logger());
 
