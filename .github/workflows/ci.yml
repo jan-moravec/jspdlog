@@ -344,14 +344,17 @@ jobs:
           done
 
   install-smoke:
+    # spdlog v1 is the one that the jspdlog build fetches. For v2, spdlog is built and installed first, so the
+    # installed package has to accept an installed spdlog of another major version.
     needs: pre-commit
-    name: install + find_package consumer / ${{ matrix.os }}
+    name: install + find_package consumer / ${{ matrix.os }} / spdlog ${{ matrix.spdlog }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        spdlog: [v1, v2]
     defaults:
       run:
         shell: bash
@@ -371,18 +374,37 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
+      - name: Build and install spdlog v2
+        if: matrix.spdlog == 'v2'
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gabime/spdlog.git "$RUNNER_TEMP/spdlog-src"
+          git -C "$RUNNER_TEMP/spdlog-src" checkout "$SPDLOG_V2_COMMIT"
+          cmake -S "$RUNNER_TEMP/spdlog-src" -B "$RUNNER_TEMP/spdlog-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSPDLOG_BUILD_EXAMPLE=OFF -DSPDLOG_BUILD_TESTS=OFF -DSPDLOG_INSTALL=ON
+          cmake --build "$RUNNER_TEMP/spdlog-build"
+          cmake --install "$RUNNER_TEMP/spdlog-build" --prefix "$RUNNER_TEMP/spdlog-prefix"
+
       - name: Configure, build and install jspdlog
         run: |
-          cmake --preset release -DJSPDLOG_BUILD_TESTS=OFF -DJSPDLOG_BUILD_EXAMPLES=OFF
+          # With the v2 prefix, jspdlog finds the installed spdlog instead of fetching v1.
+          PREFIX_ARG=()
+          if [ "$SPDLOG" = v2 ]; then PREFIX_ARG=("-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/spdlog-prefix"); fi
+          cmake --preset release -DJSPDLOG_BUILD_TESTS=OFF -DJSPDLOG_BUILD_EXAMPLES=OFF "${PREFIX_ARG[@]}"
           cmake --build --preset release
           cmake --install build/release --prefix "$RUNNER_TEMP/jspdlog-prefix"
+        env:
+          SPDLOG: ${{ matrix.spdlog }}
 
       - name: Build and run the install_smoke consumer
         run: |-
-          cmake -S test/install_smoke -B build-smoke -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/jspdlog-prefix"
+          PREFIXES="$RUNNER_TEMP/jspdlog-prefix"
+          if [ "$SPDLOG" = v2 ]; then PREFIXES="$PREFIXES;$RUNNER_TEMP/spdlog-prefix"; fi
+          cmake -S test/install_smoke -B build-smoke -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PREFIXES"
           cmake --build build-smoke
           ./build-smoke/jspdlog_install_smoke
+        env:
+          SPDLOG: ${{ matrix.spdlog }}
 
       - name: Build and run the add_subdirectory consumer
         run: |-

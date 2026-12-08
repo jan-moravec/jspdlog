@@ -31,7 +31,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A discarded nlohmann/json value inside another value is written as `null` instead of making the line invalid.
 
-- The installed CMake package asks for spdlog 1.12 or newer, and the Conan package adds `/utf-8` on MSVC.
+- The installed CMake package accepts spdlog v2 and checks for spdlog 1.12 or newer itself, and the Conan package adds
+  `/utf-8` on MSVC.
+
+- `jspdlog/glaze.h` escapes control characters, which glaze writes raw by default and which made the line invalid JSON.
+
+- On MSVC, logging an nlohmann/json value without `jspdlog/nlohmann.h` compiled and wrote a placeholder. It now fails to
+  compile with a message that names the header.
+
+- raw JSON with line breaks, such as `dump(2)`, no longer splits the log line. Each CR and LF becomes a space.
+
+- The timestamp cache is rebuilt after an exception while building it, instead of leaving a half-built prefix.
 
 - `JSPDLOG_BUILD_FUZZERS=ON` without the tests or nlohmann/json is a CMake error instead of building nothing.
 

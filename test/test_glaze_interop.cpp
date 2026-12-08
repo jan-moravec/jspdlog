@@ -138,3 +138,23 @@ TEST_CASE("glaze: invalid UTF-8 in the text glaze writes is replaced", "[glaze]"
     expected.append(u).append("b").append(u).append("\"},\"valid\":{\"value\":\"\xC3\xA9\"}}");
     CHECK(f.to_json() == expected);
 }
+
+TEST_CASE("glaze: control characters in the text glaze writes are escaped", "[glaze]")
+{
+    text controls;
+    controls.value = std::string(
+        "a\x01"
+        "b\x1f"
+        "c\0d",
+        7
+    );
+    const jspdlog::fields f{"t", controls};
+    const std::string json = f.to_json();
+    // Outside CHECK(): MSVC raw-literal quirk with backslashes.
+    const std::string expected = R"({"t":{"value":"a\u0001b\u001Fc\u0000d"}})";
+    CHECK(json == expected);
+    for (const char c : json)
+    {
+        CHECK(static_cast<unsigned char>(c) >= 0x20U);
+    }
+}
