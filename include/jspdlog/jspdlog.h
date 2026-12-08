@@ -327,7 +327,8 @@ enum class timestamp_format
  * @brief A JSON value that is already serialized, written to the line unchanged.
  *
  * Use it to log arrays or objects produced by a JSON library. jspdlog does not check the text, neither as JSON nor as
- * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value is written as null.
+ * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value is written as null. Each CR and
+ * LF is written as a space, so indented JSON such as items.dump(2) stays on one line.
  *
  * @code
  * logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded");
@@ -1594,8 +1595,35 @@ public:
      */
     static constexpr int MAX_DEPTH = 256;
 
-    /** @brief Writes pre-serialized JSON unchanged, or null when it is empty. */
-    void raw(std::string_view json) { scalar_(json.empty() ? std::string_view{"null"} : json); }
+    /**
+     * @brief Writes pre-serialized JSON as one value, or null when it is empty. Each CR and LF becomes a space, so
+     * pretty-printed JSON keeps the log line whole. In valid JSON they appear only between tokens, so the value is the
+     * same.
+     */
+    void raw(std::string_view json)
+    {
+        if (json.empty())
+        {
+            scalar_("null");
+            return;
+        }
+        auto line_break = json.find_first_of("\r\n");
+        if (line_break == std::string_view::npos)
+        {
+            scalar_(json);
+            return;
+        }
+        separate_();
+        while (line_break != std::string_view::npos)
+        {
+            detail::append(*out_, json.substr(0, line_break));
+            out_->push_back(' ');
+            json.remove_prefix(line_break + 1);
+            line_break = json.find_first_of("\r\n");
+        }
+        detail::append(*out_, json);
+        done_();
+    }
 
     /** @brief Opens an object. Call key and value alternately, then end_object. */
     void begin_object() { open_('{'); }
@@ -2164,6 +2192,18 @@ template <typename T>
 inline constexpr bool has_serializer_v<
     T,
     std::void_t<decltype(serializer<T>::write(std::declval<json_writer &>(), std::declval<const T &>()))>> = true;
+
+/**
+ * @brief Whether a type looks like nlohmann::basic_json, found without including nlohmann. Its implicit conversion
+ * operator makes such a type convertible to std::string_view on MSVC, so the string branch of write_value would take it
+ * and throw at run time. A serializer for the type, such as the one in jspdlog/nlohmann.h, still wins.
+ */
+template <typename T, typename = void>
+inline constexpr bool is_basic_json_like_v = false;
+template <typename T>
+inline constexpr bool is_basic_json_like_v<
+    T,
+    std::void_t<typename T::value_t, typename T::object_t, decltype(std::declval<const T &>().is_discarded())>> = true;
 
 /**
  * @brief Finds jspdlog_serialize by argument-dependent lookup, in the namespace of the type.
@@ -2922,6 +2962,12 @@ void write_value(json_writer &w, const T &v)
     else if constexpr (std::is_same_v<value_type, std::exception_ptr>)
     {
         write_exception_ptr(w, v);
+    }
+    else if constexpr (is_basic_json_like_v<value_type>)
+    {
+        static_assert(
+            dependent_false_v<value_type>, "jspdlog: include <jspdlog/nlohmann.h> to log an nlohmann/json value"
+        );
     }
     else if constexpr (std::is_convertible_v<const value_type &, std::string_view>)
     {
@@ -3748,10 +3794,14 @@ private:
         static constexpr int MINUTES_PER_HOUR = 60;
         detail::broken_down parts;
         const bool local = opts_.timestamp.time_type != spdlog::pattern_time_type::utc;
-        out_of_range_ = !detail::break_down(second.count(), local, parts);
-        cached_second_ = second;
-        if (out_of_range_)
+        // The cache counts as built for a second only after every part is, so an exception while building leaves it
+        // empty and the next call builds it again.
+        cached_second_.reset();
+        const bool in_range = detail::break_down(second.count(), local, parts);
+        if (!in_range)
         {
+            out_of_range_ = true;
+            cached_second_ = second;
             return;
         }
         cached_prefix_.clear();
@@ -3762,14 +3812,18 @@ private:
         if (parts.utc)
         {
             zone_ = "Z\"";
-            return;
         }
-        const int magnitude = parts.offset_minutes < 0 ? -parts.offset_minutes : parts.offset_minutes;
-        zone_.push_back(parts.offset_minutes < 0 ? '-' : '+');
-        detail::append_digits(zone_, magnitude / MINUTES_PER_HOUR, 2);
-        zone_.push_back(':');
-        detail::append_digits(zone_, magnitude % MINUTES_PER_HOUR, 2);
-        zone_.push_back('"');
+        else
+        {
+            const int magnitude = parts.offset_minutes < 0 ? -parts.offset_minutes : parts.offset_minutes;
+            zone_.push_back(parts.offset_minutes < 0 ? '-' : '+');
+            detail::append_digits(zone_, magnitude / MINUTES_PER_HOUR, 2);
+            zone_.push_back(':');
+            detail::append_digits(zone_, magnitude % MINUTES_PER_HOUR, 2);
+            zone_.push_back('"');
+        }
+        out_of_range_ = false;
+        cached_second_ = second;
     }
 
     /** @brief The base name of the file of a call site. */

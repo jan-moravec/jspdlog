@@ -1,7 +1,14 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(spdlog 1.12 CONFIG)
+# No version here: the version file of spdlog accepts only its own major version, so asking for 1.12 would reject
+# spdlog 2. The check below sets the lower bound instead.
+find_dependency(spdlog CONFIG)
+if(spdlog_VERSION AND spdlog_VERSION VERSION_LESS 1.12)
+    set(jspdlog_FOUND FALSE)
+    set(jspdlog_NOT_FOUND_MESSAGE "jspdlog needs spdlog 1.12 or newer, found ${spdlog_VERSION}")
+    return()
+endif()
 
 # jspdlog is a single-header library, so the imported target is hand-rolled
 # here instead of going through install(EXPORT). This makes it work whether

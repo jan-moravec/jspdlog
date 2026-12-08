@@ -4,8 +4,9 @@
  * glz::generic.
  *
  * Include it to log such a value as it is, in a braced list, a fields object, a container or your own serializer. The
- * header writes the value with glz::write_json and its default options, so the value looks as glaze writes it, and
- * inserts the text into the line. Invalid UTF-8 in that text is replaced by U+FFFD, as in every string jspdlog writes.
+ * header writes the value with glz::write and glaze's default options, except that control characters are escaped as
+ * \\u00XX, so the value looks as glaze writes it, and inserts the text into the line. Invalid UTF-8 in that text is
+ * replaced by U+FFFD, as in every string jspdlog writes.
  * If glaze reports an error, the serializer throws std::runtime_error with glaze's error message. In a braced list the
  * value then becomes the placeholder of a serializer that threw, while fields::insert, json_logger::with and
  * json_options::static_fields pass the exception on to the caller.
@@ -110,16 +111,25 @@ inline void replace_invalid_utf8(std::string &text)
         text.swap(out);
     }
 }
+
+/**
+ * @brief The glaze options for writing a value. glaze leaves control characters without a short escape raw by default,
+ * which makes the line invalid JSON, so they are escaped as \\u00XX.
+ */
+struct glaze_write_options : glz::opts
+{
+    bool escape_control_characters = true;
+};
 } // namespace jspdlog::detail
 
-/** @brief Writes a value that glaze writes as JSON, with glz::write_json. */
+/** @brief Writes a value that glaze writes as JSON, with glz::write and glaze_write_options. */
 template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<jspdlog::detail::is_glaze_value_v<T>>>
 {
-    /** @brief Writes the text from glz::write_json, or throws its error. */
+    /** @brief Writes the text from glz::write, or throws its error. */
     static void write(json_writer &w, const T &v)
     {
-        auto text = glz::write_json(v);
+        auto text = glz::write<detail::glaze_write_options{}>(v);
         if (!text)
         {
             throw std::runtime_error("glaze: " + glz::format_error(text.error()));

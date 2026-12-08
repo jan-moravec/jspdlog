@@ -161,6 +161,9 @@ set(JSPDLOG_COMPILE_FAIL_EXTRA)
 if(JSPDLOG_TEST_HAS_CONSTEVAL)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args unused_argument unused_second_argument)
 endif()
+if(JSPDLOG_TEST_WITH_NLOHMANN)
+    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA nlohmann_without_header)
+endif()
 foreach(
     case
     ${JSPDLOG_COMPILE_FAIL_EXTRA}
@@ -186,6 +189,9 @@ foreach(
     foreach(kind fail control)
         add_executable(compile_${kind}_${case} EXCLUDE_FROM_ALL compile_fail/${case}.cpp)
         target_link_libraries(compile_${kind}_${case} PRIVATE jspdlog::jspdlog)
+        if(case STREQUAL nlohmann_without_header)
+            target_link_libraries(compile_${kind}_${case} PRIVATE nlohmann_json::nlohmann_json)
+        endif()
         add_test(
             NAME compile_${kind}.${case}
             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target compile_${kind}_${case} --config $<CONFIG>

@@ -373,3 +373,19 @@ TEST_CASE("fields: a serializer that throws leaves the set unchanged", "[fields]
     p.insert("c", 3);
     CHECK(p.to_json() == R"({"a":1,"b":2,"c":3})");
 }
+
+TEST_CASE("fields: raw_json line breaks become spaces", "[fields]")
+{
+    const std::string json = fields{"v", raw_json{"{\n  \"a\": 1,\r\n  \"b\": [1, 2]\n}"}, "w", 1}.to_json();
+    CHECK(json.find_first_of("\r\n") == std::string::npos);
+    CHECK(json == "{\"v\":{   \"a\": 1,    \"b\": [1, 2] },\"w\":1}");
+    CHECK(fields{"v", raw_json{"[1,2]"}}.to_json() == R"({"v":[1,2]})");
+    // A serializer that calls raw is held to the same rule.
+    spdlog::memory_buf_t buffer;
+    jspdlog::json_writer w(buffer);
+    w.begin_array();
+    w.raw("[1,\n2]");
+    w.raw("1\r\n");
+    w.end_array();
+    CHECK(std::string(buffer.data(), buffer.size()) == "[[1, 2],1  ]");
+}
