@@ -9,7 +9,7 @@ IGNORE='(_deps|build|test|example)/'
 
 llvm-profdata-23 merge -sparse "$BUILD_DIR"/profiles/*.profraw -o "$BUILD_DIR/merged.profdata"
 
-# llvm-cov counts only the binaries it is given, so every test executable and the module the dlclose test loads belong
+# llvm-cov counts only the binaries it is given, so every test executable and the two shared libraries the dlclose and modules tests load belong
 # here. A candidate that is missing is reported, so a renamed target does not drop out of the report without a word.
 CANDIDATES=(
     "$BUILD_DIR/test/jspdlog_tests"
@@ -23,6 +23,7 @@ CANDIDATES=(
     "$BUILD_DIR/test/jspdlog_dlclose_fork_test"
     "$BUILD_DIR/test/libjspdlog_test_module.so"
     "$BUILD_DIR/test/modules/jspdlog_modules_test"
+    "$BUILD_DIR/test/modules/libjspdlog_test_shared.so"
     "$BUILD_DIR"/test/fuzz/fuzz_replay_*
 )
 OBJECTS=()
