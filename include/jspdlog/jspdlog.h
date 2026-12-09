@@ -166,9 +166,9 @@
  * Inline functions of the header use it, so as with assert, the macro and NDEBUG must be the same in every translation
  * unit of a program. Otherwise the program breaks the one definition rule.
  *
- * Two checks depend on the text of a line, not on the program: a payload with the token of another module, and a
- * payload of another jspdlog version. Text logged through a plain spdlog logger can trigger them, so a handler that
- * runs in production should not abort on them. Both messages start with "jspdlog: a payload".
+ * Two checks depend on the text of a line, not on the program. They report a payload with the token of another module
+ * and a payload of another jspdlog version. Text logged through a plain spdlog logger can trigger them, so a handler
+ * that runs in production should not abort on them. Both messages start with "jspdlog: a payload".
  */
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 // Set where JSPDLOG_ASSERT is the default, which does nothing with NDEBUG.
@@ -332,8 +332,7 @@ enum class timestamp_format
  *
  * Use it to log arrays or objects produced by a JSON library. jspdlog does not check the text, neither as JSON nor as
  * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value, or one of only white space, is
- * written as null. Each CR and
- * LF is written as a space, so indented JSON such as items.dump(2) stays on one line.
+ * written as null. Each CR and LF is written as a space, so indented JSON such as items.dump(2) stays on one line.
  *
  * @code
  * logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded");

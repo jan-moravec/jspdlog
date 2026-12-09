@@ -37,13 +37,15 @@ The caller's job:
 - custom serializers, and values written by jspdlog/glaze.h, which the depth limit does not cover
 - keys of fields, with() and static_fields, which throw std::invalid_argument for odd keys, so they should not come from
   data
-- masked and redacted, which hide only the value they wrap. masked always shows its last keep_last characters.
+- masked and redacted, which hide only the value they wrap
+- the last keep_last characters of a masked text, which always show
 - line length, which is unlimited unless max_line_size is set
 - the number of lines, which is the application's job to limit
 - a JSPDLOG_ASSERT handler that runs in production. It should not abort on the two reports that start with "jspdlog: a
   payload", because crafted text logged through plain spdlog can trigger them.
 
-A vulnerability is an invalid JSON line, or a crash or undefined behavior, from data passed through the safe paths above.
+A vulnerability is an invalid JSON line, or a crash or undefined behavior, from data passed through the safe paths
+above.
 
 ## What to expect
 

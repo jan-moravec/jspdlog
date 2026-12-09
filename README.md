@@ -346,16 +346,16 @@ The inline functions of jspdlog use `JSPDLOG_ASSERT`. So the macro and `NDEBUG` 
 a program, also in debug builds without your own macro. Otherwise the program breaks the one definition rule, as it does
 with `assert` in any inline function.
 
-Two reports depend on the text of a line, not on the program. They are a payload with another module's token and a
-payload of another jspdlog version. Text logged through a plain `spdlog::logger` can trigger them, so a handler that
-runs in production should log or count them, not abort. Both messages start with "jspdlog: a payload".
-
 ```cpp
 void report_misuse(const char *what);  // your function; it must not log through the sink that writes the line
 
 #define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : report_misuse(msg))
 #include <jspdlog/jspdlog.h>
 ```
+
+Two reports depend on the text of a line, not on the program. They are a payload with another module's token and a
+payload of another jspdlog version. Text logged through a plain `spdlog::logger` can trigger them, so a handler that
+runs in production should log or count them, not abort. Both messages start with "jspdlog: a payload".
 
 ## Value types
 
@@ -1205,7 +1205,8 @@ truncated field and closing brace already exceed the limit. The limit excludes t
 **Nesting.** One value can open at most 256 objects and arrays inside each other (`json_writer::MAX_DEPTH`). This stops a
 deeply nested value, for example one parsed from untrusted input, from overflowing the stack. A deeper value fails like
 a serializer that throws. In a braced list it becomes a placeholder, and `fields::insert` and `with()` throw
-`std::length_error`. The limit does not look inside `raw_json` or values written by `jspdlog/glaze.h`, because glaze writes them itself.
+`std::length_error`. The limit does not look inside `raw_json` or values written by `jspdlog/glaze.h`, because glaze
+writes them itself.
 
 **Text encoding.** Strings escaped by jspdlog are valid UTF-8. This covers keys, string values, messages, logger names,
 level names, file and function names, and messages logged directly on the `spdlog::logger`. Invalid bytes are replaced
