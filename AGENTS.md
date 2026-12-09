@@ -83,7 +83,10 @@ ctest --preset release -R json_options    # one Catch2 test case by name
 - Code that differs between spdlog versions: the default build uses spdlog v1.17.0. Also configure a build with the
   spdlog v2 commit that CONTRIBUTING.md names, and one with `-DJSPDLOG_SPDLOG_GIT_TAG=v1.12.0` (the oldest supported
   release), for example `cmake --preset debug "-DJSPDLOG_SPDLOG_GIT_TAG=v1.12.0"`, then build and test with the `debug`
-  presets. Keep the quotes: PowerShell splits an unquoted -D argument at the dots.
+  presets. Keep the quotes: PowerShell splits an unquoted -D argument at the dots. On Windows, check spdlog 1.12 with
+  the `release` presets, because {fmt} 9.1 inside spdlog 1.12 triggers STL4043 in MSVC debug builds. The debug check
+  with 1.12 runs on Linux. A `-D` value stays in the build directory's cache. After the check, configure again with
+  `"-DJSPDLOG_SPDLOG_GIT_TAG=v1.17.0"`, or later builds keep the old spdlog.
 - Memory or undefined-behavior-sensitive changes: `clang-asan-ubsan` (Linux).
 - Threading or async changes: `clang-tsan` (Linux).
 - Escaping, formatter or `fields` changes: also `cmake --workflow --preset clang-fuzz` (Linux), then run each target in
