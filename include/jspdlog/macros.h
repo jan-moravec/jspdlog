@@ -63,21 +63,24 @@
 #endif
 
 // The logger and the level are evaluated once. Nothing else in the call runs, unless the level is on or the spdlog v1
-// backtrace stores the call.
+// backtrace stores the call. The pointer is set and used in one expression, so the temporaries in the logger argument,
+// such as a holder that owns the logger, live until the call returns. Nothing is copied, and an rvalue logger is not
+// moved from. The conditional operator pairs the call with void(), so every log overload must stay const and return
+// void. decltype reads the logger argument without running it, and before C++20 a lambda cannot appear there, so a
+// logger argument that contains a lambda does not compile in C++17.
 #define JSPDLOG_DETAIL_LOG(id, logger, lvl, ...)                                                                       \
     do                                                                                                                 \
     {                                                                                                                  \
-        JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION                                                                        \
-        const ::jspdlog::level JSPDLOG_DETAIL_CAT(jspdlog_level_, id) = (lvl);                                         \
-        const auto &JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) =                                                          \
-            ::jspdlog::detail::logger_access::keep((logger), JSPDLOG_DETAIL_CAT(jspdlog_level_, id));                  \
-        if (JSPDLOG_DETAIL_ENABLED(JSPDLOG_DETAIL_CAT(jspdlog_level_, id)) &&                                          \
-            ::jspdlog::detail::logger_access::processes(                                                               \
-                JSPDLOG_DETAIL_CAT(jspdlog_logger_, id), JSPDLOG_DETAIL_CAT(jspdlog_level_, id)                        \
-            ))                                                                                                         \
-        {                                                                                                              \
-            JSPDLOG_DETAIL_CAT(jspdlog_logger_, id).log(JSPDLOG_DETAIL_CAT(jspdlog_level_, id), __VA_ARGS__);          \
-        }                                                                                                              \
+        JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION const ::jspdlog::level JSPDLOG_DETAIL_CAT(jspdlog_level_, id) = (lvl); \
+        decltype(::jspdlog::detail::logger_access::pointer((logger))) JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) =        \
+            nullptr;                                                                                                   \
+        (JSPDLOG_DETAIL_CAT(jspdlog_logger_, id) = ::jspdlog::detail::logger_access::pointer((logger)),                \
+         JSPDLOG_DETAIL_ENABLED(JSPDLOG_DETAIL_CAT(jspdlog_level_, id)) &&                                             \
+             ::jspdlog::detail::logger_access::processes(                                                              \
+                 *JSPDLOG_DETAIL_CAT(jspdlog_logger_, id), JSPDLOG_DETAIL_CAT(jspdlog_level_, id)                      \
+             ))                                                                                                        \
+            ? JSPDLOG_DETAIL_CAT(jspdlog_logger_, id)->log(JSPDLOG_DETAIL_CAT(jspdlog_level_, id), __VA_ARGS__)        \
+            : void();                                                                                                  \
         JSPDLOG_DETAIL_END_CONSTANT_CONDITION                                                                          \
     } while (false)
 

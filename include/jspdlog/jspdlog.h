@@ -119,6 +119,7 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -5358,27 +5359,25 @@ namespace detail
 struct logger_access
 {
     /**
-     * @brief What keep returns for a logger argument of type L. That is a reference to a json_logger that outlives the
-     * macro, and otherwise the macro's own json_logger.
+     * @brief The type a macro logs through for a logger argument of type L. Every class derived from json_logger maps
+     * to json_logger, so a log that the derived class declares does not hide json_logger::log.
      */
     template <typename L>
-    using kept_logger = std::conditional_t<
-        std::is_lvalue_reference_v<L> && std::is_base_of_v<json_logger, std::decay_t<L>>,
-        const json_logger &,
-        json_logger>;
+    using macro_target = std::conditional_t<std::is_base_of_v<json_logger, L>, json_logger, L>;
 
-    /**
-     * @brief The logger a macro logs through, taken while the temporaries of its logger argument still live. A
-     * temporary logger is moved in, so it lives as long as the macro needs it.
-     */
-    template <typename L, std::enable_if_t<!std::is_same_v<std::decay_t<L>, located_logger>, int> = 0>
-    static kept_logger<L> keep(L &&logger, level /*lvl*/)
+    /** @brief The logger a macro logs through. It points into the logger argument, which the macro keeps alive. */
+    template <typename L>
+    static const macro_target<L> *pointer(const L &logger) noexcept
     {
-        return std::forward<L>(logger);
+        return std::addressof(logger);
     }
 
-    /** @brief A located_logger as it is, because it owns its logger. */
-    static located_logger keep(located_logger logger, level /*lvl*/) noexcept { return logger; }
+    /** @brief A std::reference_wrapper to a logger points at the logger it refers to. */
+    template <typename L>
+    static const macro_target<L> *pointer(const std::reference_wrapper<L> &logger) noexcept
+    {
+        return std::addressof(logger.get());
+    }
 
     /** @brief Whether a call at this level reaches spdlog. */
     static bool processes(const json_logger &logger, level lvl) noexcept { return logger.processes_(lvl); }
