@@ -740,7 +740,9 @@ computed. There are three ways to avoid that work:
 
 - **Level macros.** `jspdlog/macros.h` has `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`, `JSPDLOG_WARN`,
   `JSPDLOG_ERROR`, `JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)`. They take the same arguments as the member
-  functions. When the level is off, they evaluate nothing, neither fields nor format arguments.
+  functions. When the level is off, they evaluate nothing, neither fields nor format arguments. The logger argument can
+  reach the logger through a temporary, as in `JSPDLOG_INFO(holder{log}.logger(), "x")`, because the temporary lives
+  until the call returns. Before C++20 the logger argument cannot contain a lambda.
 
   ```cpp
   JSPDLOG_DEBUG(logger, {"plan", explain(q)}, "planned {}", describe(q));
