@@ -251,8 +251,8 @@ namespace
 // Owns a logger that it resets when it ends, like a temporary that a logger argument reaches through.
 struct logger_holder
 {
-    explicit logger_holder(const jspdlog::json_logger &source)
-        : logger_(source)
+    explicit logger_holder(jspdlog::json_logger source)
+        : logger_(std::move(source))
     {
     }
     logger_holder(const logger_holder &) = delete;
@@ -275,7 +275,7 @@ struct derived_logger : jspdlog::json_logger
     }
 
     template <typename... Args>
-    void log(jspdlog::level, Args &&...) const noexcept
+    void log(jspdlog::level /*lvl*/, Args &&.../*args*/) const noexcept
     {
         FAIL("the derived log must not be called");
     }
@@ -300,6 +300,7 @@ TEST_CASE("macros: an rvalue logger is not moved from", "[macros]")
     JSPDLOG_INFO(make_logger(), "x");
     CHECK(f.sink->lines.size() == 1);
 
+    // NOLINTNEXTLINE(performance-move-const-arg): the point is that the macro does not move from it
     JSPDLOG_INFO(std::move(f.logger), "y");
     CHECK(f.sink->lines.size() == 2);
     f.logger.info("z");
