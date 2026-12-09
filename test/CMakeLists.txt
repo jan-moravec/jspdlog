@@ -164,6 +164,27 @@ endif()
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA nlohmann_without_header)
 endif()
+# The text a case must print, as a regular expression. A case without one passes on any compile error, because the
+# compilers word the failure of overload resolution differently. Every text starts as its message starts, with
+# "jspdlog: " or "fields: ", so the echo of a source line, which GCC and Clang print, cannot match it. The loop below
+# checks that the source of a case does not contain its own text.
+set(JSPDLOG_COMPILE_FAIL_EXPECT_value_pointer "jspdlog: pointers are rejected")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_value_wchar "jspdlog: wchar_t, char8_t")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_value_steady_clock "jspdlog: only system_clock time points")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_value_unknown "jspdlog: no JSON form for this type")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_value_implicit_bool "jspdlog: no JSON form for this type")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_odd_fields "fields: expected key/value pairs")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_too_many_fields "jspdlog: a braced list holds at most 16 fields")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_with_lazy "jspdlog: a callable value is lazy")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_fields_lazy "jspdlog: a callable value is lazy")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_lazy_mutable "jspdlog: a lazy value is called as const")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_lazy_returns_callable "jspdlog: a lazy value must return a value")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_nlohmann_without_header "jspdlog: include <jspdlog/nlohmann\\.h>")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_argument "format_string_has_fewer_fields_than_arguments")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_second_argument "format_string_has_fewer_fields_than_arguments")
+# Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
+set(JSPDLOG_COMPILE_FAIL_EXPECT_no_exceptions "jspdlog needs C\\+\\+ exceptions")
+
 foreach(
     case
     ${JSPDLOG_COMPILE_FAIL_EXTRA}
@@ -200,18 +221,26 @@ foreach(
     endforeach()
     target_compile_definitions(compile_control_${case} PRIVATE JSPDLOG_COMPILE_FAIL_CONTROL)
     jspdlog_set_warnings(compile_control_${case})
-    set_tests_properties(compile_fail.${case} PROPERTIES WILL_FAIL TRUE)
+    # PASS_REGULAR_EXPRESSION makes CTest ignore the exit code. A case that builds by mistake prints none of the text,
+    # so it still fails.
+    if(DEFINED JSPDLOG_COMPILE_FAIL_EXPECT_${case})
+        file(READ compile_fail/${case}.cpp case_source)
+        if(case_source MATCHES "${JSPDLOG_COMPILE_FAIL_EXPECT_${case}}")
+            message(FATAL_ERROR "compile_fail/${case}.cpp contains the text its error must print")
+        endif()
+        set_tests_properties(
+            compile_fail.${case}
+            PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "${JSPDLOG_COMPILE_FAIL_EXPECT_${case}}"
+        )
+    else()
+        set_tests_properties(compile_fail.${case} PROPERTIES WILL_FAIL TRUE)
+    endif()
 endforeach()
-# Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
 if(MSVC)
     target_compile_options(compile_fail_no_exceptions PRIVATE /EHs-c-)
 else()
     target_compile_options(compile_fail_no_exceptions PRIVATE -fno-exceptions)
 endif()
-set_tests_properties(
-    compile_fail.no_exceptions
-    PROPERTIES WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "jspdlog needs C\\+\\+ exceptions"
-)
 
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     # nlohmann.cpp only includes jspdlog/nlohmann.h, so the header is also compiled on its own.

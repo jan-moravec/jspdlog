@@ -101,5 +101,5 @@ repos:
         entry: python scripts/ci/check-version.py
         pass_filenames: false
         files: >-
-          (?x)^(CMakeLists\.txt|include/jspdlog/jspdlog\.h|packaging/vcpkg/ports/jspdlog/vcpkg\.json|conanfile\.py|
-          scripts/ci/check-version\.py)$
+          (?x)^(CMakeLists\.txt|README\.md|include/jspdlog/jspdlog\.h|packaging/vcpkg/ports/jspdlog/vcpkg\.json|
+          conanfile\.py|scripts/ci/check-version\.py)$
