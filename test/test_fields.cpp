@@ -65,6 +65,9 @@ TEST_CASE("fields: raw_json and nesting", "[fields]")
 {
     CHECK(fields{"v", raw_json{"[1,2]"}}.to_json() == R"({"v":[1,2]})");
     CHECK(fields{"v", raw_json{""}}.to_json() == R"({"v":null})");
+    CHECK(fields{"v", raw_json{" "}}.to_json() == R"({"v":null})");
+    CHECK(fields{"v", raw_json{"\n"}}.to_json() == R"({"v":null})");
+    CHECK(fields{"v", raw_json{"\r\n\t "}}.to_json() == R"({"v":null})");
     CHECK(fields{"v", fields{"a", 1, "b", "x"}}.to_json() == R"({"v":{"a":1,"b":"x"}})");
     CHECK(fields{"v", fields{}}.to_json() == R"({"v":{}})");
     CHECK(fields{"v", fields{"w", fields{"x", 1}}}.to_json() == R"({"v":{"w":{"x":1}}})");

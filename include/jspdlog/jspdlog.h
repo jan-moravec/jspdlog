@@ -165,6 +165,10 @@
  *
  * Inline functions of the header use it, so as with assert, the macro and NDEBUG must be the same in every translation
  * unit of a program. Otherwise the program breaks the one definition rule.
+ *
+ * Two checks depend on the text of a line, not on the program. They report a payload with the token of another module
+ * and a payload of another jspdlog version. Text logged through a plain spdlog logger can trigger them, so a handler
+ * that runs in production should not abort on them. Both messages start with "jspdlog: a payload".
  */
 #define JSPDLOG_ASSERT(cond, msg) assert((cond) && (msg))
 // Set where JSPDLOG_ASSERT is the default, which does nothing with NDEBUG.
@@ -327,8 +331,8 @@ enum class timestamp_format
  * @brief A JSON value that is already serialized, written to the line unchanged.
  *
  * Use it to log arrays or objects produced by a JSON library. jspdlog does not check the text, neither as JSON nor as
- * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value is written as null. Each CR and
- * LF is written as a space, so indented JSON such as items.dump(2) stays on one line.
+ * UTF-8, so the caller must make sure it is valid JSON in valid UTF-8. An empty value, or one of only white space, is
+ * written as null. Each CR and LF is written as a space, so indented JSON such as items.dump(2) stays on one line.
  *
  * @code
  * logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded");
@@ -392,8 +396,9 @@ struct masked_value
  * @brief Logs only the last keep_last characters of a text, and writes every other character as *.
  *
  * It counts code points, so a character of several bytes is never cut. Each byte of invalid UTF-8 counts as one
- * character. A text of keep_last characters or fewer is written whole, so keep_last must be smaller than the shortest
- * secret. The length of the text shows in the line. A null C string is written as null.
+ * character. A text of keep_last characters or fewer is masked completely. A longer text always shows its last
+ * keep_last characters, so keep_last must be well below the length of the shortest secret. The length of the text shows
+ * in the line. A null C string is written as null.
  *
  * An lvalue is held by reference and must outlive the result, which is always true within a logging call. A temporary
  * is moved into the result. So a lazy value that returns the result must wrap a temporary, as in masked(load_card(),
@@ -819,8 +824,9 @@ inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + (SIZE_COUNT 
 /**
  * @brief The byte after the token, which names the layout of the payload. Change it whenever the layout changes.
  *
- * A payload from another jspdlog version also has another token. This byte lets a debug build say why such a payload is
- * not accepted.
+ * A payload from another jspdlog version usually has another token, which a debug build reports. Two versions can share
+ * one token, because process_token is not in a namespace that changes with the version. This byte then makes a payload
+ * of the other version foreign, so it is escaped into the message and not reported.
  */
 inline constexpr char PAYLOAD_VERSION = '2';
 /** @brief Largest size that a payload can hold for its fields or its exception section. */
@@ -1189,8 +1195,8 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
     }
     if (p[TOKEN_SIZE] != PAYLOAD_VERSION)
     {
-        // Our own token with another version byte is damaged or forged text, not another version. It is foreign, and
-        // not reported.
+        // Our own token with another version byte is damaged or forged text, or a payload of another version that
+        // shares the token. It is foreign either way, and not reported.
         parsed_payload other;
         other.other_version = !own;
         return other;
@@ -1596,13 +1602,13 @@ public:
     static constexpr int MAX_DEPTH = 256;
 
     /**
-     * @brief Writes pre-serialized JSON as one value, or null when it is empty. Each CR and LF becomes a space, so
-     * pretty-printed JSON keeps the log line whole. In valid JSON they appear only between tokens, so the value is the
-     * same.
+     * @brief Writes pre-serialized JSON as one value, or null when it is empty or holds only white space. Each CR and
+     * LF becomes a space, so pretty-printed JSON keeps the log line whole. In valid JSON they appear only between
+     * tokens, so the value is the same.
      */
     void raw(std::string_view json)
     {
-        if (json.empty())
+        if (json.find_first_not_of(" \t\r\n") == std::string_view::npos)
         {
             scalar_("null");
             return;
@@ -2513,7 +2519,10 @@ inline std::size_t masked_character_size(std::string_view text, std::size_t at) 
     return step.valid ? step.size : 1;
 }
 
-/** @brief Writes text as a string with every character but the last keep_last replaced by *. */
+/**
+ * @brief Writes text as a string with every character but the last keep_last replaced by *. A text of keep_last
+ * characters or fewer is masked completely.
+ */
 inline void write_masked(json_writer &w, std::string_view text, std::size_t keep_last)
 {
     std::size_t characters = 0;
@@ -2523,7 +2532,7 @@ inline void write_masked(json_writer &w, std::string_view text, std::size_t keep
     }
     spdlog::memory_buf_t out;
     std::size_t at = 0;
-    for (std::size_t hidden = characters > keep_last ? characters - keep_last : 0; hidden > 0; --hidden)
+    for (std::size_t hidden = characters > keep_last ? characters - keep_last : characters; hidden > 0; --hidden)
     {
         out.push_back('*');
         at += masked_character_size(text, at);
