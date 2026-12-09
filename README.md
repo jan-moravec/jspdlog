@@ -1135,6 +1135,9 @@ jspdlog never registers its loggers and never changes spdlog's global state. You
 | `SPDLOG_USE_STD_FORMAT` | Supported with spdlog v1 and C++20. `fmt::runtime` is not available then.          |
 | `SPDLOG_NO_EXCEPTIONS`  | Not supported: the header stops with an `#error`. jspdlog needs C++ exceptions.    |
 
+With `SPDLOG_USE_STD_FORMAT`, `fmt::runtime` is not available. `std::runtime_format` works where the standard library
+reports `__cpp_lib_format` 202311L or newer.
+
 spdlog's MDC, the `%&` flag, is global thread-local state, and jspdlog does not write it. Use `with()` instead.
 
 ### spdlog v1 and v2

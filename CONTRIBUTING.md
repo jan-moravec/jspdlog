@@ -31,7 +31,10 @@ This is the developer reference for jspdlog: building, testing, code style, pull
 - An internet connection on the first configure: spdlog, Catch2, nlohmann/json and RapidJSON are fetched with
   `FetchContent` unless an installed package is found. Boost and glaze are fetched only for the options that test them.
   spdlog defaults to v1.17.0; pass another tag from 1.12 on, or the v2 commit that
-  [spdlog v2](#spdlog-v2) names, with `-DJSPDLOG_SPDLOG_GIT_TAG=...`.
+  [spdlog v2](#spdlog-v2) names, with `-DJSPDLOG_SPDLOG_GIT_TAG=...`. On Windows, check spdlog 1.12 with the `release`
+  presets, because {fmt} 9.1 inside spdlog 1.12 triggers STL4043 in MSVC debug builds. The debug check with 1.12 runs on
+  Linux. The `-D` value stays in the build directory's cache, so after the check configure again with
+  `"-DJSPDLOG_SPDLOG_GIT_TAG=v1.17.0"`, or later builds keep the old spdlog.
 - For the checks: Python 3.10+ and `pip install pre-commit==4.7.0`, the version CI uses.
 
 ## Building
