@@ -69,8 +69,8 @@ void jspdlog_serialize(jspdlog::json_writer &w, const node &n)
     }
 }
 
-// The text with every character but the last keep replaced by *, where a character is a code point or one byte of
-// invalid UTF-8, as it is written.
+// The text with every character but the last keep replaced by *, or every character when there are keep or fewer, where
+// a character is a code point or one byte of invalid UTF-8, as it is written.
 std::string masked_model(std::string_view secret, std::size_t keep)
 {
     std::vector<std::string_view> characters;
@@ -84,7 +84,7 @@ std::string masked_model(std::string_view secret, std::size_t keep)
             }
         }
     );
-    const std::size_t hidden = characters.size() > keep ? characters.size() - keep : 0;
+    const std::size_t hidden = characters.size() > keep ? characters.size() - keep : characters.size();
     std::string kept;
     for (std::size_t i = hidden; i < characters.size(); ++i)
     {

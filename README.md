@@ -346,6 +346,10 @@ The inline functions of jspdlog use `JSPDLOG_ASSERT`. So the macro and `NDEBUG` 
 a program, also in debug builds without your own macro. Otherwise the program breaks the one definition rule, as it does
 with `assert` in any inline function.
 
+Two reports depend on the text of a line, not on the program. They are a payload with another module's token and a
+payload of another jspdlog version. Text logged through a plain `spdlog::logger` can trigger them, so a handler that
+runs in production should log or count them, not abort. Both messages start with "jspdlog: a payload".
+
 ```cpp
 void report_misuse(const char *what);  // your function; it must not log through the sink that writes the line
 
@@ -376,7 +380,7 @@ Values keep their JSON type when they are nested. So
 | `std::variant`                                              | the active alternative; `null` when valueless                            |
 | `std::exception` and derived types, `std::exception_ptr`    | object with `type`, `message` and `cause`, see [Exceptions](#exceptions) |
 | `jspdlog::fields`                                           | nested object                                                            |
-| `jspdlog::raw_json{"..."}`                                  | inserted as is, not checked (an empty string is `null`)                  |
+| `jspdlog::raw_json{"..."}`                                  | inserted as is, not checked (an empty or blank string is `null`)         |
 | your own types                                              | through `jspdlog_serialize` or `jspdlog::serializer`, below              |
 
 - **Durations** are integers when each tick is a whole number of milliseconds, as for `milliseconds` and `seconds`.
@@ -440,6 +444,9 @@ logger.info({"card", jspdlog::masked(card, 4)}, "charged");      // "card":"****
 `redacted(v)` never reads the value, whatever its type. `masked(text, keep_last)` replaces every character except the
 last `keep_last` with `*`. Both hide only the value you wrap. If a message or another field repeats it, it is not
 hidden there. There is no redaction by key name.
+
+A text of `keep_last` characters or fewer is masked completely. A longer text always shows its last `keep_last`
+characters, so choose `keep_last` well below the length of the shortest secret.
 
 ### Bytes
 
@@ -1184,7 +1191,10 @@ If a module breaks the rule, its lines are still valid JSON, but their fields en
 | `error_handler` with that sink as `error_report_options::sink` | The sink's formatter escapes each report into the message |
 
 Debug builds report a line with another module's token, or from another jspdlog version, through `JSPDLOG_ASSERT`. All
-modules of a process should use the same jspdlog version. Example: [16_libraries.cpp](example/16_libraries.cpp).
+modules of a process should use the same jspdlog version. Text logged through a plain spdlog logger can trigger the same
+report if it starts with `jspdlog:` and has the shape of a payload. This is rare, but fuzzing code that logs its input
+can find it. A fuzz build can define `JSPDLOG_ASSERT` to skip these two messages. Example:
+[16_libraries.cpp](example/16_libraries.cpp).
 
 ## Guarantees and limits
 
@@ -1195,7 +1205,7 @@ truncated field and closing brace already exceed the limit. The limit excludes t
 **Nesting.** One value can open at most 256 objects and arrays inside each other (`json_writer::MAX_DEPTH`). This stops a
 deeply nested value, for example one parsed from untrusted input, from overflowing the stack. A deeper value fails like
 a serializer that throws. In a braced list it becomes a placeholder, and `fields::insert` and `with()` throw
-`std::length_error`. The limit does not look inside `raw_json`.
+`std::length_error`. The limit does not look inside `raw_json` or values written by `jspdlog/glaze.h`, because glaze writes them itself.
 
 **Text encoding.** Strings escaped by jspdlog are valid UTF-8. This covers keys, string values, messages, logger names,
 level names, file and function names, and messages logged directly on the `spdlog::logger`. Invalid bytes are replaced

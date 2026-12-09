@@ -25,7 +25,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `json_formatter` can no longer be copied. Use `clone`.
 
+- **Breaking:** `masked(text, keep_last)` masks a text of `keep_last` characters or fewer completely. It used to write
+  it whole.
+
 ### Fixed
+
+- A `raw_json` of only white space is written as `null` instead of making the line invalid JSON.
 
 - A deeply nested value no longer overflows the stack in a logging call.
 

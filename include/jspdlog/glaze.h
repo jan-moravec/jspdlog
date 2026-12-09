@@ -11,6 +11,9 @@
  * value then becomes the placeholder of a serializer that threw, while fields::insert, json_logger::with and
  * json_options::static_fields pass the exception on to the caller.
  *
+ * The nesting limit of json_writer does not apply, because glaze writes the whole value. Check the depth of a
+ * glz::generic parsed from untrusted input before logging it.
+ *
  * glaze needs C++23, and so does this header. It is tested with glaze 9.1.
  *
  * Types that jspdlog already writes keep jspdlog's form: standard containers, strings, optionals, variants, tuples,

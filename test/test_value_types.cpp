@@ -409,6 +409,7 @@ TEST_CASE("value types: a serializer can nest fields and raw_json", "[value_type
     CHECK(line_of({"v", std::vector<fields>{{"a", 1}, {}}}) == R"({"v":[{"a":1},{}]})");
     CHECK(line_of({"v", std::optional<fields>{fields{"a", 1}}}) == R"({"v":{"a":1}})");
     CHECK(line_of({"v", std::vector<jspdlog::raw_json>{{"[1]"}, {""}}}) == R"({"v":[[1],null]})");
+    CHECK(line_of({"v", std::vector<jspdlog::raw_json>{{" "}, {"\n"}}}) == R"({"v":[null,null]})");
 }
 
 TEST_CASE("value types: every line is one JSON object", "[value_types]")
@@ -605,9 +606,11 @@ TEST_CASE("value types: a masked text keeps its last characters", "[value_types]
     SECTION("keep_last of 0 and larger than the text")
     {
         CHECK(fields{"v", jspdlog::masked("secret", 0)}.to_json() == R"({"v":"******"})");
-        CHECK(fields{"v", jspdlog::masked("abc", 3)}.to_json() == R"({"v":"abc"})");
-        CHECK(fields{"v", jspdlog::masked("abc", 100)}.to_json() == R"({"v":"abc"})");
+        CHECK(fields{"v", jspdlog::masked("abc", 3)}.to_json() == R"({"v":"***"})");
+        CHECK(fields{"v", jspdlog::masked("abc", 100)}.to_json() == R"({"v":"***"})");
+        CHECK(fields{"v", jspdlog::masked("1234", 4)}.to_json() == R"({"v":"****"})");
         CHECK(fields{"v", jspdlog::masked("", 4)}.to_json() == R"({"v":""})");
+        CHECK(fields{"v", jspdlog::masked("\xC5\xBE\xC5\xA1", 2)}.to_json() == R"({"v":"**"})");
     }
     SECTION("characters of several bytes are counted once and never cut")
     {

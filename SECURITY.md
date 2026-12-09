@@ -19,6 +19,32 @@ Include:
 - Steps to reproduce (build flags, sample input, or proof-of-concept)
 - Affected versions or commit SHAs, if known
 
+## What jspdlog protects against
+
+Safe with untrusted input:
+
+- messages and format arguments
+- string values and the keys of map values
+- odd keys in a braced list, which are escaped
+- invalid UTF-8, which becomes U+FFFD
+- values nested deeper than 256 levels, when jspdlog writes them
+- text logged through any spdlog logger whose sink has a json_formatter, which stays valid JSON also when it looks like
+  a payload
+
+The caller's job:
+
+- raw_json, which jspdlog does not check
+- custom serializers, and values written by jspdlog/glaze.h, which the depth limit does not cover
+- keys of fields, with() and static_fields, which throw std::invalid_argument for odd keys, so they should not come from
+  data
+- masked and redacted, which hide only the value they wrap. masked always shows its last keep_last characters.
+- line length, which is unlimited unless max_line_size is set
+- the number of lines, which is the application's job to limit
+- a JSPDLOG_ASSERT handler that runs in production. It should not abort on the two reports that start with "jspdlog: a
+  payload", because crafted text logged through plain spdlog can trigger them.
+
+A vulnerability is an invalid JSON line, or a crash or undefined behavior, from data passed through the safe paths above.
+
 ## What to expect
 
 - You should receive an initial acknowledgment within **7 days** when contact is possible.
