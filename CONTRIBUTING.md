@@ -193,8 +193,9 @@ an editor over them.
 ### In CI
 
 The `fuzz` job fuzzes each target for 60 seconds on every pull request and uploads the reproducer on a crash. The
-`fuzz-long` workflow takes the time per target as an input (default 1800 seconds) and also runs weekly, opening an issue
-on a crash.
+`fuzz-long` workflow takes the time per target as an input (default 1800 seconds) and also runs weekly. On a crash it
+opens an issue with the `fuzzing` label, or comments on the open one. Nothing closes that issue, because a week without
+a crash does not prove a fix: close it with the fix.
 
 ## Benchmarks
 

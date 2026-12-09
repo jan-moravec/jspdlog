@@ -21,8 +21,9 @@ jobs:
       seconds: ${{ fromJSON(inputs.seconds || 1800) }}
 
   report:
-    # One issue per failed weekly run. The crashing input is in the run's artifacts; add it to
-    # test/fuzz/regressions/<target>/ with the fix.
+    # One open issue at a time: later failures add a comment to it. A passing week does not prove a fix, so nothing
+    # closes it automatically. The crashing input is in the run's artifacts; add it to test/fuzz/regressions/<target>/
+    # with the fix. The fuzzing label must exist in the repository.
     needs: fuzz
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
@@ -31,13 +32,17 @@ jobs:
       contents: read
       issues: write
     steps:
-      - name: Open an issue
+      - name: Open or update an issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |-
-          gh issue create \
-            --title "Fuzz crash found by the weekly run" \
-            --body "A fuzz target failed. The reproducer is attached to the run: $RUN_URL" \
-            --label fuzzing
+          set -euo pipefail
+          body="A fuzz target failed. The reproducer is attached to the run: $RUN_URL"
+          issue="$(gh issue list --label fuzzing --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "Fuzz crash found by the weekly run" --body "$body" --label fuzzing
+          fi
