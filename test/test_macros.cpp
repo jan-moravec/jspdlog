@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 using test_support::fixture;
 
@@ -242,4 +243,74 @@ TEST_CASE("macros: a variable that only a macro uses is used", "[macros]")
     const int only_logged = 42;
     JSPDLOG_INFO(f.logger, {"v", only_logged});
     CHECK(f.last() == R"({"logger":"t","level":"info","v":42})");
+}
+
+namespace
+{
+
+// Owns a logger that it resets when it ends, like a temporary that a logger argument reaches through.
+struct logger_holder
+{
+    explicit logger_holder(jspdlog::json_logger source)
+        : logger_(std::move(source))
+    {
+    }
+    logger_holder(const logger_holder &) = delete;
+    logger_holder &operator=(const logger_holder &) = delete;
+    ~logger_holder() { logger_ = jspdlog::json_logger{}; }
+
+    const jspdlog::json_logger &logger() const { return logger_; }
+
+private:
+    jspdlog::json_logger logger_;
+};
+
+// Declares its own log, which hides json_logger::log. The macros still call json_logger::log.
+struct derived_logger : jspdlog::json_logger
+{
+    using json_logger::json_logger;
+    explicit derived_logger(const json_logger &base)
+        : json_logger(base)
+    {
+    }
+
+    template <typename... Args>
+    void log(jspdlog::level /*lvl*/, Args &&.../*args*/) const noexcept
+    {
+        FAIL("the derived log must not be called");
+    }
+};
+
+} // namespace
+
+TEST_CASE("macros: a logger reached through a temporary lives until the call returns", "[macros]")
+{
+    const fixture f;
+    JSPDLOG_INFO(logger_holder{f.logger}.logger(), "x");
+    CHECK(f.sink->lines.size() == 1);
+    JSPDLOG_LOG(logger_holder{f.logger}.logger(), jspdlog::level::warn, "y");
+    CHECK(f.sink->lines.size() == 2);
+    CHECK(f.last() == R"({"logger":"t","level":"warning","message":"y"})");
+}
+
+TEST_CASE("macros: an rvalue logger is not moved from", "[macros]")
+{
+    fixture f;
+    const auto make_logger = [&f] { return f.logger; };
+    JSPDLOG_INFO(make_logger(), "x");
+    CHECK(f.sink->lines.size() == 1);
+
+    // NOLINTNEXTLINE(performance-move-const-arg): the point is that the macro does not move from it
+    JSPDLOG_INFO(std::move(f.logger), "y");
+    CHECK(f.sink->lines.size() == 2);
+    f.logger.info("z");
+    CHECK(f.sink->lines.size() == 3);
+}
+
+TEST_CASE("macros: a class derived from json_logger logs through json_logger::log", "[macros]")
+{
+    const fixture f;
+    const derived_logger derived{f.logger};
+    JSPDLOG_INFO(derived, "x");
+    CHECK(f.sink->lines.size() == 1);
 }

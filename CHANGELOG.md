@@ -30,6 +30,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A level macro such as `JSPDLOG_INFO` keeps the temporaries in its logger argument, such as the holder in
+  `holder{log}.logger()`, alive until the call returns. It used to log through a destroyed logger. An rvalue logger, as
+  in `JSPDLOG_INFO(std::move(log), "x")`, is no longer moved from. A logger argument that contains a lambda does not
+  compile before C++20.
+
 - A `raw_json` of only white space is written as `null` instead of making the line invalid JSON.
 
 - A deeply nested value no longer overflows the stack in a logging call.
