@@ -30,6 +30,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A level macro below `JSPDLOG_ACTIVE_LEVEL` type-checks its call through the same logger forms as a written call, so
+  `JSPDLOG_DEBUG(std::ref(log), "x")` compiles when debug is removed, and a class derived from `json_logger` is checked
+  against `json_logger::log`.
+
+- With `jspdlog/glaze.h`, a reflected aggregate with an `operator()` is called as a lazy value instead of being written
+  as an object.
+
+- A null `char` pointer as a field key fails a `JSPDLOG_ASSERT` and is written as `"null"` instead of being undefined
+  behavior.
+
+- The error handler skips a report sink whose level filters errors out, and flushes the sink after each report, so a
+  report survives a crash that follows it.
+
+- Including jspdlog with `-Wundef` and no {fmt} defined no longer warns about `FMT_VERSION`.
+
 - A level macro such as `JSPDLOG_INFO` keeps the temporaries in its logger argument, such as the holder in
   `holder{log}.logger()`, alive until the call returns. It used to log through a destroyed logger. An rvalue logger, as
   in `JSPDLOG_INFO(std::move(log), "x")`, is no longer moved from. A logger argument that contains a lambda does not

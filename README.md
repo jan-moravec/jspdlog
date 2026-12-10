@@ -156,7 +156,7 @@ project.
 - On MSVC, the `/utf-8` compiler option, which {fmt} needs. The CMake target adds it for you.
 
 CI builds and tests jspdlog with GCC 11 and 13, Clang 15, 18 and 23, AppleClang and MSVC. It uses C++17 and C++20 on
-Linux, macOS and Windows.
+Linux, macOS and Windows, and C++23 on Linux.
 
 ## Install
 
@@ -905,7 +905,9 @@ are, integers stay integers, and NaN and infinity are written as `null`.
 works as a value, and so does `glz::generic`. The header needs C++23, as glaze does, and is tested with glaze 9.1. It
 writes the value with `glz::write`, so it looks as glaze writes it, escapes control characters as `\u00XX` and
 replaces invalid UTF-8 in that text. Types that jspdlog already writes, such as standard containers, enums or types
-with a `jspdlog_serialize` function, keep jspdlog's form. An enum with `glz::meta` is still written by glaze when it is a member of a type that glaze writes.
+with a `jspdlog_serialize` function, keep jspdlog's form. An enum with `glz::meta` is still written by glaze when it
+is a member of a type that glaze writes. A reflected aggregate that can be called without arguments stays a
+[lazy value](#skipping-work-when-a-level-is-off), as it is without glaze.h.
 
 ```cpp
 #include <jspdlog/glaze.h>

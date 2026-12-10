@@ -92,7 +92,7 @@
         JSPDLOG_DETAIL_BEGIN_CONSTANT_CONDITION                                                                        \
         if (false)                                                                                                     \
         {                                                                                                              \
-            (logger).log(lvl, __VA_ARGS__);                                                                            \
+            ::jspdlog::detail::logger_access::pointer((logger))->log(lvl, __VA_ARGS__);                                \
         }                                                                                                              \
         JSPDLOG_DETAIL_END_CONSTANT_CONDITION                                                                          \
     } while (false)

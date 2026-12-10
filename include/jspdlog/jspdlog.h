@@ -726,6 +726,8 @@ std::string_view char_array_view(const A &array) noexcept
  * @brief Views a field key. A char array of a known size ends at its first null character or at its end, so a buffer
  * that holds no null character is not read past.
  *
+ * A null char pointer is a failed assert and the key "null", as a null char pointer value is written as null.
+ *
  * It is noexcept because logging calls are, so a key type whose conversion to std::string_view throws ends the program.
  */
 template <typename K>
@@ -734,6 +736,14 @@ std::string_view key_view(K &key) noexcept
     if constexpr (is_char_array_v<std::remove_cv_t<K>> && std::extent_v<K> != 0)
     {
         return char_array_view(key);
+    }
+    else if constexpr (
+        std::is_pointer_v<std::remove_cv_t<K>> &&
+        std::is_same_v<std::remove_cv_t<std::remove_pointer_t<std::remove_cv_t<K>>>, char>
+    )
+    {
+        JSPDLOG_ASSERT(key != nullptr, "a field key must not be a null pointer");
+        return key != nullptr ? std::string_view(key) : std::string_view("null");
     }
     else
     {
@@ -2324,7 +2334,7 @@ template <typename E>
 void detect(...);
 } // namespace format_as_adl
 
-#if FMT_VERSION >= 100000
+#if defined(FMT_VERSION) && FMT_VERSION >= 100000
 /** @brief What format_as returns for an enum, or void when there is none. */
 template <typename E>
 using format_as_result_t = decltype(format_as_adl::detect<E>(0));

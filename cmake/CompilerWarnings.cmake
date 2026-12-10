@@ -45,6 +45,7 @@ function(jspdlog_set_warnings target)
         -Wdouble-promotion
         -Wformat=2
         -Wimplicit-fallthrough
+        -Wundef
     )
 
     set(gcc_warnings

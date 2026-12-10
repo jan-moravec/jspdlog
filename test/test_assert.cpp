@@ -419,6 +419,18 @@ TEST_CASE("assert: flat call site keys are reserved instead of the source key", 
     CHECK(failures().size() == 3);
 }
 
+TEST_CASE("assert: a null pointer as a field key is reported and written as \"null\"", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    char *mutable_key = nullptr;
+    const char *const_key = nullptr;
+    f.logger.info({mutable_key, 1});
+    f.logger.info({const_key, 2});
+    CHECK(f.last() == R"({"logger":"t","level":"info","null":2})");
+    CHECK(failures().size() == 2);
+}
+
 // With consteval the same call does not compile, which compile_fail covers.
 #ifndef __cpp_consteval
 TEST_CASE("assert: an argument without a replacement field is reported where the check runs at run time", "[assert]")

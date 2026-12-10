@@ -333,8 +333,8 @@ pre-commit run --all-files
 ```
 
 The hooks are clang-format, gersemi (CMake), mdformat and markdownlint (Markdown), yamlfmt and yamllint (YAML), ruff
-(Python), codespell, actionlint and zizmor (GitHub Actions), and the comment checker. CI runs the same hooks at the same
-versions.
+(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), the comment checker and check-version. CI
+runs the same hooks at the same versions.
 
 ## Pull requests
 
