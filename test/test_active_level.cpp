@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
 #include <stdexcept>
 
 static_assert(JSPDLOG_ACTIVE_LEVEL == SPDLOG_LEVEL_INFO, "this unit must be built with JSPDLOG_ACTIVE_LEVEL=info");
@@ -24,6 +25,22 @@ int next()
 {
     return ++evaluations;
 }
+
+// Its own log hides json_logger::log. The macros call json_logger::log, also for a removed call.
+struct derived_logger : jspdlog::json_logger
+{
+    using json_logger::json_logger;
+    explicit derived_logger(const json_logger &base)
+        : json_logger(base)
+    {
+    }
+
+    template <typename... Args>
+    void log(jspdlog::level /*lvl*/, Args &&.../*args*/) const noexcept
+    {
+        FAIL("the derived log must not be called");
+    }
+};
 
 } // namespace
 
@@ -55,6 +72,21 @@ TEST_CASE("active level: calls below it are removed, calls at or above it are wr
     // The member functions do not read JSPDLOG_ACTIVE_LEVEL.
     f.logger.debug("debug through the member function");
     CHECK(f.sink->lines.size() == 6);
+}
+
+TEST_CASE("active level: a removed call takes the logger forms of a written call", "[active_level]")
+{
+    const test_support::fixture f;
+    evaluations = 0;
+
+    JSPDLOG_DEBUG(std::ref(f.logger), {"v", next()}, "removed through std::ref");
+    const derived_logger derived{f.logger};
+    JSPDLOG_DEBUG(derived, {"v", next()}, "removed on a derived logger");
+    CHECK(evaluations == 0);
+    CHECK(f.sink->lines.empty());
+
+    JSPDLOG_INFO(std::ref(f.logger), "written through std::ref");
+    CHECK(f.sink->lines.size() == 1);
 }
 
 TEST_CASE("active level: exception forms through the macros", "[active_level]")

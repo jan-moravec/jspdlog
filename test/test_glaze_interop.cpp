@@ -62,6 +62,13 @@ struct paint
     color shade = color::green;
 };
 
+// Reflected by glaze, and also callable without arguments, so jspdlog calls it when the line is written.
+struct next_id
+{
+    int base = 41;
+    int operator()() const { return base + 1; }
+};
+
 // A string that is not valid UTF-8.
 struct text
 {
@@ -72,6 +79,7 @@ struct text
 
 using glaze_test::color;
 using glaze_test::limits;
+using glaze_test::next_id;
 using glaze_test::own_form;
 using glaze_test::paint;
 using glaze_test::renamed;
@@ -123,6 +131,13 @@ TEST_CASE("glaze: types jspdlog writes keep jspdlog's form", "[glaze]")
         f.to_json() == R"({"own":"own form","list":[{"soft":10,"hard":100,"names":["a","b"]}],)"
                        R"("map":{"r":{"renamed_value":7}},"empty":null,"color":"GREEN","paint":{"shade":"green"}})"
     );
+}
+
+TEST_CASE("glaze: a reflected functor stays lazy", "[glaze]")
+{
+    const test_support::fixture f;
+    f.logger.info({"id", next_id{}});
+    CHECK(f.last() == R"({"logger":"t","level":"info","id":42})");
 }
 
 TEST_CASE("glaze: invalid UTF-8 in the text glaze writes is replaced", "[glaze]")
