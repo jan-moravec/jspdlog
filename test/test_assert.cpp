@@ -13,7 +13,7 @@ std::vector<std::string> &failures()
 }
 } // namespace
 
-#define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : void(failures().emplace_back(msg)))
+#define JSPDLOG_ASSERT(cond, msg) static_cast<void>((cond) || (failures().emplace_back(msg), false))
 
 #include <jspdlog/jspdlog.h>
 
