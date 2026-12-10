@@ -10,16 +10,18 @@ if(spdlog_VERSION AND spdlog_VERSION VERSION_LESS 1.12)
     return()
 endif()
 
-# jspdlog is a single-header library, so the imported target is hand-rolled
+# jspdlog is a header-only library, so the imported target is hand-rolled
 # here instead of going through install(EXPORT). This makes it work whether
 # spdlog was provided by find_package() or pulled via FetchContent at build
 # time.
+# The path may be absolute (CMAKE_INSTALL_INCLUDEDIR), so it comes from PATH_VARS and not from the prefix.
+set_and_check(JSPDLOG_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 if(NOT TARGET jspdlog::jspdlog)
     add_library(jspdlog::jspdlog INTERFACE IMPORTED)
     set_target_properties(
         jspdlog::jspdlog
         PROPERTIES
-            INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+            INTERFACE_INCLUDE_DIRECTORIES "${JSPDLOG_INCLUDE_DIR}"
             INTERFACE_LINK_LIBRARIES "spdlog::spdlog"
             INTERFACE_COMPILE_FEATURES "cxx_std_17"
             # {fmt} requires /utf-8 on MSVC. fmt and spdlog set it on their own targets, but their installed packages

@@ -59,6 +59,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The installed CMake package accepts spdlog v2 and checks for spdlog 1.12 or newer itself, and the Conan package adds
   `/utf-8` on MSVC.
 
+- The installed CMake package finds the headers when `CMAKE_INSTALL_INCLUDEDIR` is an absolute path.
+
 - `jspdlog/glaze.h` escapes control characters, which glaze writes raw by default and which made the line invalid JSON.
 
 - On MSVC, logging an nlohmann/json value without `jspdlog/nlohmann.h` compiled and wrote a placeholder. It now fails to
