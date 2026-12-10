@@ -122,8 +122,8 @@ protected:
     void flush_() override { throw 42; }
 };
 
-// spdlog v1 calls the handler a second time for what leaves its catch around a sink.
-constexpr int CALLS_FOR_A_RETHROW = JSPDLOG_SPDLOG_V2 ? 1 : 2;
+// A json_logger line passes spdlog its finished text, which spdlog v1 handles in one catch, so the handler runs once.
+constexpr int CALLS_FOR_A_RETHROW = 1;
 
 // A logger on one sink whose handler counts its calls in calls.
 jspdlog::json_logger counting_logger(spdlog::sink_ptr sink, int &calls)

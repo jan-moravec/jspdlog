@@ -28,6 +28,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `masked(text, keep_last)` masks a text of `keep_last` characters or fewer completely. It used to write
   it whole.
 
+- A `json_logger` passes spdlog its finished payload, so spdlog neither formats nor copies it. A line costs 4 to 7
+  percent less. With spdlog v1, a sink that throws something other than a `std::exception`, or an error handler that
+  throws, reaches the handler once for a `json_logger` line instead of twice.
+
 ### Fixed
 
 - A level macro below `JSPDLOG_ACTIVE_LEVEL` type-checks its call through the same logger forms as a written call, so

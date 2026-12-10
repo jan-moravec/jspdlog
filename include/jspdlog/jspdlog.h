@@ -1333,15 +1333,31 @@ void write_payload(
 /**
  * @brief Hands spdlog the function that writes a line's fields and message.
  *
- * json_logger logs it with the format string "{}", so the line is serialized while spdlog formats it, inside spdlog's
- * error handling. A failure of a value, exception or message becomes a placeholder, so only std::bad_alloc and
- * std::length_error reach the logger's error handler from here.
+ * Logged with the format string "{}", the function runs while spdlog formats the line, inside spdlog's error handling.
+ * json_logger uses it only to report a failure: it writes the payload itself and passes a function that rethrows what
+ * writing it threw, so the logger's error handler sees the failure as if spdlog had formatted the line.
  */
 template <typename Write>
 struct deferred_payload
 {
     /** @brief Appends the fields and message to a buffer. */
     const Write *write;
+};
+
+/** @brief A write function for deferred_payload that rethrows an exception. */
+struct rethrow_payload
+{
+    /** @brief The exception to rethrow. */
+    std::exception_ptr error;
+
+    /** @brief Rethrows error. It is never null; the check keeps the caller's code after the call reachable. */
+    void operator()(spdlog::memory_buf_t & /*out*/) const
+    {
+        if (error)
+        {
+            std::rethrow_exception(error);
+        }
+    }
 };
 
 } // namespace detail
@@ -5223,11 +5239,7 @@ private:
         }
     }
 
-    /**
-     * @brief Appends the payload of one line to a buffer. spdlog runs it while it formats the line, inside its error
-     * handling. It is not a lambda in emit_, so the compiler does not treat what it throws as leaving that noexcept
-     * function.
-     */
+    /** @brief Appends the payload of one line to a buffer. emit_ runs it and hands spdlog what it throws. */
     // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): it lives for one logging call
     template <typename WriteMessage>
     class line_writer
@@ -5270,8 +5282,10 @@ private:
      * @brief Logs a payload. That is the token, the version byte, the sizes, the bound and per-call fields, the
      * exception section and then what write_message appends.
      *
-     * spdlog runs the serialization while it formats the line, inside its error handling. So the values of a braced
-     * list and the exception are serialized there, and only when the line is written.
+     * The level is already checked, so the values of a braced list and the exception are serialized only when the line
+     * is written. The payload goes to spdlog as the finished message, which spdlog stores without formatting or copying
+     * it. What serializing throws reaches the logger's error handler through spdlog, as if spdlog had formatted the
+     * line.
      *
      * The fields are an already escaped list, each entry starting with a comma, in the order append_props_ gives. The
      * message is appended as a quoted JSON string, so it is escaped once however many sinks the logger has.
@@ -5294,12 +5308,36 @@ private:
             where.file() != nullptr && where.line() > 0
                 ? spdlog::source_loc{where.file(), static_cast<line_type>(where.line()), where.function()}
                 : spdlog::source_loc{};
+        // The payload is passed as the finished message, so spdlog neither formats nor copies it. A failure is handed
+        // to spdlog as a format argument that rethrows it, so the error handler reports it as before.
+        spdlog::memory_buf_t payload;
+        std::exception_ptr error;
+        try
+        {
+            write(payload);
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
 #if JSPDLOG_SPDLOG_V2
-        logger_->log(source, lvl, "{}", detail::deferred_payload<line_writer<WriteMessage>>{&write});
+        if (!error)
+        {
+            logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+            return;
+        }
+        const detail::rethrow_payload rethrow{error};
+        logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
 #else
         try
         {
-            logger_->log(source, lvl, "{}", detail::deferred_payload<line_writer<WriteMessage>>{&write});
+            if (!error)
+            {
+                logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+                return;
+            }
+            const detail::rethrow_payload rethrow{error};
+            logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
         }
         catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
         {

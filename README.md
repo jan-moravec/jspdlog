@@ -976,8 +976,9 @@ if (errors.error_count() > 0) { /* ... */ }
 - `error_count()` counts every call of the handler, including skipped reports. With `stream = nullptr` the handler only
   counts. Copies share the count, and one handler can serve several loggers. Lines dropped by an async overflow policy
   are not counted, and neither are placeholders. So a count of 0 does not mean that nothing was lost.
-- spdlog v1 calls the handler twice for a sink that throws something other than a `std::exception`, and for a handler
-  that throws while it handles a sink error. spdlog then skips the remaining sinks and the flush for that line.
+- When a sink throws something other than a `std::exception`, or a handler throws while it handles a sink error, spdlog
+  v1 skips the remaining sinks and the flush for that line. For a formatted call made directly on the `spdlog::logger`,
+  spdlog v1 also calls the handler a second time. A `json_logger` line reaches the handler once.
 - The handler belongs to the `spdlog::logger`, so it applies to every copy and child. With an spdlog v2 `async_sink`,
   errors on the worker thread go to the sink's own handler, `async_sink::config::custom_err_handler`.
 

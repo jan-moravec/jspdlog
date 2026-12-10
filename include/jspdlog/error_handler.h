@@ -243,9 +243,9 @@ public:
      * This includes reports skipped because of min_interval, and reports discarded because sink and stream are both
      * null or because the level of the sink filters them out. So a null stream turns the handler into a silent counter.
      * It does not count lines that an async overflow policy drops, which spdlog counts itself, or the placeholders
-     * written for a value, exception or message that failed. So 0 does not mean that nothing was lost. spdlog v1 calls
-     * the handler twice for a sink that throws something other than a std::exception, and for a handler that throws
-     * while it handles a sink error.
+     * written for a value, exception or message that failed. So 0 does not mean that nothing was lost. For a formatted
+     * call made directly on the spdlog::logger, spdlog v1 calls the handler twice when a sink throws something other
+     * than a std::exception, or when a handler throws while it handles a sink error. A json_logger line counts once.
      */
     [[nodiscard]] std::uint64_t error_count() const noexcept { return state_ ? state_->error_count() : 0; }
 
