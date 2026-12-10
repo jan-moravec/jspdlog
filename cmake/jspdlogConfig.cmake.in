@@ -14,7 +14,9 @@ endif()
 # here instead of going through install(EXPORT). This makes it work whether
 # spdlog was provided by find_package() or pulled via FetchContent at build
 # time.
-# The path may be absolute (CMAKE_INSTALL_INCLUDEDIR), so it comes from PATH_VARS and not from the prefix.
+#
+# CMAKE_INSTALL_INCLUDEDIR may be an absolute path, so the include directory
+# comes from PATH_VARS instead of being joined to the install prefix.
 set_and_check(JSPDLOG_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 if(NOT TARGET jspdlog::jspdlog)
     add_library(jspdlog::jspdlog INTERFACE IMPORTED)

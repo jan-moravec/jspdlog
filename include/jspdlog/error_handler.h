@@ -36,6 +36,7 @@ struct error_report_options
      * @brief The keys and time format of a report written to stream, including the process and thread keys. A report
      * written to a sink uses the options of that sink's formatter instead.
      */
+    // A braced initializer here makes GCC 14 give a false -Wmaybe-uninitialized warning for the optional members.
     json_options format = json_options();
     /**
      * @brief A sink to write reports to, or null to write them to stream. It must not be a sink of the logger that

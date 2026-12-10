@@ -67,7 +67,7 @@ if(NOT TARGET spdlog::spdlog)
     FetchContent_MakeAvailable(spdlog)
 endif()
 
-# --- The library: a header-only INTERFACE target ----------------------------
+# --- The library: a header-only INTERFACE target ------------------------------
 add_library(jspdlog INTERFACE)
 add_library(jspdlog::jspdlog ALIAS jspdlog)
 
