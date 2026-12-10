@@ -101,7 +101,8 @@ double measure(std::size_t iterations, const std::function<void()> &call)
             call();
         }
         const auto elapsed = std::chrono::steady_clock::now() - start;
-        best = std::min(best, std::chrono::duration<double, std::nano>(elapsed).count() / static_cast<double>(iterations));
+        best =
+            std::min(best, std::chrono::duration<double, std::nano>(elapsed).count() / static_cast<double>(iterations));
     }
     return best;
 }
@@ -205,7 +206,10 @@ int main(int argc, char **argv)
             g_bytes += parsed.message.size();
         });
         std::fprintf(
-            stderr, "payload sizes: message %zu B, 2 fields + message %zu B\n", payload_msg.size(), payload_fields.size()
+            stderr,
+            "payload sizes: message %zu B, 2 fields + message %zu B\n",
+            payload_msg.size(),
+            payload_fields.size()
         );
     }
 
@@ -263,9 +267,8 @@ int main(int argc, char **argv)
         sink->set_formatter(json_pattern());
         spdlog::logger logger("bench", sink);
         run("spdlog JSON-shaped pattern, message", [&] { logger.info("request {} handled in {} ms", 42, 7); });
-        run("spdlog JSON-shaped pattern, 2 values inline", [&] {
-            logger.info(R"(request {} handled in {} ms","user":"{}","status":{})", 42, 7, user, 200);
-        });
+        run("spdlog JSON-shaped pattern, 2 values inline",
+            [&] { logger.info(R"(request {} handled in {} ms","user":"{}","status":{})", 42, 7, user, 200); });
     }
     {
         const jspdlog::json_logger logger("bench", std::make_shared<discard_sink>());
