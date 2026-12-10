@@ -36,7 +36,8 @@ struct error_report_options
      * @brief The keys and time format of a report written to stream, including the process and thread keys. A report
      * written to a sink uses the options of that sink's formatter instead.
      */
-    json_options format{};
+    // A braced initializer here makes GCC 14 give a false -Wmaybe-uninitialized warning for the optional members.
+    json_options format = json_options();
     /**
      * @brief A sink to write reports to, or null to write them to stream. It must not be a sink of the logger that
      * fails. The sink writes reports with its own formatter, so install a json_formatter on it with
@@ -130,7 +131,11 @@ public:
         );
         if (options_.sink)
         {
-            options_.sink->log(msg);
+            if (options_.sink->should_log(level::err))
+            {
+                options_.sink->log(msg);
+                options_.sink->flush();
+            }
             dropped_ = 0;
             return;
         }
@@ -236,10 +241,11 @@ public:
      * @brief The number of times the handler was called.
      *
      * This includes reports skipped because of min_interval, and reports discarded because sink and stream are both
-     * null. So a null stream turns the handler into a silent counter. It does not count lines that an async overflow
-     * policy drops, which spdlog counts itself, or the placeholders written for a value, exception or message that
-     * failed. So 0 does not mean that nothing was lost. spdlog v1 calls the handler twice for a sink that throws
-     * something other than a std::exception, and for a handler that throws while it handles a sink error.
+     * null or because the level of the sink filters them out. So a null stream turns the handler into a silent counter.
+     * It does not count lines that an async overflow policy drops, which spdlog counts itself, or the placeholders
+     * written for a value, exception or message that failed. So 0 does not mean that nothing was lost. spdlog v1 calls
+     * the handler twice for a sink that throws something other than a std::exception, and for a handler that throws
+     * while it handles a sink error.
      */
     [[nodiscard]] std::uint64_t error_count() const noexcept { return state_ ? state_->error_count() : 0; }
 

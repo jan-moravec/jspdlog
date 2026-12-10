@@ -64,14 +64,16 @@ namespace jspdlog::detail
 {
 /**
  * @brief Whether glaze writes T as an object of its own, and jspdlog has no form for it. The checks after the glaze
- * ones keep the forms that jspdlog gives to standard types and to types with a jspdlog_serialize function.
+ * ones keep the forms that jspdlog gives to standard types and to types with a jspdlog_serialize function. A reflected
+ * type that can be called without arguments is a lazy functor and stays with jspdlog, as it does without glaze.h. A
+ * type with an explicit glz::meta stays with glaze, because its author chose that.
  */
 template <typename T>
 inline constexpr bool is_glaze_value_v =
-    (glz::reflectable<T> || glz::glaze_t<T>) && !std::is_enum_v<T> && !has_adl_serialize_v<T> &&
-    !std::is_base_of_v<std::exception, T> && !std::is_convertible_v<const T &, std::string_view> && !is_optional_v<T> &&
-    !is_variant_v<T> && !is_duration_v<T> && !is_time_point_v<T> && !is_path_v<T> && !is_tuple_like_v<T> &&
-    !is_string_keyed_map_v<T> && !is_range_v<T>;
+    ((glz::reflectable<T> && !std::is_invocable_v<T &>) || glz::glaze_t<T>) && !std::is_enum_v<T> &&
+    !has_adl_serialize_v<T> && !std::is_base_of_v<std::exception, T> &&
+    !std::is_convertible_v<const T &, std::string_view> && !is_optional_v<T> && !is_variant_v<T> && !is_duration_v<T> &&
+    !is_time_point_v<T> && !is_path_v<T> && !is_tuple_like_v<T> && !is_string_keyed_map_v<T> && !is_range_v<T>;
 
 /**
  * @brief Replaces each maximal invalid UTF-8 subsequence of JSON text with U+FFFD. Bytes of 0x80 or more appear only

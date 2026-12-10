@@ -53,7 +53,7 @@ enum class named
     up,
 };
 
-#if FMT_VERSION >= 100000
+#if defined(FMT_VERSION) && FMT_VERSION >= 100000
 enum class numbered
 {
     first,
@@ -224,7 +224,7 @@ TEST_CASE("value types: std::byte is a number on every fmt", "[value_types]")
     CHECK(f.last() == R"({"logger":"t","level":"info","b":42,"buf":[0,255]})");
 }
 
-#if FMT_VERSION >= 100000
+#if defined(FMT_VERSION) && FMT_VERSION >= 100000
 TEST_CASE("value types: enums with format_as", "[value_types]")
 {
     CHECK(line_of({"n", numbered::first, "l", labelled::first}) == R"({"n":10,"l":"first-label"})");

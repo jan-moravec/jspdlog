@@ -13,7 +13,7 @@ std::vector<std::string> &failures()
 }
 } // namespace
 
-#define JSPDLOG_ASSERT(cond, msg) ((cond) ? void() : void(failures().emplace_back(msg)))
+#define JSPDLOG_ASSERT(cond, msg) static_cast<void>((cond) || (failures().emplace_back(msg), false))
 
 #include <jspdlog/jspdlog.h>
 
@@ -417,6 +417,18 @@ TEST_CASE("assert: flat call site keys are reserved instead of the source key", 
     f.logger.info({"line", 1});
     f.logger.info({"function", 1});
     CHECK(failures().size() == 3);
+}
+
+TEST_CASE("assert: a null pointer as a field key is reported and written as \"null\"", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    char *mutable_key = nullptr;
+    const char *const_key = nullptr;
+    f.logger.info({mutable_key, 1});
+    f.logger.info({const_key, 2});
+    CHECK(f.last() == R"({"logger":"t","level":"info","null":2})");
+    CHECK(failures().size() == 2);
 }
 
 // With consteval the same call does not compile, which compile_fail covers.

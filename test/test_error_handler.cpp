@@ -40,6 +40,16 @@ protected:
     void flush_() override {}
 };
 
+// A capture sink that counts its flushes.
+class flush_counting_sink final : public capture_sink
+{
+public:
+    int flushes = 0;
+
+protected:
+    void flush_() override { ++flushes; }
+};
+
 // A capture sink that throws while fail is set, standing in for a report sink that recovers.
 class flaky_sink final : public capture_sink
 {
@@ -452,6 +462,33 @@ TEST_CASE("error handler: with neither a sink nor a stream, reports are discarde
     logger.spdlog_logger()->set_error_handler(jspdlog::error_handler(logger.name(), options));
     CHECK_NOTHROW(logger.info("x"));
     CHECK_NOTHROW(logger.info("y"));
+}
+
+TEST_CASE("error handler: a report sink is flushed after each report", "[error_handler]")
+{
+    const auto report = std::make_shared<flush_counting_sink>();
+    const auto handler = jspdlog::error_handler("app", report_to(report));
+    handler("x");
+    CHECK(report->lines.size() == 1);
+    CHECK(report->flushes == 1);
+    handler("y");
+    CHECK(report->lines.size() == 2);
+    CHECK(report->flushes == 2);
+}
+
+TEST_CASE("error handler: a report sink whose level filters reports out gets none", "[error_handler]")
+{
+    const auto report = std::make_shared<flush_counting_sink>();
+    report->set_level(jspdlog::level::off);
+    const auto handler = jspdlog::error_handler("app", report_to(report));
+    handler("x");
+    CHECK(report->lines.empty());
+    CHECK(report->flushes == 0);
+    CHECK(handler.error_count() == 1);
+    report->set_level(jspdlog::level::err);
+    handler("y");
+    CHECK(report->lines.size() == 1);
+    CHECK(report->flushes == 1);
 }
 
 TEST_CASE("error handler: a stream line ends in one line feed whatever eol is", "[error_handler]")

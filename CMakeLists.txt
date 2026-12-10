@@ -67,7 +67,7 @@ if(NOT TARGET spdlog::spdlog)
     FetchContent_MakeAvailable(spdlog)
 endif()
 
-# --- The library: a single-header INTERFACE target ----------------------------
+# --- The library: a header-only INTERFACE target ------------------------------
 add_library(jspdlog INTERFACE)
 add_library(jspdlog::jspdlog ALIAS jspdlog)
 
@@ -103,6 +103,7 @@ if(JSPDLOG_INSTALL)
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/jspdlogConfig.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/jspdlogConfig.cmake
         INSTALL_DESTINATION ${JSPDLOG_INSTALL_CMAKEDIR}
+        PATH_VARS CMAKE_INSTALL_INCLUDEDIR
     )
 
     write_basic_package_version_file(

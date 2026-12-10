@@ -148,9 +148,9 @@ shared pointer, which also owns the original logger. So a clone keeps the worker
 A `fields` object serializes each value when it is inserted. All fields live in one `std::string`, and each field
 starts with its comma. A small index stores the offset, size and key size of each field. The variadic constructor
 reserves space for the index and estimates the text size, but large values can require additional allocations. Adding
-the bound fields to a line is a single copy. A lookup scans the keys
-one by one, which is faster than a map for the few keys a line usually has. Inserting a key that already exists
-replaces its value in place, so keys keep the order of their first insertion. If a value throws while it is being
+the bound fields to a line is a single copy. A lookup scans the keys one by one, which is faster than a map for the few
+keys a line usually has. Inserting a key that already exists replaces its value in place, so keys keep the order of
+their first insertion. If a value throws while it is being
 written, a guard removes the half-written field, so the object stays as it was.
 
 **Why the fields of a call are not merged into the line.** `with()` merges once, when the child is created. Checking

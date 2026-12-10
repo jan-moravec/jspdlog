@@ -24,7 +24,7 @@ This is the developer reference for jspdlog: building, testing, code style, pull
 
 ## Prerequisites
 
-- A C++17 compiler. CI covers GCC 11 and 13, Clang 15, 18 and 23, AppleClang and MSVC 2022.
+- A C++17 compiler. CI covers GCC 11, 13 and 14, Clang 15, 18 and 23, AppleClang and MSVC 2022 for x64 and x86.
 - CMake 3.25 or newer for the [presets](CMakePresets.json); the minimum to build at all is 3.16.
 - Ninja, used by every preset. On Windows, run `.\scripts\Enter-DevShell.ps1` in the PowerShell session first, so Ninja
   finds the MSVC compiler.
@@ -333,8 +333,8 @@ pre-commit run --all-files
 ```
 
 The hooks are clang-format, gersemi (CMake), mdformat and markdownlint (Markdown), yamlfmt and yamllint (YAML), ruff
-(Python), codespell, actionlint and zizmor (GitHub Actions), and the comment checker. CI runs the same hooks at the same
-versions.
+(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), the comment checker and check-version. CI
+runs the same hooks at the same versions.
 
 ## Pull requests
 

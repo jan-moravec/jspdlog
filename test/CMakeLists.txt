@@ -205,6 +205,7 @@ foreach(
     lazy_returns_callable
     lazy_mutable
     removed_call_typechecked
+    removed_call_derived
     no_exceptions
 )
     foreach(kind fail control)
