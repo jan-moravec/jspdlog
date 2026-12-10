@@ -1825,12 +1825,13 @@ private:
     bool need_comma_ = false;
     /** @brief The number of open objects and arrays. Stored in every build, so the layout does not depend on NDEBUG. */
     int depth_ = 0;
+    /** @brief The bits in one word of object_bits_. */
+    static constexpr std::size_t WORD_BITS = 64;
+    static_assert(MAX_DEPTH % WORD_BITS == 0, "object_bits_ must hold exactly MAX_DEPTH bits");
     /**
      * @brief One bit per nesting level, set when that level is an object. Stored in every build, like depth_, so the
      * layout does not depend on NDEBUG. Only the debug checks read it.
      */
-    static constexpr std::size_t WORD_BITS = 64;
-    static_assert(MAX_DEPTH % WORD_BITS == 0, "MAX_DEPTH must fill whole 64-bit words of object_bits_");
     std::array<std::uint64_t, MAX_DEPTH / WORD_BITS> object_bits_{};
     /** @brief Whether a key was written and its value is still missing. */
     bool after_key_ = false;
