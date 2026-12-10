@@ -1698,8 +1698,8 @@ private:
     /** @brief Whether the innermost open container is an object. Call only when depth_ is above zero. */
     [[nodiscard]] bool innermost_is_object_() const noexcept
     {
-        const auto level = static_cast<std::size_t>(depth_ - 1);
-        return ((object_bits_[level / 64] >> (level % 64)) & 1U) != 0;
+        const auto index = static_cast<std::size_t>(depth_ - 1);
+        return ((object_bits_[index / WORD_BITS] >> (index % WORD_BITS)) & 1U) != 0;
     }
 
     /**
@@ -1798,10 +1798,10 @@ private:
         separate_();
         out_->push_back(bracket);
         // The depth before the increment is below MAX_DEPTH here, so the bit is in range.
-        const auto level = static_cast<std::size_t>(depth_);
-        const std::uint64_t mask = std::uint64_t{1} << (level % 64);
-        object_bits_[level / 64] =
-            bracket == '{' ? (object_bits_[level / 64] | mask) : (object_bits_[level / 64] & ~mask);
+        const auto index = static_cast<std::size_t>(depth_);
+        const std::uint64_t mask = std::uint64_t{1} << (index % WORD_BITS);
+        std::uint64_t &word = object_bits_[index / WORD_BITS];
+        word = bracket == '{' ? (word | mask) : (word & ~mask);
         ++depth_;
         need_comma_ = false;
         after_key_ = false;
@@ -1829,8 +1829,9 @@ private:
      * @brief One bit per nesting level, set when that level is an object. Stored in every build, like depth_, so the
      * layout does not depend on NDEBUG. Only the debug checks read it.
      */
-    std::array<std::uint64_t, MAX_DEPTH / 64> object_bits_{};
-    static_assert(MAX_DEPTH % 64 == 0, "MAX_DEPTH must fill whole 64-bit words of object_bits_");
+    static constexpr std::size_t WORD_BITS = 64;
+    static_assert(MAX_DEPTH % WORD_BITS == 0, "MAX_DEPTH must fill whole 64-bit words of object_bits_");
+    std::array<std::uint64_t, MAX_DEPTH / WORD_BITS> object_bits_{};
     /** @brief Whether a key was written and its value is still missing. */
     bool after_key_ = false;
 };

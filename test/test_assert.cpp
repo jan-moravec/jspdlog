@@ -261,8 +261,8 @@ void jspdlog_serialize(jspdlog::json_writer &w, const array_closed_as_object & /
 void jspdlog_serialize(jspdlog::json_writer &w, const deep_mixed & /*unused*/)
 {
     // Alternating kinds across the 64-bit word boundaries of the container stack.
-    constexpr int levels = jspdlog::json_writer::MAX_DEPTH;
-    for (int i = 0; i < levels; ++i)
+    constexpr int LEVELS = jspdlog::json_writer::MAX_DEPTH;
+    for (int i = 0; i < LEVELS; ++i)
     {
         if (i % 2 == 0)
         {
@@ -275,7 +275,7 @@ void jspdlog_serialize(jspdlog::json_writer &w, const deep_mixed & /*unused*/)
         }
     }
     w.value(1);
-    for (int i = levels - 1; i >= 0; --i)
+    for (int i = LEVELS - 1; i >= 0; --i)
     {
         if (i % 2 == 0)
         {
