@@ -1744,11 +1744,11 @@ private:
         // On the stack, so writing a number allocates nothing where the buffer has inline storage.
         spdlog::memory_buf_t text;
         spdlog::fmt_lib::format_to(std::back_inserter(text), "{}", number);
-        if (std::string_view{text.data(), text.size()}.find_first_of(".eE") == std::string_view::npos)
+        if (detail::view(text).find_first_of(".eE") == std::string_view::npos)
         {
             detail::append(text, ".0");
         }
-        scalar_(std::string_view{text.data(), text.size()});
+        scalar_(detail::view(text));
     }
 
     /** @brief Writes a time in UTC as an RFC 3339 string with milliseconds. The year of parts is 0 to 9999. */

@@ -241,7 +241,8 @@ jobs:
     name: >-
       ${{ matrix.os }} / ${{ matrix.cxx }} / C++${{ matrix.std }} /
       spdlog ${{ matrix.spdlog || 'default' }}${{ matrix.std_format && ' + std::format' || '' }}${{
-      matrix.preset && format(' / {0}', matrix.preset) || '' }}${{ matrix.libcxx && ' / libc++' || '' }}
+      matrix.preset && format(' / {0}', matrix.preset) || '' }}${{ matrix.libcxx && ' / libc++' || '' }}${{
+      matrix.arch && format(' / {0}', matrix.arch) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -255,12 +256,16 @@ jobs:
           # boost_json and glaze: also the tests of those headers. Boost comes from the distribution. glaze needs
           # std::expected, which Clang 18 does not get from this libstdc++.
           - {os: ubuntu-24.04, cc: gcc-13, cxx: g++-13, std: 20, boost_json: true, glaze: true}
+          # The newest GCC of the image: a header-only library meets the warnings of its users' compilers.
+          - {os: ubuntu-24.04, cc: gcc-14, cxx: g++-14, std: 20}
           - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, std: 20, boost_json: true}
           - {os: macos-latest, cc: clang, cxx: clang++, std: 17}
           - {os: macos-latest, cc: clang, cxx: clang++, std: 20}
           # MSVC comes from the developer environment; cc/cxx are labels for the job name.
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 17}
           - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, glaze: true}
+          # 32-bit builds, where size_t is 32 bits wide.
+          - {os: windows-latest, cc: msvc, cxx: msvc, std: 20, arch: x86}
           # The oldest supported spdlog release; the rows above use the default of CMakeLists.txt.
           - {os: ubuntu-22.04, cc: gcc-11, cxx: g++-11, std: 17, spdlog: v1.12.0}
           # spdlog v2 at SPDLOG_V2_COMMIT, on each platform.
@@ -310,6 +315,8 @@ jobs:
       - name: Set up MSVC environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: ${{ matrix.arch || 'x64' }}
 
       - name: Configure
         env:

@@ -155,8 +155,8 @@ project.
 - CMake 3.16 or newer, if you build with CMake.
 - On MSVC, the `/utf-8` compiler option, which {fmt} needs. The CMake target adds it for you.
 
-CI builds and tests jspdlog with GCC 11 and 13, Clang 15, 18 and 23, AppleClang and MSVC. It uses C++17 and C++20 on
-Linux, macOS and Windows, and C++23 on Linux.
+CI builds and tests jspdlog with GCC 11, 13 and 14, Clang 15, 18 and 23, AppleClang and MSVC for x64 and x86. It uses
+C++17 and C++20 on Linux, macOS and Windows, and C++23 on Linux.
 
 ## Install
 
