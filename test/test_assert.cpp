@@ -216,6 +216,121 @@ TEST_CASE("assert: a serializer that throws inside an object sets off no structu
     );
 }
 
+namespace
+{
+
+struct key_in_array
+{
+};
+struct value_without_key
+{
+};
+struct object_closed_as_array
+{
+};
+struct array_closed_as_object
+{
+};
+struct deep_mixed
+{
+};
+
+void jspdlog_serialize(jspdlog::json_writer &w, const key_in_array & /*unused*/)
+{
+    w.begin_array();
+    w.key("k");
+    w.value(1);
+    w.end_array();
+}
+void jspdlog_serialize(jspdlog::json_writer &w, const value_without_key & /*unused*/)
+{
+    w.begin_object();
+    w.value(1);
+    w.end_object();
+}
+void jspdlog_serialize(jspdlog::json_writer &w, const object_closed_as_array & /*unused*/)
+{
+    w.begin_object();
+    w.end_array();
+}
+void jspdlog_serialize(jspdlog::json_writer &w, const array_closed_as_object & /*unused*/)
+{
+    w.begin_array();
+    w.end_object();
+}
+void jspdlog_serialize(jspdlog::json_writer &w, const deep_mixed & /*unused*/)
+{
+    // Alternating kinds across the 64-bit word boundaries of the container stack.
+    constexpr int LEVELS = jspdlog::json_writer::MAX_DEPTH;
+    for (int i = 0; i < LEVELS; ++i)
+    {
+        if (i % 2 == 0)
+        {
+            w.begin_object();
+            w.key("k");
+        }
+        else
+        {
+            w.begin_array();
+        }
+    }
+    w.value(1);
+    for (int i = LEVELS - 1; i >= 0; --i)
+    {
+        if (i % 2 == 0)
+        {
+            w.end_object();
+        }
+        else
+        {
+            w.end_array();
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("assert: objects and arrays must be used as what they were opened as", "[assert]")
+{
+    failures().clear();
+    jspdlog::fields f;
+    SECTION("a key inside an array")
+    {
+        f.insert("a", key_in_array{});
+        CHECK(failures().size() == 1);
+        CHECK(failures().front() == "jspdlog: key inside an array");
+    }
+    SECTION("a value without a key inside an object")
+    {
+        f.insert("a", value_without_key{});
+        CHECK(failures().size() == 1);
+        CHECK(failures().front() == "jspdlog: a value without a key in an object");
+    }
+    SECTION("an object closed as an array")
+    {
+        f.insert("a", object_closed_as_array{});
+        CHECK_FALSE(failures().empty());
+        CHECK(failures().front() == "jspdlog: end_array closes an object");
+    }
+    SECTION("an array closed as an object")
+    {
+        f.insert("a", array_closed_as_object{});
+        CHECK_FALSE(failures().empty());
+        CHECK(failures().front() == "jspdlog: end_object closes an array");
+    }
+    SECTION("nesting to the limit with both kinds is clean")
+    {
+        f.insert("a", deep_mixed{});
+        CHECK(failures().empty());
+    }
+    SECTION("a container reuses the bit of a level that held another kind")
+    {
+        f.insert("a", std::vector<std::vector<int>>{{1}, {2}});
+        f.insert("b", std::vector<jspdlog::fields>{jspdlog::fields{"x", 1}, jspdlog::fields{"y", 2}});
+        CHECK(failures().empty());
+    }
+}
+
 TEST_CASE("assert: the keys of the sink that writes the line are checked, once per sink", "[assert]")
 {
     failures().clear();

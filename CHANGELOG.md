@@ -11,6 +11,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jspdlog/rapidjson.h`, `jspdlog/boost_json.h` and `jspdlog/glaze.h` make the values of RapidJSON, Boost.JSON and glaze
   field values, as `jspdlog/nlohmann.h` does for nlohmann/json. The glaze header replaces the README recipe.
 
+- With asserts on, json_writer reports a key inside an array, a value without a key inside an object, and end_array or
+  end_object that closes the other kind. Before, such a custom serializer wrote invalid JSON without a warning.
+
 ### Changed
 
 - **Breaking:** a compile-time format string needs a replacement field for each argument, so `info("user_id", 42)` does
