@@ -212,6 +212,10 @@ The program prints a Markdown table with the cost of one log call per case, sing
 and discards. The `bench` job of the CI workflow prints it in the job summary for GCC 13 and Clang 23. It never fails
 on numbers, because CI machines are too noisy for thresholds: compare cases within one run, not across runs.
 
+A second program, `jspdlog_overhead`, splits a call into stages and compares each with plain spdlog: the call up to a
+sink that does not format, one formatter call, the payload's string handling step by step, and the whole line. Build
+it with `cmake --build --preset bench --target jspdlog_overhead` and run `build/bench/bench/jspdlog_overhead [iterations]`.
+
 To decide between two variants of the code, build a binary of each and run them 30 times, interleaved, keeping the
 best time per case, since a single run is about 10 percent noisy. Measure MSVC, Clang and GCC, the last two pinned to
 one CPU. Build GCC with `-falign-functions=64 -falign-loops=32`: without them, code layout alone moved its results by

@@ -39,6 +39,7 @@ follows [semantic versioning](#versioning).
 - [Configuring the output](#configuring-the-output)
 - [Factories](#factories)
 - [Testing your logging](#testing-your-logging)
+- [Performance](#performance)
 - [Skipping work when a level is off](#skipping-work-when-a-level-is-off)
 - [Call sites](#call-sites)
 - [Trace context](#trace-context)
@@ -722,6 +723,33 @@ TEST_CASE("checkout logs the order id")
 
 Example: [15_testing.cpp](example/15_testing.cpp).
 
+## Performance
+
+A JSON line costs about 100 to 175 nanoseconds more than a plain spdlog text line. That is roughly 2.5 times as much.
+Most of the extra time goes to work that any JSON logger does, such as escaping text, writing the keys and formatting
+the timestamp.
+
+The table shows the time for one log call on one thread, with a sink that formats each line and throws it away.
+Writing the line to a file or the console comes on top, for both libraries.
+
+| One log call                                     | Linux, Clang 21 | Linux, GCC 13 | Windows, MSVC |
+| ------------------------------------------------ | --------------: | ------------: | ------------: |
+| spdlog, plain text: `request 42 handled in 7 ms` |           75 ns |         70 ns |        110 ns |
+| jspdlog, the same message                        |          175 ns |        165 ns |        285 ns |
+| jspdlog, the same message and 2 fields           |          205 ns |        200 ns |        345 ns |
+
+- **A field costs about 15 to 30 ns.** Bound fields of a child logger are serialized once, when you call `with`, so they
+  cost only a copy per line.
+- **A level that is off costs a few nanoseconds.** jspdlog checks the level before it serializes anything. See
+  [Skipping work when a level is off](#skipping-work-when-a-level-is-off).
+- **A spdlog pattern that only looks like JSON is not a safe shortcut.** It costs about the same on Linux and about a
+  third less on Windows. But it does not escape the message, so a quote in a message breaks the line. See
+  [Why not plain spdlog](#why-not-plain-spdlog).
+
+The numbers come from one machine, as the best of 15 runs, and are rounded. Other machines give other numbers, but the
+proportions are similar. To measure on your own machine, run the benchmarks described in
+[CONTRIBUTING.md](CONTRIBUTING.md#benchmarks).
+
 ## Skipping work when a level is off
 
 When a level is off, jspdlog normally serializes nothing. With spdlog v1 backtrace enabled, calls below the level can
@@ -976,8 +1004,9 @@ if (errors.error_count() > 0) { /* ... */ }
 - `error_count()` counts every call of the handler, including skipped reports. With `stream = nullptr` the handler only
   counts. Copies share the count, and one handler can serve several loggers. Lines dropped by an async overflow policy
   are not counted, and neither are placeholders. So a count of 0 does not mean that nothing was lost.
-- spdlog v1 calls the handler twice for a sink that throws something other than a `std::exception`, and for a handler
-  that throws while it handles a sink error. spdlog then skips the remaining sinks and the flush for that line.
+- When a sink throws something other than a `std::exception`, or a handler throws while it handles a sink error, spdlog
+  v1 skips the remaining sinks and the flush for that line. For a formatted call made directly on the `spdlog::logger`,
+  spdlog v1 also calls the handler a second time. A `json_logger` line reaches the handler once.
 - The handler belongs to the `spdlog::logger`, so it applies to every copy and child. With an spdlog v2 `async_sink`,
   errors on the worker thread go to the sink's own handler, `async_sink::config::custom_err_handler`.
 

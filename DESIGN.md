@@ -65,10 +65,11 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
    returns. A braced list of fields is a `detail::call_fields`. That is an array of up to 16 references. Each reference
    holds a view of the key, a pointer to the value, and a function pointer that knows the value's type. Nothing is
    copied or serialized yet. That is why a disabled call costs almost nothing, and why the list has a fixed size.
-1. **Into spdlog.** `emit_` logs the format string `"{}"` with one argument, a `deferred_payload`. `emit_` is kept out
-   of line, so that the level check stays small enough to inline. jspdlog's `fmt::formatter` for `deferred_payload`
-   runs the serialization while spdlog formats the message. So the fields, the exception and the message are serialized
-   inside spdlog's own error handling, into spdlog's buffer, and only when spdlog writes the line.
+1. **Into spdlog.** `emit_` serializes the fields, the exception and the message into one buffer and passes it to
+   spdlog as a finished message, so spdlog neither formats nor copies it. `emit_` is kept out of line, so that the
+   level check stays small enough to inline. If serializing throws, `emit_` logs the format string `"{}"` with a
+   `deferred_payload` argument whose formatter rethrows the exception. So the failure reaches the logger's error handler
+   through spdlog, as if spdlog had formatted the line.
 1. **The payload.** What spdlog stores as the message is jspdlog's payload, described [below](#the-payload).
 1. **The formatter.** Each sink's `json_formatter` writes the line. It writes `{`, the header fields that its options
    ask for, the call site and the static fields. Then it adds what it finds in the payload, and finally `}` and the line
