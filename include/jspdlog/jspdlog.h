@@ -1672,7 +1672,8 @@ public:
     void key(std::string_view k)
     {
         JSPDLOG_ASSERT(depth_ > 0 && !after_key_, "jspdlog: key outside a container, or two keys in a row");
-        separate_();
+        JSPDLOG_ASSERT(depth_ == 0 || innermost_is_object_(), "jspdlog: key inside an array");
+        separate_(true);
         detail::append_json_quoted(*out_, k);
         out_->push_back(':');
         after_key_ = true;
@@ -1684,11 +1685,19 @@ public:
         key(detail::char_array_view(k));
     }
     /** @brief Closes the innermost object. */
-    void end_object() { close_('}'); }
+    void end_object()
+    {
+        JSPDLOG_ASSERT(depth_ == 0 || innermost_is_object_(), "jspdlog: end_object closes an array");
+        close_('}');
+    }
     /** @brief Opens an array. Call value for each element, then end_array. */
     void begin_array() { open_('['); }
     /** @brief Closes the innermost array. */
-    void end_array() { close_(']'); }
+    void end_array()
+    {
+        JSPDLOG_ASSERT(depth_ == 0 || !innermost_is_object_(), "jspdlog: end_array closes an object");
+        close_(']');
+    }
 
     /** @brief Writes key(k) followed by value(v). */
     template <typename T>
@@ -1710,10 +1719,24 @@ private:
     friend struct detail::writer_access;
     friend class fields;
 
-    /** @brief Writes a comma when a value precedes this one in the same container. */
-    void separate_()
+    /** @brief Whether the innermost open container is an object. Call only when depth_ is above zero. */
+    [[nodiscard]] bool innermost_is_object_() const noexcept
+    {
+        const auto index = static_cast<std::size_t>(depth_ - 1);
+        return ((object_bits_[index / WORD_BITS] >> (index % WORD_BITS)) & 1U) != 0;
+    }
+
+    /**
+     * @brief Writes a comma when a value precedes this one in the same container. A key passes is_key, every other
+     * value must follow a key inside an object.
+     */
+    void separate_([[maybe_unused]] bool is_key = false)
     {
         JSPDLOG_ASSERT(!need_comma_ || depth_ > 0, "jspdlog: a serializer wrote more than one value");
+        JSPDLOG_ASSERT(
+            is_key || depth_ == 0 || after_key_ || !innermost_is_object_(),
+            "jspdlog: a value without a key in an object"
+        );
         if (need_comma_)
         {
             out_->push_back(',');
@@ -1798,6 +1821,11 @@ private:
         }
         separate_();
         out_->push_back(bracket);
+        // The depth before the increment is below MAX_DEPTH here, so the bit is in range.
+        const auto index = static_cast<std::size_t>(depth_);
+        const std::uint64_t mask = std::uint64_t{1} << (index % WORD_BITS);
+        std::uint64_t &word = object_bits_[index / WORD_BITS];
+        word = bracket == '{' ? (word | mask) : (word & ~mask);
         ++depth_;
         need_comma_ = false;
         after_key_ = false;
@@ -1821,6 +1849,14 @@ private:
     bool need_comma_ = false;
     /** @brief The number of open objects and arrays. Stored in every build, so the layout does not depend on NDEBUG. */
     int depth_ = 0;
+    /** @brief The bits in one word of object_bits_. */
+    static constexpr std::size_t WORD_BITS = 64;
+    static_assert(MAX_DEPTH % WORD_BITS == 0, "object_bits_ must hold exactly MAX_DEPTH bits");
+    /**
+     * @brief One bit per nesting level, set when that level is an object. Stored in every build, like depth_, so the
+     * layout does not depend on NDEBUG. Only the debug checks read it.
+     */
+    std::array<std::uint64_t, MAX_DEPTH / WORD_BITS> object_bits_{};
     /** @brief Whether a key was written and its value is still missing. */
     bool after_key_ = false;
 };
