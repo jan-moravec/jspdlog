@@ -209,6 +209,14 @@ TEST_CASE("value types: optional writes the value or null", "[value_types]")
     CHECK(f.last() == R"({"logger":"t","level":"info","a":3,"b":null})");
 }
 
+TEST_CASE("value types: std::nullopt is null", "[value_types]")
+{
+    CHECK(line_of({"v", std::nullopt}) == R"({"v":null})");
+    CHECK(line_of({"v", std::make_tuple(1, std::nullopt)}) == R"({"v":[1,null]})");
+    fields f{"v", std::nullopt};
+    CHECK(f.to_json() == R"({"v":null})");
+}
+
 TEST_CASE("value types: enums are numbers unless they have a formatter", "[value_types]")
 {
     // plain is unscoped: {fmt} 9 (bundled by spdlog 1.12) would format it as "1", but it must stay a number.
