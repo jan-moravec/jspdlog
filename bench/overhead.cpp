@@ -33,7 +33,8 @@
 namespace
 {
 
-// Counts bytes so the work cannot be optimized away.
+// Counts bytes so the work cannot be optimized away. Every case adds to it.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the sinks and the cases
 std::size_t g_bytes = 0;
 
 // Formats like a real sink and keeps only the byte count.

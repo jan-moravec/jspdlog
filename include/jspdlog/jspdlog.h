@@ -1345,19 +1345,27 @@ struct deferred_payload
 };
 
 /** @brief A write function for deferred_payload that rethrows an exception. */
-struct rethrow_payload
+class rethrow_payload
 {
-    /** @brief The exception to rethrow. */
-    std::exception_ptr error;
+public:
+    /** @brief Holds the exception to rethrow. */
+    explicit rethrow_payload(std::exception_ptr error) noexcept
+        : error_(std::move(error))
+    {
+    }
 
-    /** @brief Rethrows error. It is never null; the check keeps the caller's code after the call reachable. */
+    /** @brief Rethrows the exception. It is never null; the check keeps the caller's code after the call reachable. */
     void operator()(spdlog::memory_buf_t & /*out*/) const
     {
-        if (error)
+        if (error_)
         {
-            std::rethrow_exception(error);
+            std::rethrow_exception(error_);
         }
     }
+
+private:
+    /** @brief The exception to rethrow. */
+    std::exception_ptr error_;
 };
 
 } // namespace detail
@@ -5326,7 +5334,7 @@ private:
             logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
             return;
         }
-        const detail::rethrow_payload rethrow{error};
+        const detail::rethrow_payload rethrow(error);
         logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
 #else
         try
@@ -5336,7 +5344,7 @@ private:
                 logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
                 return;
             }
-            const detail::rethrow_payload rethrow{error};
+            const detail::rethrow_payload rethrow(error);
             logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
         }
         catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
