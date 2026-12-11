@@ -110,7 +110,7 @@
         { "name": "release", "configurePreset": "release" },
         { "name": "debug", "configurePreset": "debug" },
         { "name": "relwithdebinfo", "configurePreset": "relwithdebinfo" },
-        { "name": "bench", "configurePreset": "bench", "targets": ["jspdlog_bench"] },
+        { "name": "bench", "configurePreset": "bench", "targets": ["jspdlog_bench", "jspdlog_overhead"] },
         { "name": "clang-asan-ubsan", "configurePreset": "clang-asan-ubsan" },
         { "name": "clang-tsan", "configurePreset": "clang-tsan" },
         { "name": "clang-fuzz", "configurePreset": "clang-fuzz" },

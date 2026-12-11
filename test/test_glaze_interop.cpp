@@ -127,9 +127,16 @@ TEST_CASE("glaze: types jspdlog writes keep jspdlog's form", "[glaze]")
     const jspdlog::fields f{
         "own", own_form{}, "list", list, "map", map, "empty", empty, "color", color::green, "paint", paint{}
     };
+    // {fmt} 9, inside spdlog 1.12, has no format_as, so jspdlog writes the enum as its number there.
+#if defined(FMT_VERSION) && FMT_VERSION >= 100000
+    const std::string expected_color = R"("GREEN")";
+#else
+    const std::string expected_color = "1";
+#endif
     CHECK(
         f.to_json() == R"({"own":"own form","list":[{"soft":10,"hard":100,"names":["a","b"]}],)"
-                       R"("map":{"r":{"renamed_value":7}},"empty":null,"color":"GREEN","paint":{"shade":"green"}})"
+                       R"("map":{"r":{"renamed_value":7}},"empty":null,"color":)" +
+                           expected_color + R"(,"paint":{"shade":"green"}})"
     );
 }
 

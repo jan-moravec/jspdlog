@@ -1334,8 +1334,9 @@ void write_payload(
  * @brief Hands spdlog the function that writes a line's fields and message.
  *
  * Logged with the format string "{}", the function runs while spdlog formats the line, inside spdlog's error handling.
- * json_logger uses it only to report a failure: it writes the payload itself and passes a function that rethrows what
- * writing it threw, so the logger's error handler sees the failure as if spdlog had formatted the line.
+ * json_logger writes the payload itself and passes it to spdlog as a finished message. It logs a deferred_payload of a
+ * finished_payload only where that would leave an error outside spdlog's error handling. That is when writing the
+ * payload threw, and with the spdlog v1 backtrace, which spdlog does not guard for a finished message.
  */
 template <typename Write>
 struct deferred_payload
@@ -1344,27 +1345,33 @@ struct deferred_payload
     const Write *write;
 };
 
-/** @brief A write function for deferred_payload that rethrows an exception. */
-class rethrow_payload
+/**
+ * @brief A write function for deferred_payload that appends a finished payload, or rethrows what writing it threw, so
+ * that the logger's error handler sees the failure as if spdlog had formatted the line.
+ */
+class finished_payload
 {
 public:
-    /** @brief Holds the exception to rethrow. */
-    explicit rethrow_payload(std::exception_ptr error) noexcept
-        : error_(std::move(error))
+    /** @brief Holds the payload, which must outlive this, and the exception of writing it, or null. */
+    finished_payload(std::string_view payload, std::exception_ptr error) noexcept
+        : payload_(payload), error_(std::move(error))
     {
     }
 
-    /** @brief Rethrows the exception. It is never null; the check keeps the caller's code after the call reachable. */
-    void operator()(spdlog::memory_buf_t & /*out*/) const
+    /** @brief Rethrows the exception if there is one, and otherwise appends the payload. */
+    void operator()(spdlog::memory_buf_t &out) const
     {
         if (error_)
         {
             std::rethrow_exception(error_);
         }
+        append(out, payload_);
     }
 
 private:
-    /** @brief The exception to rethrow. */
+    /** @brief The finished payload, empty when writing it threw. */
+    std::string_view payload_;
+    /** @brief The exception that writing the payload threw, or null. */
     std::exception_ptr error_;
 };
 
@@ -1579,8 +1586,8 @@ struct serializer
  * - What redacted and masked return: a string that hides all or most of a sensitive value.
  * - What as_hex and as_base64 return: the bytes as a string, instead of an array of numbers.
  * - std::filesystem::path: the UTF-8 string that u8string gives.
- * - std::optional (the value, or null when empty), std::variant (the active alternative, null when valueless) and
- *   std::monostate (null).
+ * - std::optional (the value, or null when empty), std::nullopt and std::monostate (null), and std::variant (the
+ *   active alternative, null when valueless).
  * - Enums: the name when {fmt} has a formatter for the enum (a fmt::formatter specialization, or format_as in {fmt} 10
  *   and newer, which may also return a number), otherwise the number.
  * - std::chrono::duration: milliseconds. A duration with an integer representation and a period that is a whole number
@@ -2930,10 +2937,10 @@ inline void write_exception_ptr(json_writer &w, const std::exception_ptr &p)
 template <typename T>
 inline constexpr bool has_json_form_v =
     std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> || is_char_array_v<T> ||
-    std::is_same_v<T, std::nullptr_t> || std::is_same_v<T, std::monostate> || std::is_same_v<T, raw_json> ||
-    std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> || is_masked_value_v<T> || is_hex_value_v<T> ||
-    is_base64_value_v<T> || is_path_v<T> || has_serializer_v<T> || has_adl_serialize_v<T> ||
-    std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
+    std::is_same_v<T, std::nullptr_t> || std::is_same_v<T, std::nullopt_t> || std::is_same_v<T, std::monostate> ||
+    std::is_same_v<T, raw_json> || std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> ||
+    is_masked_value_v<T> || is_hex_value_v<T> || is_base64_value_v<T> || is_path_v<T> || has_serializer_v<T> ||
+    has_adl_serialize_v<T> || std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
     std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> || is_variant_v<T> || is_duration_v<T> ||
     is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> || is_range_v<T>;
 
@@ -2955,7 +2962,10 @@ template <typename T>
 void write_value(json_writer &w, const T &v)
 {
     using value_type = std::remove_cv_t<std::remove_reference_t<T>>;
-    if constexpr (std::is_same_v<value_type, std::nullptr_t> || std::is_same_v<value_type, std::monostate>)
+    if constexpr (
+        std::is_same_v<value_type, std::nullptr_t> || std::is_same_v<value_type, std::nullopt_t> ||
+        std::is_same_v<value_type, std::monostate>
+    )
     {
         writer_access::scalar(w, "null");
     }
@@ -5327,9 +5337,9 @@ private:
      * exception section and then what write_message appends.
      *
      * The level is already checked, so the values of a braced list and the exception are serialized only when the line
-     * is written. The payload goes to spdlog as the finished message, which spdlog stores without formatting or copying
-     * it. What serializing throws reaches the logger's error handler through spdlog, as if spdlog had formatted the
-     * line.
+     * is written. The payload goes to spdlog as the finished message, so spdlog does not format it into a second
+     * buffer. An async logger still copies it into its queue, as it does every message. What serializing throws reaches
+     * the logger's error handler through spdlog, as if spdlog had formatted the line.
      *
      * The fields are an already escaped list, each entry starting with a comma, in the order append_props_ gives. The
      * message is appended as a quoted JSON string, so it is escaped once however many sinks the logger has.
@@ -5352,8 +5362,8 @@ private:
             where.file() != nullptr && where.line() > 0
                 ? spdlog::source_loc{where.file(), static_cast<line_type>(where.line()), where.function()}
                 : spdlog::source_loc{};
-        // The payload is passed as the finished message, so spdlog neither formats nor copies it. A failure is handed
-        // to spdlog as a format argument that rethrows it, so the error handler reports it as before.
+        // The payload is passed as the finished message, so spdlog does not format it into a second buffer. Where that
+        // would leave an error outside spdlog's error handling, it goes through the format string "{}" instead.
         spdlog::memory_buf_t payload;
         std::exception_ptr error;
         try
@@ -5364,24 +5374,27 @@ private:
         {
             error = std::current_exception();
         }
+        const spdlog::string_view_t finished_text{payload.data(), payload.size()};
+        const detail::finished_payload finished({payload.data(), payload.size()}, error);
+        const detail::deferred_payload<detail::finished_payload> deferred{&finished};
 #if JSPDLOG_SPDLOG_V2
         if (!error)
         {
-            logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+            logger_->log(source, lvl, finished_text);
             return;
         }
-        const detail::rethrow_payload rethrow(error);
-        logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
+        logger_->log(source, lvl, "{}", deferred);
 #else
         try
         {
-            if (!error)
+            // spdlog v1 does not catch what storing a finished message for the backtrace throws, so with the backtrace
+            // the payload goes through "{}", whose call spdlog guards as a whole.
+            if (!error && !logger_->should_backtrace())
             {
-                logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+                logger_->log(source, lvl, finished_text);
                 return;
             }
-            const detail::rethrow_payload rethrow(error);
-            logger_->log(source, lvl, "{}", detail::deferred_payload<detail::rethrow_payload>{&rethrow});
+            logger_->log(source, lvl, "{}", deferred);
         }
         catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
         {
