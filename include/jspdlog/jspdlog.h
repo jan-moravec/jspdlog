@@ -3925,13 +3925,11 @@ private:
         {
             cache_second_(whole);
         }
+        detail::append(dest, cached_prefix_);
         if (out_of_range_)
         {
-            detail::append(dest, timestamp_key_);
-            detail::append(dest, std::string_view{"null"});
             return;
         }
-        detail::append(dest, cached_prefix_);
         // epoch_millis returned above, so what is neither micros nor nanos is rfc3339_millis.
         if (opts_.timestamp.format == timestamp_format::rfc3339_micros)
         {
@@ -3958,14 +3956,13 @@ private:
         // empty and the next call builds it again.
         cached_second_.reset();
         const bool in_range = detail::break_down(second.count(), local, parts);
+        cached_prefix_ = timestamp_key_ + (in_range ? "\"" : "null");
         if (!in_range)
         {
             out_of_range_ = true;
             cached_second_ = second;
             return;
         }
-        cached_prefix_ = timestamp_key_;
-        cached_prefix_.push_back('"');
         detail::append_date_time(cached_prefix_, parts);
         cached_prefix_.push_back('.');
         zone_.clear();
@@ -4045,7 +4042,10 @@ private:
     std::optional<std::chrono::seconds> cached_second_;
     /** @brief Whether the cached second is in a year that RFC 3339 cannot write, so the timestamp is null. */
     bool out_of_range_ = false;
-    /** @brief The timestamp key with its colon, then the date and time from the opening quote to the decimal point. */
+    /**
+     * @brief The timestamp key with its colon, then the date and time from the opening quote to the decimal point, or
+     * null when the year is out of range.
+     */
     std::string cached_prefix_;
     /** @brief The UTC offset, or Z, with the closing quote. */
     std::string zone_;
