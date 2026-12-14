@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -208,6 +209,110 @@ TEST_CASE("utf8: a long text with invalid bytes in the middle", "[utf8]")
     const std::string expected =
         R"({"logger":"t","level":"info","message":")" + prefix + "\xEF\xBF\xBD" + suffix + "\"}";
     CHECK(f.last() == expected);
+}
+
+TEST_CASE("utf8: every byte is escaped or replaced at every place in a text", "[utf8]")
+{
+    // Escaping tests eight bytes at once, so each byte is tried at each place of texts around that size. The bytes next
+    // to it are the lowest and the highest that are written as they are.
+    for (int value = 0; value <= 0xFF; ++value)
+    {
+        const char byte = static_cast<char>(static_cast<unsigned char>(value));
+        std::string written(1, byte);
+        switch (value)
+        {
+        case '"':
+            written = "\\\"";
+            break;
+        case '\\':
+            written = "\\\\";
+            break;
+        case '\b':
+            written = "\\b";
+            break;
+        case '\f':
+            written = "\\f";
+            break;
+        case '\n':
+            written = "\\n";
+            break;
+        case '\r':
+            written = "\\r";
+            break;
+        case '\t':
+            written = "\\t";
+            break;
+        default:
+            if (value < 0x20)
+            {
+                written = std::string("\\u00") + (value < 0x10 ? "0" : "1") + "0123456789abcdef"[value % 0x10];
+            }
+            else if (value >= 0x80)
+            {
+                written = "\xEF\xBF\xBD"; // no byte of 0x80 or more is valid before or after ASCII
+            }
+            break;
+        }
+        for (const char neighbor : {' ', '\x7F'})
+        {
+            for (std::size_t size = 1; size <= 17; ++size)
+            {
+                for (std::size_t at = 0; at < size; ++at)
+                {
+                    const std::string before(at, neighbor);
+                    const std::string after(size - at - 1, neighbor);
+                    const std::string expected = "\"" + before + written + after + "\"";
+                    spdlog::memory_buf_t out;
+                    jspdlog::detail::append_json_quoted(out, before + byte + after);
+                    if (std::string_view{out.data(), out.size()} != expected)
+                    {
+                        FAIL_CHECK("byte " << value << " at " << at << " of " << size);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("utf8: two special characters with plain text of any length around them", "[utf8]")
+{
+    // After an escaped character, escaping goes on in bulk only if the plain text before it was long, so the second
+    // special character is reached in both ways, and at every place in a group of eight bytes.
+    struct special
+    {
+        std::string_view text;
+        std::string_view written;
+    };
+    const special specials[] = {{"\n", "\\n"}, {"\"", "\\\""}, {"\xFF", "\xEF\xBF\xBD"}, {"\xC3\xA9", "\xC3\xA9"}};
+    const std::size_t lengths[] = {0, 1, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
+    for (const special &first : specials)
+    {
+        for (const special &second : specials)
+        {
+            for (const std::size_t before : lengths)
+            {
+                for (const std::size_t between : lengths)
+                {
+                    for (const std::size_t after : lengths)
+                    {
+                        const std::string a(before, 'a');
+                        const std::string b(between, 'b');
+                        const std::string c(after, 'c');
+                        std::string text = a;
+                        text.append(first.text).append(b).append(second.text).append(c);
+                        std::string expected = "\"" + a;
+                        expected.append(first.written).append(b).append(second.written).append(c).append("\"");
+                        spdlog::memory_buf_t out;
+                        jspdlog::detail::append_json_quoted(out, text);
+                        if (std::string_view{out.data(), out.size()} != expected)
+                        {
+                            FAIL_CHECK("lengths " << before << ", " << between << ", " << after << " of " << expected);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("utf8: raw_json is written unchanged", "[utf8]")

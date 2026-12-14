@@ -38,9 +38,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that throws, reaches the handler once for a `json_logger` line instead of twice. With the spdlog v1 backtrace enabled,
   a line goes through spdlog's formatting as before, so an error while storing it still reaches the handler.
 
+- A typical line costs about 20 to 30 percent less, and a line with a long ASCII message about half. Text is copied into
+  the line in bulk instead of byte by byte, long runs of text with nothing to escape are checked eight bytes at a time,
+  also between the line breaks of a stack trace, and the constant parts of the header are joined when the formatter is
+  created.
+
 ### Fixed
 
-- The `jspdlog_overhead` benchmark builds with spdlog v2, and the `bench` preset builds it.
+- The `jspdlog_overhead` benchmark builds with spdlog v2, and the `bench` preset builds it. It compares lines with the
+  same content. Its JSON-shaped spdlog pattern left out the thread id, and its case with two values wrote invalid JSON.
+  It also measures a longer message and writing to a file.
 
 - A level macro below `JSPDLOG_ACTIVE_LEVEL` type-checks its call through the same logger forms as a written call, so
   `JSPDLOG_DEBUG(std::ref(log), "x")` compiles when debug is removed, and a class derived from `json_logger` is checked
