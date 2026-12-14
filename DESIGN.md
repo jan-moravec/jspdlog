@@ -66,10 +66,12 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
    holds a view of the key, a pointer to the value, and a function pointer that knows the value's type. Nothing is
    copied or serialized yet. That is why a disabled call costs almost nothing, and why the list has a fixed size.
 1. **Into spdlog.** `emit_` serializes the fields, the exception and the message into one buffer and passes it to
-   spdlog as a finished message, so spdlog neither formats nor copies it. `emit_` is kept out of line, so that the
-   level check stays small enough to inline. If serializing throws, `emit_` logs the format string `"{}"` with a
-   `deferred_payload` argument whose formatter rethrows the exception. So the failure reaches the logger's error handler
-   through spdlog, as if spdlog had formatted the line.
+   spdlog as a finished message, so spdlog does not format it into a second buffer. An async logger still copies it
+   into its queue, as it does every message. `emit_` is kept out of line, so that the level check stays small enough to
+   inline. If serializing throws, `emit_` logs the format string `"{}"` with a `deferred_payload` argument whose
+   formatter rethrows the exception. So the failure reaches the logger's error handler through spdlog, as if spdlog had
+   formatted the line. The spdlog v1 backtrace takes the same path with the finished payload, because spdlog v1 does not
+   catch what storing a finished message for the backtrace throws.
 1. **The payload.** What spdlog stores as the message is jspdlog's payload, described [below](#the-payload).
 1. **The formatter.** Each sink's `json_formatter` writes the line. It writes `{`, the header fields that its options
    ask for, the call site and the static fields. Then it adds what it finds in the payload, and finally `}` and the line

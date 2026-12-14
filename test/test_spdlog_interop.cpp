@@ -280,6 +280,24 @@ TEST_CASE("interop: spdlog::set_pattern on a registered logger replaces the form
     spdlog::drop("replaced");
     spdlog::set_pattern("%+");
 }
+
+TEST_CASE("interop: with the spdlog v1 backtrace, an error reaches the handler once", "[interop]")
+{
+    const test_support::fixture f;
+    std::vector<std::string> errors;
+    f.logger.spdlog_logger()->set_error_handler([&errors](const std::string &msg) { errors.push_back(msg); });
+    f.logger.spdlog_logger()->enable_backtrace(4);
+
+    f.logger.info("x {}", test_support::bad_alloc_when_formatted{});
+    CHECK(f.sink->lines.empty());
+    CHECK(errors.size() == 1);
+
+    // A line that succeeds goes through the backtrace path whole.
+    f.logger.info({"k", 1}, "ok");
+    REQUIRE(f.sink->lines.size() == 1);
+    CHECK(f.sink->lines[0] == R"({"logger":"t","level":"info","k":1,"message":"ok"})");
+    CHECK(errors.size() == 1);
+}
 #endif
 
 TEST_CASE("interop: formatting errors leave a placeholder and do not reach the error handler", "[interop]")

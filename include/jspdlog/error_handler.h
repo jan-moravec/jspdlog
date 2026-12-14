@@ -245,7 +245,8 @@ public:
      * It does not count lines that an async overflow policy drops, which spdlog counts itself, or the placeholders
      * written for a value, exception or message that failed. So 0 does not mean that nothing was lost. For a formatted
      * call made directly on the spdlog::logger, spdlog v1 calls the handler twice when a sink throws something other
-     * than a std::exception, or when a handler throws while it handles a sink error. A json_logger line counts once.
+     * than a std::exception, or when a handler throws while it handles a sink error. A json_logger line counts once,
+     * unless the spdlog v1 backtrace is enabled, which makes it such a formatted call.
      */
     [[nodiscard]] std::uint64_t error_count() const noexcept { return state_ ? state_->error_count() : 0; }
 

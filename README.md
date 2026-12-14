@@ -369,7 +369,7 @@ Values keep their JSON type when they are nested. So
 | `std::string`, `std::string_view`, `const char*`, `char`    | string (a null `const char*` is `null`)                                  |
 | `bool`, integers, `std::byte`                               | `true` / `false`, number                                                 |
 | `float`, `double`, `long double`                            | number; `2.0` keeps `.0`; NaN and Inf are `null`                         |
-| `std::nullptr_t`, `std::monostate`                          | `null`                                                                   |
+| `std::nullptr_t`, `std::nullopt_t`, `std::monostate`        | `null`                                                                   |
 | `std::optional<T>`                                          | the value, or `null` when empty                                          |
 | enums                                                       | the name if {fmt} has a formatter for the enum, otherwise the number     |
 | `std::filesystem::path`                                     | UTF-8 string                                                             |

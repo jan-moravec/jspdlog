@@ -14,6 +14,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With asserts on, json_writer reports a key inside an array, a value without a key inside an object, and end_array or
   end_object that closes the other kind. Before, such a custom serializer wrote invalid JSON without a warning.
 
+- `std::nullopt` is a field value, written as `null`, like `nullptr` and `std::monostate`.
+
 ### Changed
 
 - **Breaking:** a compile-time format string needs a replacement field for each argument, so `info("user_id", 42)` does
@@ -31,11 +33,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `masked(text, keep_last)` masks a text of `keep_last` characters or fewer completely. It used to write
   it whole.
 
-- A `json_logger` passes spdlog its finished payload, so spdlog neither formats nor copies it. A line costs 4 to 7
-  percent less. With spdlog v1, a sink that throws something other than a `std::exception`, or an error handler that
-  throws, reaches the handler once for a `json_logger` line instead of twice.
+- A `json_logger` passes spdlog its finished payload, so spdlog does not format it into a second buffer. A line costs 4
+  to 7 percent less. With spdlog v1, a sink that throws something other than a `std::exception`, or an error handler
+  that throws, reaches the handler once for a `json_logger` line instead of twice. With the spdlog v1 backtrace enabled,
+  a line goes through spdlog's formatting as before, so an error while storing it still reaches the handler.
 
 ### Fixed
+
+- The `jspdlog_overhead` benchmark builds with spdlog v2, and the `bench` preset builds it.
 
 - A level macro below `JSPDLOG_ACTIVE_LEVEL` type-checks its call through the same logger forms as a written call, so
   `JSPDLOG_DEBUG(std::ref(log), "x")` compiles when debug is removed, and a class derived from `json_logger` is checked

@@ -1,7 +1,7 @@
 // Single-thread benchmark that splits the cost of a jspdlog call into stages and compares each with plain spdlog.
 //
 // - front: the call up to the sink, with a sink that does not format. For jspdlog this is the level check, the message
-//   formatting, the escaping, the payload header and the copy of the payload into spdlog's buffer.
+//   formatting, the escaping and the payload header.
 // - formatter: one formatter->format call on a stored log_msg, so only the formatter.
 // - payload steps: the string handling of the payload, one step at a time, outside spdlog.
 // - end to end: a sink that formats every line, as in jspdlog_bench.
@@ -64,7 +64,6 @@ class capture_sink final : public spdlog::sinks::base_sink<spdlog::details::null
 public:
     std::string payload;
     std::string name;
-    spdlog::level::level_enum lvl = spdlog::level::info;
     std::unique_ptr<spdlog::formatter> fmt;
 
 protected:
@@ -72,7 +71,6 @@ protected:
     {
         payload.assign(msg.payload.data(), msg.payload.size());
         name.assign(msg.logger_name.data(), msg.logger_name.size());
-        lvl = msg.level;
         fmt = formatter_->clone();
     }
     void flush_() override {}
@@ -219,7 +217,6 @@ int main(int argc, char **argv)
         const auto &token = jspdlog::detail::process_token();
         spdlog::memory_buf_t msg;
         spdlog::memory_buf_t escaped;
-        spdlog::memory_buf_t spdlog_buf;
         const auto format_msg = [&] {
             msg.clear();
             spdlog::fmt_lib::format_to(std::back_inserter(msg), "request {} handled in {} ms", 42, 7);
@@ -242,19 +239,6 @@ int main(int argc, char **argv)
             );
             jspdlog::detail::append_json_quoted(escaped, std::string_view{msg.data(), msg.size()});
             g_bytes += escaped.size();
-        });
-        run("4. + copy into spdlog's buffer through \"{}\"", [&] {
-            format_msg();
-            escaped.clear();
-            jspdlog::detail::write_payload(
-                escaped, token, [](spdlog::memory_buf_t &) {}, [](spdlog::memory_buf_t &) {}
-            );
-            jspdlog::detail::append_json_quoted(escaped, std::string_view{msg.data(), msg.size()});
-            spdlog_buf.clear();
-            spdlog::fmt_lib::format_to(
-                std::back_inserter(spdlog_buf), "{}", spdlog::fmt_lib::string_view{escaped.data(), escaped.size()}
-            );
-            g_bytes += spdlog_buf.size();
         });
     }
 
