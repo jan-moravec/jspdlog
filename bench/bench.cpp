@@ -320,9 +320,11 @@ int main(int argc, char **argv)
         }
     }
 
+    // The first row logs a short message with plain spdlog, so the last column compares the libraries only in the rows
+    // with that message and nothing else. jspdlog_overhead has a plain spdlog row for each message.
     const double baseline = results.front().ns_per_call;
-    std::printf("| Case | ns per call | million calls per second | vs spdlog |\n");
-    std::printf("| ---- | ----------: | -----------------------: | --------: |\n");
+    std::printf("| Case | ns per call | million calls per second | vs first row |\n");
+    std::printf("| ---- | ----------: | -----------------------: | -----------: |\n");
     for (const auto &r : results)
     {
         std::printf(

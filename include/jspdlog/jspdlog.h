@@ -573,6 +573,101 @@ inline utf8_step next_utf8(const unsigned char *p, const unsigned char *end) noe
 inline constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
 
 /**
+ * @brief Appends text to a buffer unchanged. The buffer can be a std::string or an spdlog memory buffer.
+ *
+ * It copies with memcpy, because the append function of {fmt}'s buffer copies one byte at a time, and a line is made of
+ * many appended parts.
+ */
+template <typename Buffer>
+void append(Buffer &out, std::string_view s)
+{
+    if constexpr (std::is_same_v<Buffer, std::string>)
+    {
+        out.append(s);
+    }
+    else if (!s.empty()) // an empty view can hold a null pointer, which memcpy does not take
+    {
+        const std::size_t at = out.size();
+        out.resize(at + s.size());
+        std::memcpy(out.data() + at, s.data(), s.size());
+    }
+}
+
+/**
+ * @brief Whether eight bytes are all plain, which means ASCII from the space up, other than a quote or a backslash.
+ *
+ * It tests the bytes at once, in one integer. Subtracting sets the high bit of a byte below 0x20, and of a byte that
+ * equals the quote or the backslash, which the exclusive or turns into zero. A borrow only starts at a byte that is not
+ * plain, so it never changes the answer. The order of the bytes in the integer does not matter.
+ */
+inline bool is_plain_word(const char *p) noexcept
+{
+    static constexpr std::uint64_t EACH_BYTE = 0x0101010101010101U;
+    static constexpr std::uint64_t FIRST_PRINTABLE = 0x20U;
+    static constexpr std::uint64_t HIGH_BIT = 0x80U;
+    std::uint64_t word = 0;
+    std::memcpy(&word, p, sizeof(word));
+    const std::uint64_t control = word - (EACH_BYTE * FIRST_PRINTABLE);
+    const std::uint64_t quote = (word ^ (EACH_BYTE * std::uint64_t{'"'})) - EACH_BYTE;
+    const std::uint64_t backslash = (word ^ (EACH_BYTE * std::uint64_t{'\\'})) - EACH_BYTE;
+    return ((word | control | quote | backslash) & (EACH_BYTE * HIGH_BIT)) == 0;
+}
+
+/**
+ * @brief Skips whole words of plain bytes. It stops at the first word that has another byte, or when fewer than eight
+ * bytes are left, so the bytes after it can still be plain.
+ */
+inline const char *skip_plain_words(const char *p, const char *end) noexcept
+{
+    static constexpr std::ptrdiff_t WORD_SIZE = sizeof(std::uint64_t);
+    while (end - p >= WORD_SIZE && is_plain_word(p))
+    {
+        p += WORD_SIZE;
+    }
+    return p;
+}
+
+/** @brief Appends the JSON escape sequence of a quote, a backslash or a control character. */
+template <typename Buffer>
+void append_escape(Buffer &out, unsigned c)
+{
+    static constexpr unsigned NIBBLE_BITS = 4U;
+    static constexpr unsigned NIBBLE_MASK = 0xFU;
+    out.push_back('\\');
+    switch (c)
+    {
+    case '"':
+        out.push_back('"');
+        break;
+    case '\\':
+        out.push_back('\\');
+        break;
+    case '\b':
+        out.push_back('b');
+        break;
+    case '\f':
+        out.push_back('f');
+        break;
+    case '\n':
+        out.push_back('n');
+        break;
+    case '\r':
+        out.push_back('r');
+        break;
+    case '\t':
+        out.push_back('t');
+        break;
+    default:
+        out.push_back('u');
+        out.push_back('0');
+        out.push_back('0');
+        out.push_back(HEX_DIGITS[c >> NIBBLE_BITS]);
+        out.push_back(HEX_DIGITS[c & NIBBLE_MASK]);
+        break;
+    }
+}
+
+/**
  * @brief Appends text to a buffer as a quoted JSON string.
  *
  * Quotes, backslashes and control characters are escaped. Bytes of 0x80 or more are checked as UTF-8, and each maximal
@@ -583,13 +678,14 @@ void append_json_quoted(Buffer &out, std::string_view s)
 {
     static constexpr unsigned FIRST_PRINTABLE = 0x20U; // Bytes below this are control characters.
     static constexpr unsigned FIRST_NON_ASCII = 0x80U;
-    static constexpr unsigned NIBBLE_BITS = 4U;
-    static constexpr unsigned NIBBLE_MASK = 0xFU;
+    static constexpr std::ptrdiff_t LONG_RUN = 8; // Bytes from which copying and skipping in bulk pays off.
     out.push_back('"');
     const char *run = s.data(); // Start of the bytes not yet copied.
     const char *const end = s.data() + s.size();
-    const auto put = [&out](std::string_view text) { out.append(text.data(), text.data() + text.size()); };
-    for (const char *p = run; p != end; ++p)
+    // Most texts have nothing to escape, so whole words are skipped first. From the first special byte on, every byte
+    // is tested, which is faster for text with many of them, such as Japanese or JSON. An escaped byte after a long
+    // run, such as the line break of a stack trace, suggests another long run, so whole words are skipped again.
+    for (const char *p = skip_plain_words(run, end); p != end; ++p)
     {
         const unsigned c = static_cast<unsigned char>(*p);
         if (c >= FIRST_NON_ASCII)
@@ -599,7 +695,7 @@ void append_json_quoted(Buffer &out, std::string_view s)
             if (!step.valid)
             {
                 out.append(run, p);
-                put(std::string_view{"\xEF\xBF\xBD"});
+                append(out, std::string_view{"\xEF\xBF\xBD"});
                 run = p + step.size;
             }
             p += step.size - 1; // Valid sequences stay in the copied run.
@@ -609,42 +705,21 @@ void append_json_quoted(Buffer &out, std::string_view s)
         {
             continue;
         }
-        out.append(run, p);
-        run = p + 1;
-        out.push_back('\\');
-        switch (c)
+        if (p - run < LONG_RUN)
         {
-        case '"':
-            out.push_back('"');
-            break;
-        case '\\':
-            out.push_back('\\');
-            break;
-        case '\b':
-            out.push_back('b');
-            break;
-        case '\f':
-            out.push_back('f');
-            break;
-        case '\n':
-            out.push_back('n');
-            break;
-        case '\r':
-            out.push_back('r');
-            break;
-        case '\t':
-            out.push_back('t');
-            break;
-        default:
-            out.push_back('u');
-            out.push_back('0');
-            out.push_back('0');
-            out.push_back(HEX_DIGITS[c >> NIBBLE_BITS]);
-            out.push_back(HEX_DIGITS[c & NIBBLE_MASK]);
-            break;
+            out.append(run, p); // faster than a call to memcpy for a few bytes
+            append_escape(out, c);
+            run = p + 1;
+        }
+        else
+        {
+            append(out, std::string_view{run, static_cast<std::size_t>(p - run)});
+            append_escape(out, c);
+            run = p + 1;
+            p = skip_plain_words(run, end) - 1; // the loop goes on at the byte after it
         }
     }
-    out.append(run, end);
+    append(out, std::string_view{run, static_cast<std::size_t>(end - run)});
     out.push_back('"');
 }
 
@@ -751,13 +826,6 @@ std::string_view key_view(K &key) noexcept
     }
 }
 
-/** @brief Appends text to a buffer unchanged. The buffer can be a std::string or an spdlog memory buffer. */
-template <typename Buffer>
-void append(Buffer &out, std::string_view s)
-{
-    out.append(s.data(), s.data() + s.size());
-}
-
 /** @brief Appends an integer in decimal. */
 template <typename Buffer, typename T>
 void append_int(Buffer &out, T value)
@@ -766,7 +834,7 @@ void append_int(Buffer &out, T value)
     std::array<char, 24> digits{}; // enough for the 20 digits and the sign of any 64-bit integer
     using widest = std::conditional_t<std::is_signed_v<T>, long long, unsigned long long>;
     const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), static_cast<widest>(value));
-    out.append(digits.data(), result.ptr);
+    append(out, std::string_view{digits.data(), static_cast<std::size_t>(result.ptr - digits.data())});
 }
 
 /** @brief Views spdlog's string view type as a std::string_view. */
@@ -1526,7 +1594,7 @@ void append_digits(Buffer &out, long long value, int digits)
         text[static_cast<std::size_t>(i - 1)] = static_cast<char>('0' + (value % BASE));
         value /= BASE;
     }
-    out.append(text.data(), text.data() + digits);
+    append(out, std::string_view{text.data(), static_cast<std::size_t>(digits)});
 }
 
 /** @brief Appends the date and time of parts as RFC 3339 writes them, such as 2026-11-23T08:00:00. */
@@ -2101,7 +2169,7 @@ private:
     {
         out.push_back(',');
         out.push_back('"');
-        out.append(key.data(), key.data() + key.size());
+        detail::append(out, key);
         out.push_back('"');
         out.push_back(':');
         json_writer w(out);
@@ -3498,20 +3566,21 @@ public:
     {
         const std::size_t line_start = dest.size();
         bool first = true;
-        const auto key = [&](const std::string &quoted_key_colon) {
+        // Appends a quoted key with its colon, and for the level and the severity also the value.
+        const auto key = [&](const std::string &text) {
             if (!first)
             {
                 dest.push_back(',');
             }
             first = false;
-            detail::append(dest, quoted_key_colon);
+            detail::append(dest, text);
         };
 
         dest.push_back('{');
         if (opts_.timestamp.key)
         {
-            key(timestamp_key_);
             append_timestamp_(msg, dest);
+            first = false;
         }
         if (opts_.logger_key)
         {
@@ -3520,13 +3589,11 @@ public:
         }
         if (opts_.level_key)
         {
-            key(level_key_);
-            detail::append(dest, level_texts_[level_index_(msg)]);
+            key(level_texts_[level_index_(msg)]);
         }
         if (opts_.severity_key)
         {
-            key(severity_key_);
-            detail::append(dest, severity_texts_[level_index_(msg)]);
+            key(severity_texts_[level_index_(msg)]);
         }
         if (opts_.process_key)
         {
@@ -3646,8 +3713,6 @@ private:
         };
         timestamp_key_ = prepare(opts_.timestamp.key);
         logger_key_ = prepare(opts_.logger_key);
-        level_key_ = prepare(opts_.level_key);
-        severity_key_ = prepare(opts_.severity_key);
         process_key_ = prepare(opts_.process_key);
         thread_key_ = prepare(opts_.thread_key);
         source_key_ = quote_key_(opts_.source.key);
@@ -3663,13 +3728,16 @@ private:
         {
             reserved_.push_back('"' + key + '"');
         }
+        const std::string level_key = prepare(opts_.level_key);
+        const std::string severity_key = prepare(opts_.severity_key);
         for (std::size_t i = 0; i < LEVEL_COUNT; ++i)
         {
             const std::string_view name = opts_.level_names
                                               ? std::string_view{(*opts_.level_names)[i]}
                                               : detail::level_name(static_cast<level>(static_cast<int>(i)));
+            level_texts_[i] = level_key;
             detail::append_json_quoted(level_texts_[i], name);
-            severity_texts_[i] = std::to_string(opts_.severity_numbers[i]);
+            severity_texts_[i] = severity_key + std::to_string(opts_.severity_numbers[i]);
         }
     }
 
@@ -3827,10 +3895,10 @@ private:
     }
 
     /**
-     * @brief Appends the timestamp in timestamp.format. That is an RFC 3339 string, null for a year it cannot write,
-     * or a number of milliseconds.
+     * @brief Appends the timestamp key and the timestamp in timestamp.format. That is an RFC 3339 string, null for a
+     * year it cannot write, or a number of milliseconds.
      *
-     * An RFC 3339 string rebuilds its cached date and time part once per second.
+     * An RFC 3339 string rebuilds its cached part, which starts with the key, once per second.
      */
     void append_timestamp_(const spdlog::details::log_msg &msg, spdlog::memory_buf_t &dest)
     {
@@ -3839,6 +3907,7 @@ private:
         const auto since_epoch = msg.time.time_since_epoch();
         if (opts_.timestamp.format == timestamp_format::epoch_millis)
         {
+            detail::append(dest, timestamp_key_);
             detail::append_int(dest, std::chrono::floor<std::chrono::milliseconds>(since_epoch).count());
             return;
         }
@@ -3858,6 +3927,7 @@ private:
         }
         if (out_of_range_)
         {
+            detail::append(dest, timestamp_key_);
             detail::append(dest, std::string_view{"null"});
             return;
         }
@@ -3878,7 +3948,7 @@ private:
         detail::append(dest, zone_);
     }
 
-    /** @brief Builds the cached parts of the RFC 3339 string of one second, which is everything but the fraction. */
+    /** @brief Builds the cached parts of the timestamp of one second, which is everything but the fraction. */
     void cache_second_(std::chrono::seconds second)
     {
         static constexpr int MINUTES_PER_HOUR = 60;
@@ -3894,7 +3964,7 @@ private:
             cached_second_ = second;
             return;
         }
-        cached_prefix_.clear();
+        cached_prefix_ = timestamp_key_;
         cached_prefix_.push_back('"');
         detail::append_date_time(cached_prefix_, parts);
         cached_prefix_.push_back('.');
@@ -3955,7 +4025,7 @@ private:
     /** @brief The message key, quoted and followed by a colon. */
     std::string message_key_;
     /** @brief The header keys, quoted and followed by a colon. Empty for keys that are left out. */
-    std::string timestamp_key_, logger_key_, level_key_, severity_key_, process_key_, thread_key_, source_key_;
+    std::string timestamp_key_, logger_key_, process_key_, thread_key_, source_key_;
     /** @brief The call site keys, quoted and followed by a colon. */
     std::string source_file_key_, source_line_key_, source_function_key_;
     /** @brief The keys of the exception of a call, quoted and followed by a colon. */
@@ -3967,15 +4037,15 @@ private:
      * build, so the layout does not depend on NDEBUG.
      */
     std::vector<std::string> reserved_;
-    /** @brief The level names as quoted JSON strings, indexed by level. */
+    /** @brief The level key and the level name as quoted JSON strings with a colon between them, indexed by level. */
     std::array<std::string, LEVEL_COUNT> level_texts_;
-    /** @brief The severity numbers in decimal, indexed by level. */
+    /** @brief The quoted severity key, a colon and the severity number in decimal, indexed by level. */
     std::array<std::string, LEVEL_COUNT> severity_texts_;
     /** @brief The second of the cached timestamp part, empty before the first line. */
     std::optional<std::chrono::seconds> cached_second_;
     /** @brief Whether the cached second is in a year that RFC 3339 cannot write, so the timestamp is null. */
     bool out_of_range_ = false;
-    /** @brief The quoted date and time up to the decimal point. */
+    /** @brief The timestamp key with its colon, then the date and time from the opening quote to the decimal point. */
     std::string cached_prefix_;
     /** @brief The UTC offset, or Z, with the closing quote. */
     std::string zone_;
@@ -5363,37 +5433,49 @@ private:
                 ? spdlog::source_loc{where.file(), static_cast<line_type>(where.line()), where.function()}
                 : spdlog::source_loc{};
         // The payload is passed as the finished message, so spdlog does not format it into a second buffer. Where that
-        // would leave an error outside spdlog's error handling, it goes through the format string "{}" instead.
+        // would leave an error outside spdlog's error handling, log_deferred_ passes it instead.
         spdlog::memory_buf_t payload;
-        std::exception_ptr error;
         try
         {
             write(payload);
         }
         catch (...)
         {
-            error = std::current_exception();
-        }
-        const spdlog::string_view_t finished_text{payload.data(), payload.size()};
-        const detail::finished_payload finished({payload.data(), payload.size()}, error);
-        const detail::deferred_payload<detail::finished_payload> deferred{&finished};
-#if JSPDLOG_SPDLOG_V2
-        if (!error)
-        {
-            logger_->log(source, lvl, finished_text);
+            log_deferred_(source, lvl, detail::finished_payload({}, std::current_exception()));
             return;
         }
+#if JSPDLOG_SPDLOG_V2
+        logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+#else
+        // spdlog v1 does not catch what storing a finished message for the backtrace throws.
+        if (logger_->should_backtrace())
+        {
+            log_deferred_(source, lvl, detail::finished_payload({payload.data(), payload.size()}, nullptr));
+            return;
+        }
+        try
+        {
+            logger_->log(source, lvl, spdlog::string_view_t{payload.data(), payload.size()});
+        }
+        catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler
+        {
+        }
+#endif
+    }
+
+    /**
+     * @brief Logs a payload, or the exception that writing it threw, through the format string "{}", whose call spdlog
+     * guards as a whole. So an error reaches the logger's error handler.
+     */
+    JSPDLOG_DETAIL_COLD void
+    log_deferred_(const spdlog::source_loc &source, level lvl, const detail::finished_payload &finished) const noexcept
+    {
+        const detail::deferred_payload<detail::finished_payload> deferred{&finished};
+#if JSPDLOG_SPDLOG_V2
         logger_->log(source, lvl, "{}", deferred);
 #else
         try
         {
-            // spdlog v1 does not catch what storing a finished message for the backtrace throws, so with the backtrace
-            // the payload goes through "{}", whose call spdlog guards as a whole.
-            if (!error && !logger_->should_backtrace())
-            {
-                logger_->log(source, lvl, finished_text);
-                return;
-            }
             logger_->log(source, lvl, "{}", deferred);
         }
         catch (...) // NOLINT(bugprone-empty-catch): spdlog has already passed the error to the error handler

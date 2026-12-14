@@ -213,8 +213,14 @@ and discards. The `bench` job of the CI workflow prints it in the job summary fo
 on numbers, because CI machines are too noisy for thresholds: compare cases within one run, not across runs.
 
 A second program, `jspdlog_overhead`, splits a call into stages and compares each with plain spdlog: the call up to a
-sink that does not format, one formatter call, the payload's string handling step by step, and the whole line. The
-`bench` preset builds it too. Run it with `build/bench/bench/jspdlog_overhead [iterations]`.
+sink that does not format, one formatter call, the payload's string handling step by step, the whole line, and the
+whole line written to a file. The `bench` preset builds it too. Run it with
+`build/bench/bench/jspdlog_overhead [iterations]`.
+
+The numbers in the README come from its end to end and file cases. Compare only cases that log the same message. A
+jspdlog line holds the process and thread ids by default and spdlog's default pattern does not, so both libraries have
+cases with the ids and without them. The program stops if its JSON-shaped spdlog pattern no longer writes the same line
+as jspdlog.
 
 To decide between two variants of the code, build a binary of each and run them 30 times, interleaved, keeping the
 best time per case, since a single run is about 10 percent noisy. Measure MSVC, Clang and GCC, the last two pinned to

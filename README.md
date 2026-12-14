@@ -19,8 +19,8 @@ logger.info({"user_id", 42}, "hello {}", "world");
 ```
 
 The latest release is 0.9.0. This README follows the main branch. For a release, read the README at its tag, such as
-the [0.9.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.9.0#readme). Until 1.0, a release may change the API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog
-follows [semantic versioning](#versioning).
+the [0.9.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.9.0#readme). Until 1.0, a release may change the API.
+[CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog follows [semantic versioning](#versioning).
 
 > [!NOTE]
 > jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
@@ -103,6 +103,8 @@ gets lost when work moves to another thread or a coroutine. A logger that you pa
 - **Ready for log pipelines.** One function call sets the field names of Elastic ECS, OpenTelemetry, Google Cloud
   Logging or Datadog. Long lines can be shortened to fit a size limit, subject to a minimum for required fields.
 - **Logging never throws.** Logging calls are `noexcept`, so you can log in destructors and `catch` blocks.
+- **Low overhead.** A line costs about a tenth of a microsecond more than plain spdlog text. See
+  [Performance](#performance).
 - **One header.** The core needs only spdlog, v1.x (1.12 or newer) or v2.x. Small optional headers add factories,
   presets, macros, trace context, test helpers and support for nlohmann/json, RapidJSON, Boost.JSON and glaze.
 
@@ -725,29 +727,35 @@ Example: [15_testing.cpp](example/15_testing.cpp).
 
 ## Performance
 
-A JSON line costs about 100 to 175 nanoseconds more than a plain spdlog text line. That is roughly 2.5 times as much.
-Most of the extra time goes to work that any JSON logger does, such as escaping text, writing the keys and formatting
-the timestamp.
+Logging 10,000 lines per second with jspdlog takes about 0.1 percent of one CPU core more than plain spdlog text. That
+is about 75 to 115 nanoseconds per line, with the default settings of both.
 
-The table shows the time for one log call on one thread, with a sink that formats each line and throws it away.
-Writing the line to a file or the console comes on top, for both libraries.
+The table shows the time for one log call on one thread, with a sink that formats each line and throws it away. The
+message is `lost the connection to db1.example.com, trying again in 5 seconds (attempt 2 of 10)`.
 
-| One log call                                     | Linux, Clang 21 | Linux, GCC 13 | Windows, MSVC |
-| ------------------------------------------------ | --------------: | ------------: | ------------: |
-| spdlog, plain text: `request 42 handled in 7 ms` |           75 ns |         70 ns |        110 ns |
-| jspdlog, the same message                        |          175 ns |        165 ns |        285 ns |
-| jspdlog, the same message and 2 fields           |          205 ns |        200 ns |        345 ns |
+| One log call                              | Linux, Clang 21 | Linux, GCC 13 | Windows, MSVC |
+| ----------------------------------------- | --------------: | ------------: | ------------: |
+| **Time, logger, level and message**       |                 |               |               |
+| spdlog text (default pattern)             |          115 ns |        105 ns |        165 ns |
+| jspdlog                                   |          165 ns |        165 ns |        250 ns |
+| **The same, with process and thread ids** |                 |               |               |
+| spdlog text                               |          255 ns |        235 ns |        230 ns |
+| jspdlog (default options)                 |          190 ns |        190 ns |        280 ns |
 
-- **A field costs about 15 to 30 ns.** Bound fields of a child logger are serialized once, when you call `with`, so they
-  cost only a copy per line.
-- **A level that is off costs a few nanoseconds.** jspdlog checks the level before it serializes anything. See
+- **The process id is slow in spdlog on Linux.** spdlog asks the system for it on every line, and jspdlog remembers it.
+  That is a large part of the difference in the last two rows.
+- **Short messages show the overhead more**, because most of it is a fixed cost per line. With the default options,
+  `request 42 handled in 7 ms` takes about twice as long as with spdlog's default pattern.
+- **Writing to a file takes about 1.7 times as long** as with spdlog's default pattern, because a JSON line has more
+  bytes.
+- **A field costs about 20 to 30 ns.** Bound fields are serialized once, when you call `with`, and then only copied.
+- **A level that is off costs a few nanoseconds.** See
   [Skipping work when a level is off](#skipping-work-when-a-level-is-off).
-- **A spdlog pattern that only looks like JSON is not a safe shortcut.** It costs about the same on Linux and about a
-  third less on Windows. But it does not escape the message, so a quote in a message breaks the line. See
-  [Why not plain spdlog](#why-not-plain-spdlog).
+- **A spdlog pattern that only looks like JSON is not a safe shortcut.** It is slower than jspdlog on Linux and about as
+  fast on Windows, and a quote in a message breaks the line. See [Why not plain spdlog](#why-not-plain-spdlog).
 
-The numbers come from one machine, as the best of 15 runs, and are rounded. Other machines give other numbers, but the
-proportions are similar. To measure on your own machine, run the benchmarks described in
+The numbers come from one machine, with Linux running in WSL 2, as the best of 15 runs, and are rounded. They are for
+the main branch, and version 0.9.0 is slower. To measure on your own machine, run `jspdlog_overhead` as described in
 [CONTRIBUTING.md](CONTRIBUTING.md#benchmarks).
 
 ## Skipping work when a level is off
