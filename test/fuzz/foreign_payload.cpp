@@ -158,10 +158,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::string &line = h.sink->lines.front();
 
     const validated v = validate(payload, token_view);
-    // Only the real token makes a payload ours. Families 0, 1 and 3 cannot produce it except by guessing 24 random
-    // characters, so for them the message branch below must hold.
-    FUZZ_CHECK(family == 2 || !v.ours);
-
+    // Only the real token makes a payload ours. Any family can contain it: libFuzzer learns the token from the
+    // comparisons the formatter makes and splices it into any input. So ours is decided by the payload alone.
     if (v.ours)
     {
         // The fragments are spliced in, because jspdlog trusts its own payloads, so the line is valid JSON only when
