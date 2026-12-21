@@ -1256,8 +1256,9 @@ inline bool take_section_code(std::string_view &section, std::string_view &code)
         return false;
     }
     int value = 0;
-    const auto result = std::from_chars(section.data(), section.data() + end, value);
-    if (result.ec != std::errc{} || result.ptr != section.data() + end)
+    const char *const first = section.data();
+    const auto result = std::from_chars(first, first + end, value);
+    if (result.ec != std::errc{} || result.ptr != first + end)
     {
         return false;
     }

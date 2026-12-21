@@ -36,13 +36,8 @@ int main()
     const std::vector<std::string> keys = jspdlog::testing::keys_of(sink->last());
     const bool unique_keys = jspdlog::testing::duplicate_keys(sink->last()).empty();
     const bool found = sink->lines_with("checked out").size() == 1;
-    std::fprintf(
-        stderr,
-        "order_id=%s keys=%zu unique=%d found=%d\n",
-        order_id.value_or("").c_str(),
-        keys.size(),
-        unique_keys,
-        found
-    );
+    const std::string summary = "order_id=" + order_id.value_or("") + " keys=" + std::to_string(keys.size()) +
+                                " unique=" + std::to_string(unique_keys) + " found=" + std::to_string(found);
+    std::puts(summary.c_str());
     return order_id == "42" && unique_keys && found ? 0 : 1;
 }

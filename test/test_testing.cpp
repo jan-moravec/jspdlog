@@ -207,14 +207,14 @@ TEST_CASE("testing: lines_with finds lines by the whole message", "[testing]")
 {
     const auto [logger, sink] = testing::make_capture_logger();
     logger.info({"id", 1}, "plain");
-    logger.info({"id", 2}, "say \"hi\" \\ now");
+    logger.info({"id", 2}, R"(say "hi" \ now)");
     logger.info({"id", 3}, "plain");
     logger.info({"note", "plain"}, "other");                                      // a field value equal to a message
     logger.info({"inner", jspdlog::raw_json{R"({"message":"plain"})"}}, "third"); // a nested message key
     logger.info("plain text, longer");
 
     CHECK(sink->lines_with("plain") == std::vector<std::string>{sink->lines()[0], sink->lines()[2]});
-    const std::string message = "say \"hi\" \\ now";
+    const std::string message = R"(say "hi" \ now)";
     CHECK(sink->lines_with(message) == std::vector<std::string>{sink->lines()[1]});
     CHECK(sink->lines_with("plain text").empty());
     CHECK(sink->lines_with("absent").empty());

@@ -1014,8 +1014,8 @@ public:
 
 std::error_code test_error(int code)
 {
-    static const test_category category;
-    return {code, category};
+    static const test_category CATEGORY;
+    return {code, CATEGORY};
 }
 
 std::string error_object(const std::string &message, int code, const std::string &category)
@@ -1124,8 +1124,8 @@ TEST_CASE("exceptions: the code of an error code is written as it is", "[excepti
     }
 
     // A category without a name gives an empty string.
-    static const nameless_category nameless;
-    f.logger.error(std::error_code(3, nameless));
+    static const nameless_category NAMELESS;
+    f.logger.error(std::error_code(3, NAMELESS));
     CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + error_object("nameless 3", 3, "") + "}");
 
     // A default error code is the zero of the system category.
@@ -1166,7 +1166,7 @@ TEST_CASE("exceptions: a std::system_error has a code and a category, alone and 
     {
         try
         {
-            throw ex;
+            throw std::system_error(ex);
         }
         catch (...)
         {
@@ -1194,7 +1194,8 @@ TEST_CASE("exceptions: the classes derived from std::system_error have a code to
     const std::filesystem::filesystem_error fs("cannot open", test_error(2));
     f.logger.error(fs);
     CHECK(f.last().find(R"("code":2,"category":"test"}})") != std::string::npos);
-    CHECK(f.last().find("std::filesystem::filesystem_error") != std::string::npos);
+    // The standard libraries spell the type with their own inline namespaces, such as std::__fs::filesystem.
+    CHECK(f.last().find("filesystem_error") != std::string::npos);
 
     // Only where the standard library derives it from std::system_error, which the old string ABI of libstdc++ does
     // not.

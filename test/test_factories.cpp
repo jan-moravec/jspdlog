@@ -312,7 +312,7 @@ TEST_CASE("factories: the file logger appends, or truncates when asked", "[facto
 TEST_CASE("factories: the file factories take a path, a string, a wide string and a literal", "[factories]")
 {
     const temp_directory dir;
-    const auto base = dir.path();
+    const auto &base = dir.path();
     const auto line = [](const std::filesystem::path &file) { return read_lines(file).size(); };
 
     {
@@ -364,7 +364,8 @@ namespace
 // Czech and Japanese letters, which no single Western code page holds.
 std::filesystem::path non_ansi_name()
 {
-    return std::filesystem::path(L"P\u0159\u00edli\u0161 \u017elu\u0165ou\u010dk\u00fd \u65e5\u672c\u8a9e.log");
+    // UTF-16, because a path converts it to the native form without the locale, which is ASCII on Linux.
+    return {u"P\u0159\u00edli\u0161 \u017elu\u0165ou\u010dk\u00fd \u65e5\u672c\u8a9e.log"};
 }
 
 // Whether spdlog opens a name that the ANSI code page may not hold.

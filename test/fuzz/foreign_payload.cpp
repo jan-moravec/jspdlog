@@ -62,7 +62,7 @@ std::string_view take_value(std::string_view &text)
 bool take_code(std::string_view &text, std::string_view &code)
 {
     code = {};
-    if (text.empty() || !(text.front() == '-' || (text.front() >= '0' && text.front() <= '9')))
+    if (text.empty() || (text.front() != '-' && (text.front() < '0' || text.front() > '9')))
     {
         return true;
     }

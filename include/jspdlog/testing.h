@@ -58,7 +58,7 @@ namespace detail
  * an object without keys.
  */
 template <typename Visit>
-void for_each_field(std::string_view line, Visit &&visit)
+void for_each_field(std::string_view line, const Visit &visit)
 {
     if (line.size() < 2 || line.front() != '{' || line.back() != '}')
     {
