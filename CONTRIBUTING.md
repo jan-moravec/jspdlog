@@ -144,17 +144,18 @@ only; dependencies, tests and examples are filtered out.
 ## Fuzzing
 
 For supported inputs, jspdlog formats each line as a valid JSON object. The fuzz targets in [test/fuzz](test/fuzz)
-test this with inputs nobody writes by hand. Raw JSON and custom serializers must supply valid values. There are six
+test this with inputs nobody writes by hand. Raw JSON and custom serializers must supply valid values. There are seven
 libFuzzer targets:
 
 | Target            | What it checks                                                                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `escape`          | The escaped string decodes to the input with each maximal invalid UTF-8 subpart replaced, for every input.                                                                                |
+| `escape`          | The escaped string decodes to the input with each maximal invalid UTF-8 subpart replaced, for every input, and `testing::string_of` reads it back.                                        |
 | `fields`          | `fields`, `with()`, per-call fields and exception calls against a reference model, exception keys renamed; braced lists match `fields` objects, also with values that throw.              |
 | `logger_line`     | Fuzzed logger name, header keys, cause key, static fields, time type, line terminator and message: one object per line, each with the static fields. The message is also a `traceparent`. |
 | `foreign_payload` | Payloads logged straight on the `spdlog::logger`, with prefixes of the payload token: no injection, and no out-of-bounds read for a damaged payload.                                      |
 | `numbers`         | Every integer width, `float`, `double` and `long double` round-trip; NaN and infinity are `null`.                                                                                         |
 | `value_types`     | Nested optionals, variants, ranges, maps, durations, time points, masked and redacted values, hex and Base64 against an independent model.                                                |
+| `string_of`       | `testing::string_of` on any text as a value: it decodes what an independent decoder accepts, throws for the rest, and agrees with nlohmann/json.                                          |
 
 ### Run a target
 

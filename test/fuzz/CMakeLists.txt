@@ -10,6 +10,7 @@ set(JSPDLOG_FUZZ_TARGETS
     foreign_payload
     numbers
     value_types
+    string_of
 )
 
 foreach(target IN LISTS JSPDLOG_FUZZ_TARGETS)

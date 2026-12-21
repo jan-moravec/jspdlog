@@ -6,11 +6,11 @@
  * capture_sink with what you expect. The default options leave out the header fields that change from run to run, so
  * you can compare whole lines. The header needs nothing beyond spdlog.
  *
- * To look at single values it has a small reader for the top-level keys of one line: value_of, keys_of and
- * duplicate_keys, and capture_sink::lines_with to find lines by their message. They return raw text, as the line has
- * it, and they look at top-level keys only. A test that wants typed values or nested members parses the line with a
- * JSON library. They throw std::invalid_argument for text that is not one JSON object, such as a line of a sink with
- * another formatter.
+ * To look at single values it has a small reader for the top-level keys of one line: value_of, string_of, keys_of and
+ * duplicate_keys, and capture_sink::lines_with to find lines by their message. string_of decodes a string value; the
+ * others return raw text, as the line has it. They look at top-level keys only, but value_of gives the text of a nested
+ * object, which they read again. A test that wants other typed values parses the line with a JSON library. They throw
+ * std::invalid_argument for text that is not one JSON object, such as a line of a sink with another formatter.
  *
  * @code
  * #include <jspdlog/testing.h>
@@ -87,6 +87,168 @@ inline std::string_view key_text(const jspdlog::detail::field_entry &entry)
     return entry.key.substr(1, entry.key.size() - 2);
 }
 
+/** @brief The value of the four hex digits at at, in either case, or -1 when the text has no four hex digits there. */
+inline long hex4(std::string_view text, std::size_t at) noexcept
+{
+    static constexpr std::size_t DIGITS = 4;
+    static constexpr long TEN = 10;
+    static constexpr long BASE = 16;
+    if (at > text.size() || text.size() - at < DIGITS)
+    {
+        return -1;
+    }
+    long value = 0;
+    for (std::size_t i = at; i < at + DIGITS; ++i)
+    {
+        const char c = text[i];
+        long digit = 0;
+        if (c >= '0' && c <= '9')
+        {
+            digit = c - '0';
+        }
+        else if (c >= 'a' && c <= 'f')
+        {
+            digit = c - 'a' + TEN;
+        }
+        else if (c >= 'A' && c <= 'F')
+        {
+            digit = c - 'A' + TEN;
+        }
+        else
+        {
+            return -1;
+        }
+        value = (value * BASE) + digit;
+    }
+    return value;
+}
+
+/** @brief Appends a code point of at most U+10FFFF as UTF-8. */
+inline void append_utf8(std::string &out, unsigned long cp)
+{
+    static constexpr unsigned long ONE_BYTE_END = 0x80U;
+    static constexpr unsigned long TWO_BYTE_END = 0x800U;
+    static constexpr unsigned long THREE_BYTE_END = 0x10000U;
+    static constexpr unsigned long TWO_BYTE_LEAD = 0xC0U;
+    static constexpr unsigned long THREE_BYTE_LEAD = 0xE0U;
+    static constexpr unsigned long FOUR_BYTE_LEAD = 0xF0U;
+    static constexpr unsigned long CONTINUATION = 0x80U;
+    static constexpr unsigned long SIX_BITS = 0x3FU;
+    const auto byte = [&out](unsigned long b) { out.push_back(static_cast<char>(static_cast<unsigned char>(b))); };
+    if (cp < ONE_BYTE_END)
+    {
+        byte(cp);
+    }
+    else if (cp < TWO_BYTE_END)
+    {
+        byte(TWO_BYTE_LEAD | (cp >> 6U));
+        byte(CONTINUATION | (cp & SIX_BITS));
+    }
+    else if (cp < THREE_BYTE_END)
+    {
+        byte(THREE_BYTE_LEAD | (cp >> 12U));
+        byte(CONTINUATION | ((cp >> 6U) & SIX_BITS));
+        byte(CONTINUATION | (cp & SIX_BITS));
+    }
+    else
+    {
+        byte(FOUR_BYTE_LEAD | (cp >> 18U));
+        byte(CONTINUATION | ((cp >> 12U) & SIX_BITS));
+        byte(CONTINUATION | ((cp >> 6U) & SIX_BITS));
+        byte(CONTINUATION | (cp & SIX_BITS));
+    }
+}
+
+/**
+ * @brief Decodes a JSON string literal into UTF-8, or returns an empty optional when it is not valid JSON.
+ *
+ * quoted is one whole literal, with both quotes, as skip_string found it. Raw control characters, unknown escapes,
+ * short \\u escapes and surrogates that do not form a pair are invalid JSON. Other bytes are copied unchanged, so text
+ * that is not UTF-8 stays as it was.
+ */
+inline std::optional<std::string> decode_json_string(std::string_view quoted)
+{
+    static constexpr unsigned FIRST_PRINTABLE = 0x20U;    // Bytes below this must be escaped in JSON.
+    static constexpr std::size_t UNICODE_ESCAPE_SIZE = 6; // a backslash, u and four hex digits
+    static constexpr long HIGH_SURROGATE_FIRST = 0xD800;
+    static constexpr long LOW_SURROGATE_FIRST = 0xDC00;
+    static constexpr long LOW_SURROGATE_LAST = 0xDFFF;
+    static constexpr unsigned long SUPPLEMENTARY_FIRST = 0x10000U;
+    static constexpr unsigned SURROGATE_BITS = 10U;
+    std::string out;
+    out.reserve(quoted.size());
+    const std::size_t end = quoted.size() - 1; // the closing quote
+    std::size_t at = 1;
+    while (at < end)
+    {
+        const char c = quoted[at];
+        if (static_cast<unsigned char>(c) < FIRST_PRINTABLE)
+        {
+            return std::nullopt;
+        }
+        if (c != '\\')
+        {
+            out.push_back(c);
+            ++at;
+            continue;
+        }
+        // skip_string never ends a literal inside an escape, so the escaped character is before the closing quote.
+        const char escaped = quoted[at + 1];
+        at += 2;
+        switch (escaped)
+        {
+        case '"':
+        case '\\':
+        case '/':
+            out.push_back(escaped);
+            continue;
+        case 'b':
+            out.push_back('\b');
+            continue;
+        case 'f':
+            out.push_back('\f');
+            continue;
+        case 'n':
+            out.push_back('\n');
+            continue;
+        case 'r':
+            out.push_back('\r');
+            continue;
+        case 't':
+            out.push_back('\t');
+            continue;
+        case 'u':
+            break;
+        default:
+            return std::nullopt;
+        }
+        const long unit = hex4(quoted.substr(0, end), at);
+        if (unit < 0 || (unit >= LOW_SURROGATE_FIRST && unit <= LOW_SURROGATE_LAST))
+        {
+            return std::nullopt;
+        }
+        at += UNICODE_ESCAPE_SIZE - 2;
+        if (unit < HIGH_SURROGATE_FIRST || unit > LOW_SURROGATE_LAST)
+        {
+            append_utf8(out, static_cast<unsigned long>(unit));
+            continue;
+        }
+        // A high surrogate, which needs a low one right after it.
+        const long low = quoted[at] == '\\' && quoted[at + 1] == 'u' ? hex4(quoted.substr(0, end), at + 2) : -1;
+        if (low < LOW_SURROGATE_FIRST || low > LOW_SURROGATE_LAST)
+        {
+            return std::nullopt;
+        }
+        at += UNICODE_ESCAPE_SIZE;
+        append_utf8(
+            out,
+            SUPPLEMENTARY_FIRST + (static_cast<unsigned long>(unit - HIGH_SURROGATE_FIRST) << SURROGATE_BITS) +
+                static_cast<unsigned long>(low - LOW_SURROGATE_FIRST)
+        );
+    }
+    return out;
+}
+
 } // namespace detail
 
 /**
@@ -122,6 +284,41 @@ inline std::string_view key_text(const jspdlog::detail::field_entry &entry)
         found = std::string(value);
     });
     return found;
+}
+
+/**
+ * @brief The decoded text of a top-level string value of a line, or an empty optional if the line has no such key.
+ *
+ * Use it to check a string with ==, starts_with or find, without its quotes and escapes. Every JSON escape is decoded,
+ * and a \\u escape, a surrogate pair included, is written as UTF-8. The key is compared and a repeated key is read as
+ * value_of does. Throws std::invalid_argument if the line is not a JSON object, or if the value is not a valid JSON
+ * string, such as a number, null or an object, so that a test that expects a string fails at the call. For a nested
+ * string, read the object with value_of first:
+ *
+ * @code
+ * CHECK(jspdlog::testing::string_of(sink->last(), "path") == "C:\\logs\\app.log");
+ * CHECK(jspdlog::testing::string_of(*jspdlog::testing::value_of(sink->last(), "source"), "file") == "main.cpp");
+ * @endcode
+ */
+[[nodiscard]] inline std::optional<std::string> string_of(std::string_view line, std::string_view key)
+{
+    std::optional<std::string> value = value_of(line, key);
+    if (!value)
+    {
+        return std::nullopt;
+    }
+    std::optional<std::string> decoded;
+    if (value->size() >= 2 && value->front() == '"')
+    {
+        decoded = detail::decode_json_string(*value);
+    }
+    if (!decoded)
+    {
+        throw std::invalid_argument(
+            "jspdlog::testing: the value of \"" + std::string(key) + "\" is not a valid JSON string: " + *value
+        );
+    }
+    return decoded;
 }
 
 /**
