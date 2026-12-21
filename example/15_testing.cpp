@@ -4,6 +4,7 @@
 #include <jspdlog/testing.h>
 
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,6 @@ int main()
     const bool found = sink->lines_with("checked out").size() == 1;
     const std::string summary = "order_id=" + order_id.value_or("") + " keys=" + std::to_string(keys.size()) +
                                 " unique=" + std::to_string(unique_keys) + " found=" + std::to_string(found);
-    std::puts(summary.c_str());
+    std::cerr << summary << '\n'; // standard error, because standard output holds only JSON lines
     return order_id == "42" && unique_keys && found ? 0 : 1;
 }
