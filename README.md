@@ -18,9 +18,9 @@ logger.info({"user_id", 42}, "hello {}", "world");
 {"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"user_id":42,"message":"hello world"}
 ```
 
-The latest release is 0.9.0. This README follows the main branch. For a release, read the README at its tag, such as
-the [0.9.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.9.0#readme). Until 1.0, a release may change the API.
-[CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog follows [semantic versioning](#versioning).
+The latest release is 0.10.0. This README follows the main branch. For a release, read the README at its tag, such as
+the [0.10.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.10.0#readme). Until 1.0, a release may change the
+API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog follows [semantic versioning](#versioning).
 
 > [!NOTE]
 > jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
@@ -114,14 +114,13 @@ Add jspdlog to a CMake project:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.9.0)
+FetchContent_Declare(jspdlog GIT_REPOSITORY https://github.com/jan-moravec/jspdlog.git GIT_TAG v0.10.0)
 FetchContent_MakeAvailable(jspdlog)
 target_link_libraries(my_app PRIVATE jspdlog::jspdlog)
 ```
 
-This pins the latest release. It does not have the headers that the [table below](#install) marks as unreleased.
-To use changes that are not released yet, add a checkout of the main branch instead, for example with
-`add_subdirectory`.
+This pins the latest release. To use changes that are not released yet, add a checkout of the main branch instead, for
+example with `add_subdirectory`.
 
 Create a logger and log:
 
@@ -175,9 +174,9 @@ one feature:
 | [`jspdlog/testing.h`](include/jspdlog/testing.h)             | A sink that [keeps lines for tests](#testing-your-logging)       | spdlog's `base_sink`                           |
 | [`jspdlog/trace.h`](include/jspdlog/trace.h)                 | W3C [trace context](#trace-context) as fields                    | nothing                                        |
 | [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)           | `nlohmann::json` as a [field value](#json-libraries)             | nlohmann/json 3.10 or newer, which you provide |
-| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](#json-libraries)           | RapidJSON, which you provide. Unreleased       |
-| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](#json-libraries)         | Boost.JSON 1.75 or newer. Unreleased           |
-| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](#json-libraries)       | glaze and C++23, which you provide. Unreleased |
+| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](#json-libraries)           | RapidJSON, which you provide                   |
+| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](#json-libraries)         | Boost.JSON 1.75 or newer                       |
+| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](#json-libraries)       | glaze and C++23, which you provide             |
 
 Choose one way to add jspdlog to your project:
 
@@ -818,8 +817,8 @@ message is `lost the connection to db1.example.com, trying again in 5 seconds (a
   fast on Windows, and a quote in a message breaks the line. See [Why not plain spdlog](#why-not-plain-spdlog).
 
 The numbers come from one machine, with Linux running in WSL 2, as the best of 15 runs, and are rounded. They are for
-the main branch, and version 0.9.0 is slower. To measure on your own machine, run `jspdlog_overhead` as described in
-[CONTRIBUTING.md](CONTRIBUTING.md#benchmarks).
+the main branch and version 0.10.0. Version 0.9.0 is slower. To measure on your own machine, run `jspdlog_overhead` as
+described in [CONTRIBUTING.md](CONTRIBUTING.md#benchmarks).
 
 ## Skipping work when a level is off
 

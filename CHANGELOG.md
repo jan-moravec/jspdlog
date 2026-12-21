@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 ### Added
 
 - `jspdlog::to_filename` gives a path in the form that spdlog's file sinks take, for a sink that you create yourself.
@@ -280,6 +282,7 @@ First tagged version.
   loggers jspdlog does not wrap.
 - Fuzz targets and a benchmark program.
 
+[0.10.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.10.0
 [0.2.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.2.0
 [0.3.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.3.0
 [0.4.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.4.0
@@ -289,4 +292,4 @@ First tagged version.
 [0.7.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.7.0
 [0.8.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.8.0
 [0.9.0]: https://github.com/jan-moravec/jspdlog/releases/tag/v0.9.0
-[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.9.0...HEAD
+[unreleased]: https://github.com/jan-moravec/jspdlog/compare/v0.10.0...HEAD
