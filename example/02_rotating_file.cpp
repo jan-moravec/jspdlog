@@ -1,5 +1,6 @@
 // Rotating file logging. Works with any spdlog sink unchanged.
 
+#include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
 
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -8,7 +9,7 @@ int main()
 {
     constexpr std::size_t BYTES_PER_MEGABYTE = 1024 * 1024;
     auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        "example_02_rotating.log", 10 * BYTES_PER_MEGABYTE, /*max_files=*/5
+        jspdlog::to_filename("example_02_rotating.log"), 10 * BYTES_PER_MEGABYTE, /*max_files=*/5
     );
 
     jspdlog::json_logger logger("app", std::move(sink));

@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
 #include <exception>
 #include <mutex>
 #include <regex>
@@ -510,7 +511,7 @@ TEST_CASE("json_logger: wrap on a sink without a json_formatter shows the payloa
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
     // The version byte, then the sizes of the fields and of the exception section.
-    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(20000000600000000,"k":1"x")");
+    CHECK(sink->last() == std::string(token.data(), token.size()) + R"(30000000600000000,"k":1"x")");
 }
 
 TEST_CASE("json_logger: one set of options writes the whole line of a shared sink", "[json_logger]")
@@ -692,6 +693,59 @@ TEST_CASE("json_logger: level_from_name reads every level name in any case", "[j
     CHECK_FALSE(jspdlog::level_from_name(" info").has_value());
     CHECK_FALSE(jspdlog::level_from_name("fatal").has_value());
     CHECK_FALSE(jspdlog::level_from_name(std::string_view("info\0", 5)).has_value());
+}
+
+namespace
+{
+// Sets an environment variable, or removes it for a null value. On Windows an empty value removes it too.
+void set_env(const char *name, const char *value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value == nullptr ? "" : value);
+#else
+    if (value == nullptr)
+    {
+        unsetenv(name); // NOLINT(concurrency-mt-unsafe): the test runs on one thread
+    }
+    else
+    {
+        setenv(name, value, 1); // NOLINT(concurrency-mt-unsafe): the test runs on one thread
+    }
+#endif
+}
+} // namespace
+
+TEST_CASE("json_logger: level_from_env reads a level from an environment variable", "[json_logger]")
+{
+    using jspdlog::level;
+    const char *const name = "JSPDLOG_TEST_LEVEL_FROM_ENV";
+
+    set_env(name, nullptr);
+    CHECK_FALSE(jspdlog::level_from_env(name).has_value());
+#ifndef _WIN32
+    set_env(name, "");
+    CHECK_FALSE(jspdlog::level_from_env(name).has_value());
+#endif
+    const std::pair<const char *, level> names[] = {
+        {"trace", level::trace},
+        {"debug", level::debug},
+        {"INFO", level::info},
+        {"warn", level::warn},
+        {"warning", level::warn},
+        {"err", level::err},
+        {"error", level::err},
+        {"critical", level::critical},
+        {"Off", level::off},
+    };
+    for (const auto &[text, expected] : names)
+    {
+        set_env(name, text);
+        CHECK(jspdlog::level_from_env(name) == expected);
+    }
+    set_env(name, "loud");
+    CHECK_FALSE(jspdlog::level_from_env(name).has_value());
+    set_env(name, nullptr);
+    CHECK_FALSE(jspdlog::level_from_env(nullptr).has_value());
 }
 
 TEST_CASE("json_logger: the logging calls are noexcept", "[json_logger]")

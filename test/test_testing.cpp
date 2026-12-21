@@ -4,9 +4,12 @@
 
 #include "test_support.h"
 
+#include <spdlog/pattern_formatter.h>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -143,4 +146,95 @@ TEST_CASE("testing: a capture logger takes other options", "[testing]")
 
     options.severity_key = "level";
     CHECK_THROWS_AS(testing::make_capture_logger("t", options), std::invalid_argument);
+}
+
+TEST_CASE("testing: keys_of lists the top-level keys in order, repeated ones each time", "[testing]")
+{
+    using strings = std::vector<std::string>;
+    CHECK(
+        testing::keys_of(R"({"logger":"test","level":"info","message":"hi"})") == strings{"logger", "level", "message"}
+    );
+    CHECK(testing::keys_of(R"({"a":1,"b":2,"a":3})") == strings{"a", "b", "a"});
+    CHECK(testing::keys_of("{}").empty());
+    // Keys inside nested objects and arrays are not looked at.
+    const std::string nested = R"({"a":{"x":1,"y":[{"z":2}]},"b":[1,{"w":3}],"c":"{\"q\":1}"})";
+    CHECK(testing::keys_of(nested) == strings{"a", "b", "c"});
+    // Raw JSON with white space.
+    CHECK(testing::keys_of(R"({"a": { "x" : 1 } ,"b":  [ 1 , 2 ]})") == strings{"a", "b"});
+    // A key keeps its escapes.
+    const std::string escaped = R"({"a\"b":1,"c\\d":2})";
+    CHECK(testing::keys_of(escaped) == strings{R"(a\"b)", R"(c\\d)"});
+}
+
+TEST_CASE("testing: duplicate_keys lists each repeated key once, in the order of its first repeat", "[testing]")
+{
+    using strings = std::vector<std::string>;
+    CHECK(testing::duplicate_keys(R"({"a":1,"b":2})").empty());
+    CHECK(testing::duplicate_keys("{}").empty());
+    CHECK(testing::duplicate_keys(R"({"a":1,"b":2,"b":3,"a":4,"b":5})") == strings{"b", "a"});
+    // A nested key that equals a top-level key is not a repeat.
+    CHECK(testing::duplicate_keys(R"({"a":{"a":1},"b":2})").empty());
+}
+
+TEST_CASE("testing: value_of returns the JSON text of a value", "[testing]")
+{
+    const std::string line = R"({"n":42,"s":"a \"q\" \\ b","t":true,"z":null,"o":{"k":[1,2]},"r": { "k" : 1 } ,"n":7})";
+    CHECK(testing::value_of(line, "n") == "42"); // the first of a repeated key
+    const std::string quoted = R"("a \"q\" \\ b")";
+    CHECK(testing::value_of(line, "s") == quoted);
+    CHECK(testing::value_of(line, "t") == "true");
+    CHECK(testing::value_of(line, "z") == "null");
+    CHECK(testing::value_of(line, "o") == R"({"k":[1,2]})");
+    CHECK(testing::value_of(line, "r") == R"({ "k" : 1 })");
+    CHECK_FALSE(testing::value_of(line, "k").has_value()); // only top-level keys
+    CHECK_FALSE(testing::value_of(line, "missing").has_value());
+    CHECK_FALSE(testing::value_of("{}", "n").has_value());
+}
+
+TEST_CASE("testing: the line readers throw for text that is not one JSON object", "[testing]")
+{
+    for (const char *text :
+         {"", "plain text", "[1,2]", "{", "}", R"({"a":1)", R"({"a" 1})", R"({"a":1} x)", R"({a:1})"})
+    {
+        CAPTURE(text);
+        CHECK_THROWS_AS(testing::keys_of(text), std::invalid_argument);
+        CHECK_THROWS_AS(testing::duplicate_keys(text), std::invalid_argument);
+        CHECK_THROWS_AS(testing::value_of(text, "a"), std::invalid_argument);
+    }
+}
+
+TEST_CASE("testing: lines_with finds lines by the whole message", "[testing]")
+{
+    const auto [logger, sink] = testing::make_capture_logger();
+    logger.info({"id", 1}, "plain");
+    logger.info({"id", 2}, R"(say "hi" \ now)");
+    logger.info({"id", 3}, "plain");
+    logger.info({"note", "plain"}, "other");                                      // a field value equal to a message
+    logger.info({"inner", jspdlog::raw_json{R"({"message":"plain"})"}}, "third"); // a nested message key
+    logger.info("plain text, longer");
+
+    CHECK(sink->lines_with("plain") == std::vector<std::string>{sink->lines()[0], sink->lines()[2]});
+    const std::string message = R"(say "hi" \ now)";
+    CHECK(sink->lines_with(message) == std::vector<std::string>{sink->lines()[1]});
+    CHECK(sink->lines_with("plain text").empty());
+    CHECK(sink->lines_with("absent").empty());
+}
+
+TEST_CASE("testing: lines_with takes the message key of a preset, and throws for other lines", "[testing]")
+{
+    const auto [logger, sink] = testing::make_capture_logger("test", [] {
+        auto options = testing::stable_options();
+        options.message_key = "body";
+        return options;
+    }());
+    logger.info("hello");
+    CHECK(sink->lines_with("hello").empty());
+    CHECK(sink->lines_with("hello", "body").size() == 1);
+
+    // A sink with another formatter holds lines that are not JSON objects.
+    const auto plain = std::make_shared<testing::capture_sink>();
+    plain->set_formatter(std::make_unique<spdlog::pattern_formatter>("%v"));
+    spdlog::logger text_logger("text", plain);
+    text_logger.info("not json");
+    CHECK_THROWS_AS(plain->lines_with("not json"), std::invalid_argument);
 }

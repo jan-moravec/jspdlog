@@ -462,7 +462,7 @@ TEST_CASE("assert: a payload with another token is reported and escaped", "[asse
     const fixture f;
     // A payload as a json_logger of another module writes it: only the token differs.
     const std::string sizes = "0000000600000000";
-    const std::string payload = "jspdlog:" + std::string(24, 'A') + "2" + sizes + R"(,"a":1"x")";
+    const std::string payload = "jspdlog:" + std::string(24, 'A') + "3" + sizes + R"(,"a":1"x")";
 
     f.logger.spdlog_logger()->info(payload);
     REQUIRE(failures().size() == 1);

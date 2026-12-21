@@ -30,6 +30,7 @@
 
 #ifdef _WIN32
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -306,6 +307,99 @@ TEST_CASE("factories: the file logger appends, or truncates when asked", "[facto
     truncate.truncate = true;
     write(2, truncate);
     CHECK(read_lines(path) == std::vector<std::string>{numbered_line(2)});
+}
+
+TEST_CASE("factories: the file factories take a path, a string, a wide string and a literal", "[factories]")
+{
+    const temp_directory dir;
+    const auto &base = dir.path();
+    const auto line = [](const std::filesystem::path &file) { return read_lines(file).size(); };
+
+    {
+        const auto path = base / "path.log";
+        jspdlog::make_file_logger("app", path, {}, deterministic_options()).info("line");
+        CHECK(line(path) == 1);
+    }
+    {
+        const std::string name = (base / "string.log").string();
+        jspdlog::make_rotating_file_logger("app", name, {}, deterministic_options()).info("line");
+        CHECK(line(base / "string.log") == 1);
+    }
+    {
+        const std::wstring name = (base / "wide.log").wstring();
+        jspdlog::make_daily_file_logger("app", name, {}, deterministic_options()).info("line");
+        const auto today = std::count_if(
+            std::filesystem::directory_iterator(base), std::filesystem::directory_iterator(), [](const auto &entry) {
+                return entry.path().filename().string().rfind("wide_", 0) == 0;
+            }
+        );
+        CHECK(today == 1);
+    }
+    {
+        const auto before = std::filesystem::current_path();
+        std::filesystem::current_path(base);
+        try
+        {
+            jspdlog::make_file_logger("app", "literal.log", {}, deterministic_options()).info("line");
+        }
+        catch (...)
+        {
+            std::filesystem::current_path(before);
+            throw;
+        }
+        std::filesystem::current_path(before);
+        CHECK(line(base / "literal.log") == 1);
+    }
+}
+
+TEST_CASE("factories: to_filename keeps an ASCII name as it is", "[factories]")
+{
+    const std::filesystem::path path = std::filesystem::path("logs") / "app.log";
+    const std::filesystem::path back = jspdlog::to_filename(path);
+    CHECK(back == path);
+}
+
+namespace
+{
+// Czech and Japanese letters, which no single Western code page holds.
+std::filesystem::path non_ansi_name()
+{
+    // UTF-16, because a path converts it to the native form without the locale, which is ASCII on Linux.
+    return {u"P\u0159\u00edli\u0161 \u017elu\u0165ou\u010dk\u00fd \u65e5\u672c\u8a9e.log"};
+}
+
+// Whether spdlog opens a name that the ANSI code page may not hold.
+bool spdlog_opens_any_name()
+{
+#if defined(_WIN32) && !JSPDLOG_SPDLOG_V2 && !defined(SPDLOG_WCHAR_FILENAMES)
+    return GetACP() == CP_UTF8;
+#else
+    return true;
+#endif
+}
+} // namespace
+
+TEST_CASE(
+    "factories: a name outside the code page works, or throws spdlog_ex where spdlog cannot open it", "[factories]"
+)
+{
+    const temp_directory dir;
+    const auto path = dir.path() / non_ansi_name();
+    if (spdlog_opens_any_name())
+    {
+        {
+            const auto logger = jspdlog::make_file_logger("app", path, {}, deterministic_options());
+            logger.info("line");
+        }
+        CHECK(std::filesystem::exists(path));
+    }
+    else
+    {
+        CHECK_THROWS_AS(jspdlog::make_file_logger("app", path), spdlog::spdlog_ex);
+        CHECK_THROWS_AS(jspdlog::make_rotating_file_logger("app", path), spdlog::spdlog_ex);
+        CHECK_THROWS_AS(jspdlog::make_daily_file_logger("app", path), spdlog::spdlog_ex);
+        CHECK_THROWS_AS(jspdlog::to_filename(path), spdlog::spdlog_ex);
+    }
 }
 
 TEST_CASE("factories: the rotating file logger writes JSON lines and rotates", "[factories]")

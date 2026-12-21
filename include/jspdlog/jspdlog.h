@@ -135,6 +135,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <typeinfo>
@@ -252,8 +253,7 @@ using level = spdlog::level::level_enum;
  * and v2.
  *
  * @code
- * const char *name = std::getenv("APP_LOG_LEVEL");
- * logger.set_level(jspdlog::level_from_name(name ? name : "").value_or(jspdlog::level::info));
+ * logger.set_level(jspdlog::level_from_name(config.log_level).value_or(jspdlog::level::info));
  * @endcode
  */
 [[nodiscard]] constexpr std::optional<level> level_from_name(std::string_view name) noexcept
@@ -304,6 +304,39 @@ using level = spdlog::level::level_enum;
         return level::off;
     }
     return std::nullopt;
+}
+
+/**
+ * @brief The level named by an environment variable, or an empty optional when it is unset or names no level.
+ *
+ * It returns what level_from_name returns for the value, so a typo keeps your default. On MSVC it reads the variable
+ * with _dupenv_s, which avoids the deprecation warning of std::getenv. Like std::getenv, it must not run while another
+ * thread changes the environment. A null name gives an empty optional.
+ *
+ * @code
+ * logger.set_level(jspdlog::level_from_env("APP_LOG_LEVEL").value_or(jspdlog::level::info));
+ * @endcode
+ */
+[[nodiscard]] inline std::optional<level> level_from_env(const char *name) noexcept
+{
+    if (name == nullptr)
+    {
+        return std::nullopt;
+    }
+#ifdef _MSC_VER
+    char *copy = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&copy, &size, name) != 0 || copy == nullptr)
+    {
+        return std::nullopt;
+    }
+    const std::optional<level> result = level_from_name(copy);
+    std::free(copy); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+    return result;
+#else
+    const char *value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): the documented caller contract
+    return value == nullptr ? std::nullopt : level_from_name(value);
+#endif
 }
 
 /** @brief Implementation details. Not part of the public API. */
@@ -894,10 +927,13 @@ inline constexpr std::size_t SIZE_COUNT = 2;
  * without a message.
  *
  * The exception section is empty for a line without the exception of a call. It is null for a std::exception_ptr that
- * holds nothing. Otherwise it holds the exception and its causes, outermost first, as two JSON values each. The first
- * is the type as a string. The second is the message as a string, or null where there is none, such as for something
- * that is not a std::exception. The section holds at most MAX_EXCEPTION_DEPTH causes after the exception, and as a
- * whole it is not JSON.
+ * holds nothing. Otherwise it holds the exception and its causes, outermost first, as two to four JSON values each. The
+ * first is the type as a string. The second is the message as a string, or null where there is none, such as for
+ * something that is not a std::exception. After a message that is a string there can be the code as an integer without
+ * a plus sign, leading zeros or a negative zero, and then the category as a string. They come together or not at all,
+ * and only for a std::error_code or a std::system_error. An integer starts with a digit or a minus sign, and every
+ * other value with a quote, so the reader always knows what comes next. The section holds at most MAX_EXCEPTION_DEPTH
+ * causes after the exception, and as a whole it is not JSON.
  */
 inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + (SIZE_COUNT * SIZE_DIGITS);
 /**
@@ -907,7 +943,7 @@ inline constexpr std::size_t PAYLOAD_HEADER_SIZE = TOKEN_SIZE + 1 + (SIZE_COUNT 
  * one token, because process_token is not in a namespace that changes with the version. This byte then makes a payload
  * of the other version foreign, so it is escaped into the message and not reported.
  */
-inline constexpr char PAYLOAD_VERSION = '2';
+inline constexpr char PAYLOAD_VERSION = '3';
 /** @brief Largest size that a payload can hold for its fields or its exception section. */
 inline constexpr std::size_t MAX_FIELDS_SIZE = 0xffffffffU;
 /** @brief How many nested causes of an exception are written at most. Deeper ones are left out. */
@@ -1170,7 +1206,7 @@ inline bool next_field(std::string_view &text, field_entry &out) noexcept
 
 /**
  * @brief Takes the next value of an exception section, which is a string or null, from the front of section. Returns an
- * empty optional if section starts with neither.
+ * empty view if section starts with neither.
  */
 inline std::string_view take_section_value(std::string_view &section) noexcept
 {
@@ -1193,6 +1229,87 @@ inline std::string_view take_section_value(std::string_view &section) noexcept
     return value;
 }
 
+/**
+ * @brief Takes the code of an exception from the front of section, if section starts with a digit or a minus sign.
+ *
+ * The code is a decimal integer that fits an int, without a plus sign, leading zeros or a negative zero. The code is
+ * empty if section starts with something else, and then section is unchanged. Returns false if section starts like a
+ * code but is not a valid one.
+ */
+inline bool take_section_code(std::string_view &section, std::string_view &code) noexcept
+{
+    code = {};
+    const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (section.empty() || (section.front() != '-' && !is_digit(section.front())))
+    {
+        return true;
+    }
+    const std::size_t digits_at = section.front() == '-' ? 1 : 0;
+    std::size_t end = digits_at;
+    while (end < section.size() && is_digit(section[end]))
+    {
+        ++end;
+    }
+    const std::size_t count = end - digits_at;
+    if (count == 0 || (section[digits_at] == '0' && (count > 1 || digits_at == 1)))
+    {
+        return false;
+    }
+    int value = 0;
+    const char *const first = section.data();
+    const auto result = std::from_chars(first, first + end, value);
+    if (result.ec != std::errc{} || result.ptr != first + end)
+    {
+        return false;
+    }
+    code = section.substr(0, end);
+    section.remove_prefix(end);
+    return true;
+}
+
+/** @brief One exception of a section, as views into it. The values are JSON text, strings with their quotes. */
+struct section_exception
+{
+    /** @brief The quoted type. */
+    std::string_view type;
+    /** @brief The quoted message, or null. */
+    std::string_view message;
+    /** @brief The code, or empty if there is none. */
+    std::string_view code;
+    /** @brief The quoted category, or empty if there is no code. */
+    std::string_view category;
+};
+
+/** @brief Takes the next exception from the front of section. Returns false if section does not start with one. */
+inline bool take_section_exception(std::string_view &section, section_exception &out) noexcept
+{
+    out = {};
+    out.type = take_section_value(section);
+    if (out.type.empty() || out.type.front() != '"')
+    {
+        return false;
+    }
+    out.message = take_section_value(section);
+    if (out.message.empty())
+    {
+        return false;
+    }
+    if (out.message.front() != '"')
+    {
+        return true; // null, which never has a code
+    }
+    if (!take_section_code(section, out.code))
+    {
+        return false;
+    }
+    if (!out.code.empty())
+    {
+        out.category = take_section_value(section);
+        return !out.category.empty() && out.category.front() == '"';
+    }
+    return true;
+}
+
 /** @brief Whether the text is an exception section of a payload, as PAYLOAD_HEADER_SIZE describes it. */
 inline bool is_exception_section(std::string_view section) noexcept
 {
@@ -1200,10 +1317,10 @@ inline bool is_exception_section(std::string_view section) noexcept
     {
         return true;
     }
+    section_exception exception;
     for (int pair = 0; pair <= MAX_EXCEPTION_DEPTH; ++pair)
     {
-        const std::string_view type = take_section_value(section);
-        if (type.empty() || type.front() != '"' || take_section_value(section).empty())
+        if (!take_section_exception(section, exception))
         {
             return false;
         }
@@ -1627,8 +1744,14 @@ struct writer_access;
 /**
  * @brief Specialize to give a type you do not own a JSON form. The primary template has no write member.
  *
- * Use it for types from other libraries or the standard library. For your own types, a jspdlog_serialize function next
- * to the type is shorter. The second parameter lets one specialization cover a family of types.
+ * Use it for types from other libraries or the standard library, and for enums, because it needs no function that
+ * argument-dependent lookup finds. For your own types, a jspdlog_serialize function next to the type is shorter. The
+ * second parameter lets one specialization cover a family of types.
+ *
+ * Declare the specialization in a header that every source file includes before it logs the type, best next to the type
+ * itself. If one source file logs the type without seeing the specialization, the program breaks the one definition
+ * rule, and the compiler does not warn. The value is then written in another form, such as a number or a name. The same
+ * holds for jspdlog_serialize and format_as.
  *
  * @code
  * template <>
@@ -1667,9 +1790,11 @@ struct serializer
  * - Maps whose key converts to std::string_view: objects, in the iteration order of the map. A std::multimap can write
  *   a key twice.
  * - std::pair and std::tuple, and maps with other keys (as an array of [key, value] pairs): arrays.
- * - Exceptions (anything derived from std::exception) and std::exception_ptr: an object with the type name under type,
- *   the message under message and the nested causes as a chain under cause. A null std::exception_ptr is null. The
- *   json_options of a sink name the members of the exception passed first to a logging call, not those of a value.
+ * - Exceptions (anything derived from std::exception), std::exception_ptr and std::error_code: an object with the type
+ *   name under type, the message under message and the nested causes as a chain under cause. A std::error_code, and a
+ *   std::system_error found through RTTI, also have the code under code and the name of its category under category. A
+ *   null std::exception_ptr is null. The json_options of a sink name the members of the exception passed first to a
+ *   logging call, not those of a value.
  * - Your own types, through jspdlog_serialize or serializer. They win over the exception form.
  *
  * Everything is recursive, so a std::map of std::optional of std::vector of your own type works. Wide characters,
@@ -2896,13 +3021,33 @@ inline std::string exception_type_name(const std::exception &ex)
 /** @brief The type written for an exception that is not a std::exception. */
 inline constexpr std::string_view UNKNOWN_EXCEPTION_TYPE = "unknown";
 
+/** @brief The type written for a std::error_code. */
+inline constexpr std::string_view ERROR_CODE_TYPE = "std::error_code";
+
+/** @brief The code and the category of a std::error_code or std::system_error, as the visitors pass them on. */
+struct error_code_info
+{
+    /** @brief The value of the code. */
+    int code = 0;
+    /** @brief The name of the category, or an empty view for a category without a name. */
+    std::string_view category;
+};
+
+/** @brief Returns the code and the category of an error code. */
+inline error_code_info make_error_code_info(const std::error_code &ec) noexcept
+{
+    const char *name = ec.category().name();
+    return {ec.value(), name != nullptr ? std::string_view{name} : std::string_view{}};
+}
+
 /**
- * @brief Calls visit(type, message) for ex and then for each nested cause, outermost first, with at most
+ * @brief Calls visit(type, message, code) for ex and then for each nested cause, outermost first, with at most
  * MAX_EXCEPTION_DEPTH causes.
  *
  * The message is an empty optional for a cause that is not a std::exception. Nothing more is known about such a cause,
  * so it ends the chain. A std::nested_exception that holds no cause, such as one thrown by std::throw_with_nested
- * outside a handler, also ends the chain, because std::rethrow_if_nested would call std::terminate for it.
+ * outside a handler, also ends the chain, because std::rethrow_if_nested would call std::terminate for it. The code is
+ * an empty optional unless the exception is a std::system_error, which needs RTTI to find out.
  */
 template <typename Visit>
 // NOLINTNEXTLINE(misc-no-recursion): the recursion stops at MAX_EXCEPTION_DEPTH
@@ -2910,7 +3055,14 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
 {
     const std::string type = exception_type_name(ex);
     const char *what = ex.what();
-    visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""});
+    std::optional<error_code_info> code;
+#if JSPDLOG_DETAIL_HAS_RTTI
+    if (const auto *system = dynamic_cast<const std::system_error *>(&ex))
+    {
+        code = make_error_code_info(system->code());
+    }
+#endif
+    visit(std::string_view{type}, std::optional<std::string_view>{what != nullptr ? what : ""}, code);
 #if JSPDLOG_DETAIL_HAS_RTTI
     const auto *nested = dynamic_cast<const std::nested_exception *>(&ex);
     if (depth < MAX_EXCEPTION_DEPTH && nested != nullptr && nested->nested_ptr() != nullptr)
@@ -2925,7 +3077,7 @@ void visit_exception_chain(const std::exception &ex, const Visit &visit, int dep
         }
         catch (...)
         {
-            visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{});
+            visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{}, std::optional<error_code_info>{});
         }
     }
 #else
@@ -2949,12 +3101,25 @@ void visit_exception_ptr(const std::exception_ptr &p, const Visit &visit)
     catch (...) // NOLINT(bugprone-empty-catch): an exception of another type is visited as unknown below
     {
     }
-    visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{});
+    visit(UNKNOWN_EXCEPTION_TYPE, std::optional<std::string_view>{}, std::optional<error_code_info>{});
+}
+
+/** @brief The same for a std::error_code, which has no causes. The message comes from ec.message(). */
+template <typename Visit>
+void visit_error_code(const std::error_code &ec, const Visit &visit)
+{
+    const std::string message = ec.message();
+    visit(
+        ERROR_CODE_TYPE,
+        std::optional<std::string_view>{message},
+        std::optional<error_code_info>{make_error_code_info(ec)}
+    );
 }
 
 /**
- * @brief Writes an exception value as an object with the type and the message. Each cause is an object under cause in
- * the object of the exception it caused.
+ * @brief Writes an exception value as an object with the type, the message and, for a std::error_code or a
+ * std::system_error, the code and the category. Each cause is an object under cause in the object of the exception it
+ * caused.
  *
  * chain(visit) calls visit for the exception and its causes, as visit_exception_chain does.
  */
@@ -2962,7 +3127,9 @@ template <typename Chain>
 void write_exception_object(json_writer &w, const Chain &chain)
 {
     int open = 0;
-    chain([&](std::string_view type, const std::optional<std::string_view> &message) {
+    chain([&](std::string_view type,
+              const std::optional<std::string_view> &message,
+              const std::optional<error_code_info> &code) {
         if (open > 0)
         {
             w.key("cause");
@@ -2973,6 +3140,11 @@ void write_exception_object(json_writer &w, const Chain &chain)
         if (message)
         {
             w.member("message", *message);
+        }
+        if (code)
+        {
+            w.member("code", code->code);
+            w.member("category", code->category);
         }
     });
     for (; open > 0; --open)
@@ -2998,6 +3170,12 @@ inline void write_exception_ptr(json_writer &w, const std::exception_ptr &p)
     write_exception_object(w, [&p](const auto &visit) { visit_exception_ptr(p, visit); });
 }
 
+/** @brief Writes a std::error_code as an object with the type, the message, the code and the category. */
+inline void write_error_code(json_writer &w, const std::error_code &ec)
+{
+    write_exception_object(w, [&ec](const auto &visit) { visit_error_code(ec, visit); });
+}
+
 /**
  * @brief Whether write_value has a branch for the type, which means it has a JSON form. It mirrors the branches of
  * write_value, so a type is lazy exactly when none of them takes it.
@@ -3009,8 +3187,9 @@ inline constexpr bool has_json_form_v =
     std::is_same_v<T, raw_json> || std::is_same_v<T, fields> || std::is_same_v<T, redacted_value> ||
     is_masked_value_v<T> || is_hex_value_v<T> || is_base64_value_v<T> || is_path_v<T> || has_serializer_v<T> ||
     has_adl_serialize_v<T> || std::is_base_of_v<std::exception, T> || std::is_same_v<T, std::exception_ptr> ||
-    std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> || is_variant_v<T> || is_duration_v<T> ||
-    is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> || is_range_v<T>;
+    std::is_same_v<T, std::error_code> || std::is_convertible_v<const T &, std::string_view> || is_optional_v<T> ||
+    is_variant_v<T> || is_duration_v<T> || is_time_point_v<T> || is_tuple_like_v<T> || is_string_keyed_map_v<T> ||
+    is_range_v<T>;
 
 /**
  * @brief Whether a value is lazy, which means a callable that takes no arguments and has no JSON form of its own. It is
@@ -3120,6 +3299,10 @@ void write_value(json_writer &w, const T &v)
     else if constexpr (std::is_same_v<value_type, std::exception_ptr>)
     {
         write_exception_ptr(w, v);
+    }
+    else if constexpr (std::is_same_v<value_type, std::error_code>)
+    {
+        write_error_code(w, v);
     }
     else if constexpr (is_basic_json_like_v<value_type>)
     {
@@ -3276,6 +3459,13 @@ struct exception_options
      * cause.
      */
     std::string cause = "cause";
+    /**
+     * @brief Key of the code inside the exception object, which is written for a std::error_code and a
+     * std::system_error. A field value has the key code.
+     */
+    std::string code = "code";
+    /** @brief Key of the name of the category of that code. A field value has the key category. */
+    std::string category = "category";
 };
 
 /**
@@ -3443,6 +3633,8 @@ inline void validate(const json_options &o)
              &o.exception.type,
              &o.exception.message,
              &o.exception.cause,
+             &o.exception.code,
+             &o.exception.category,
          })
     {
         require_plain(key);
@@ -3459,7 +3651,9 @@ inline void validate(const json_options &o)
     {
         require_distinct({&o.source.file, &o.source.line, &o.source.function});
     }
-    require_distinct({&o.exception.type, &o.exception.message, &o.exception.cause});
+    require_distinct(
+        {&o.exception.type, &o.exception.message, &o.exception.cause, &o.exception.code, &o.exception.category}
+    );
 }
 
 } // namespace detail
@@ -3723,6 +3917,8 @@ private:
         error_type_key_ = quote_key_(opts_.exception.type);
         error_message_key_ = quote_key_(opts_.exception.message);
         error_cause_key_ = quote_key_(opts_.exception.cause);
+        error_code_key_ = quote_key_(opts_.exception.code);
+        error_category_key_ = quote_key_(opts_.exception.category);
         truncated_key_ = quote_key_(opts_.truncated_key);
         for (const std::string &key : reserved_keys(opts_))
         {
@@ -3787,7 +3983,8 @@ private:
             return;
         }
         int open = 0;
-        while (!section.empty())
+        detail::section_exception exception;
+        while (!section.empty() && detail::take_section_exception(section, exception))
         {
             if (open > 0)
             {
@@ -3797,13 +3994,21 @@ private:
             dest.push_back('{');
             ++open;
             detail::append(dest, error_type_key_);
-            detail::append(dest, detail::take_section_value(section));
-            const std::string_view message = detail::take_section_value(section);
-            if (message != "null")
+            detail::append(dest, exception.type);
+            if (exception.message != "null")
             {
                 dest.push_back(',');
                 detail::append(dest, error_message_key_);
-                detail::append(dest, message);
+                detail::append(dest, exception.message);
+            }
+            if (!exception.code.empty())
+            {
+                dest.push_back(',');
+                detail::append(dest, error_code_key_);
+                detail::append(dest, exception.code);
+                dest.push_back(',');
+                detail::append(dest, error_category_key_);
+                detail::append(dest, exception.category);
             }
         }
         for (; open > 0; --open)
@@ -4026,7 +4231,7 @@ private:
     /** @brief The call site keys, quoted and followed by a colon. */
     std::string source_file_key_, source_line_key_, source_function_key_;
     /** @brief The keys of the exception of a call, quoted and followed by a colon. */
-    std::string error_key_, error_type_key_, error_message_key_, error_cause_key_;
+    std::string error_key_, error_type_key_, error_message_key_, error_cause_key_, error_code_key_, error_category_key_;
     /** @brief The truncated key, quoted and followed by a colon. */
     std::string truncated_key_;
     /**
@@ -4281,10 +4486,13 @@ inline void format_string_has_fewer_fields_than_arguments()
 template <typename S, std::size_t ArgCount>
 inline constexpr bool is_plain_message_v = ArgCount == 0 && is_runtime_string_v<S>;
 
-/** @brief Whether a call form takes the type as its exception, as it does a std::exception or std::exception_ptr. */
+/**
+ * @brief Whether a call form takes the type as its exception, as it does a std::exception, a std::exception_ptr or a
+ * std::error_code.
+ */
 template <typename E>
 inline constexpr bool is_exception_arg_v =
-    std::is_base_of_v<std::exception, E> || std::is_same_v<E, std::exception_ptr>;
+    std::is_base_of_v<std::exception, E> || std::is_same_v<E, std::exception_ptr> || std::is_same_v<E, std::error_code>;
 
 /**
  * @brief Enables an overload for exceptions only. The exception parameter is a template, not a const std::exception
@@ -4550,8 +4758,8 @@ private:
 };
 
 /**
- * @brief The exception of an exception call. It is a pointer to a std::exception, or a pointer to a std::exception_ptr,
- * which may hold nothing. Both are null for a call without an exception.
+ * @brief The exception of an exception call. It is a pointer to a std::exception, a pointer to a std::exception_ptr,
+ * which may hold nothing, or a pointer to a std::error_code. All are null for a call without an exception.
  */
 // NOLINTBEGIN(misc-non-private-member-variables-in-classes): plain data that lives for one logging call
 struct exception_ref
@@ -4560,6 +4768,8 @@ struct exception_ref
     const std::exception *ex = nullptr;
     /** @brief The std::exception_ptr of the call, or null. */
     const std::exception_ptr *ptr = nullptr;
+    /** @brief The std::error_code of the call, or null. */
+    const std::error_code *code = nullptr;
 };
 // NOLINTEND(misc-non-private-member-variables-in-classes)
 
@@ -4569,32 +4779,49 @@ exception_ref make_exception_ref(const E &ex) noexcept
 {
     if constexpr (std::is_same_v<E, std::exception_ptr>)
     {
-        return {nullptr, std::addressof(ex)};
+        return {nullptr, std::addressof(ex), nullptr};
+    }
+    else if constexpr (std::is_same_v<E, std::error_code>)
+    {
+        return {nullptr, nullptr, std::addressof(ex)};
     }
     else
     {
-        return {std::addressof(ex), nullptr};
+        return {std::addressof(ex), nullptr, nullptr};
     }
 }
 
 /**
- * @brief Appends the type and message of the exception and of each cause, as the exception section of a payload holds
- * them. It appends nothing for a call without an exception, and null for a std::exception_ptr that holds nothing.
+ * @brief Appends the type, message and code of the exception and of each cause, as the exception section of a payload
+ * holds them. It appends nothing for a call without an exception, and null for a std::exception_ptr that holds nothing.
  */
 inline void write_exception_pairs(spdlog::memory_buf_t &out, const exception_ref &exception)
 {
-    const auto pair = [&out](std::string_view type, const std::optional<std::string_view> &message) {
+    const auto pair = [&out](
+                          std::string_view type,
+                          const std::optional<std::string_view> &message,
+                          const std::optional<error_code_info> &code
+                      ) {
         append_json_quoted(out, type);
         if (message)
         {
             append_json_quoted(out, *message);
+            if (code)
+            {
+                append_int(out, code->code);
+                append_json_quoted(out, code->category);
+            }
         }
         else
         {
             append(out, "null");
         }
     };
-    if (exception.ex != nullptr)
+    if (exception.code != nullptr)
+    {
+        visit_error_code(*exception.code, pair);
+    }
+    else if (exception.ex != nullptr)
     {
         visit_exception_chain(*exception.ex, pair);
     }
@@ -4930,14 +5157,16 @@ private:
  * logger.info({"plan", [&] { return explain(q); }}, "planned");  // a lazy value
  * @endcode
  *
- * Each level also has three call forms that take an exception first, either a std::exception or a std::exception_ptr.
- * It is followed by optional fields, by a message, or by fields and a message. They write the exception under
- * json_options::exception.key, as an object with its type name and message, and its nested causes under
- * exception.cause. A std::exception_ptr to something else is written with the type unknown and no message, and one that
- * holds nothing is written as null. The exception comes after the fields of the line, just before the message. The
- * exception key is a reserved key in such a line, so a field with that key writes it twice. Avoiding that is up to the
- * caller. The exception is serialized only when the line is processed, though its argument expression is evaluated
- * before the call.
+ * Each level also has three call forms that take an exception first, either a std::exception, a std::exception_ptr or a
+ * std::error_code. It is followed by optional fields, by a message, or by fields and a message. They write the
+ * exception under json_options::exception.key, as an object with its type name and message, and its nested causes under
+ * exception.cause. A std::error_code, and a std::system_error found through RTTI, also write the code under
+ * exception.code and the name of its category under exception.category. The message of a std::error_code depends on
+ * the system and the standard library, so filter on the code and the category. A std::exception_ptr to something else
+ * is written with the type unknown and no message, and one that holds nothing is written as null. The exception comes
+ * after the fields of the line, just before the message. The exception key is a reserved key in such a line, so a field
+ * with that key writes it twice. Avoiding that is up to the caller. The exception is serialized only when the line is
+ * processed, though its argument expression is evaluated before the call.
  *
  * @code
  * try { connect(); }

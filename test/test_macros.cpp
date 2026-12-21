@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 using test_support::fixture;
@@ -313,4 +314,22 @@ TEST_CASE("macros: a class derived from json_logger logs through json_logger::lo
     const derived_logger derived{f.logger};
     JSPDLOG_INFO(derived, "x");
     CHECK(f.sink->lines.size() == 1);
+}
+
+TEST_CASE("macros: a std::error_code is an exception argument", "[macros]")
+{
+    fixture f;
+    f.logger.set_level(jspdlog::level::trace);
+    const std::error_code ec(5, std::generic_category());
+    JSPDLOG_ERROR(f.logger, ec, {"k", 1}, "failed");
+    const std::string via_macro = f.last();
+    f.logger.error(ec, {"k", 1}, "failed");
+    CHECK(via_macro == f.last());
+    CHECK(via_macro.find(R"("code":5,"category":"generic")") != std::string::npos);
+
+    f.logger.set_level(jspdlog::level::off);
+    f.sink->lines.clear();
+    JSPDLOG_WARN(f.logger, ec, "dropped");
+    JSPDLOG_LOG(f.logger, jspdlog::level::err, ec);
+    CHECK(f.sink->lines.empty());
 }

@@ -90,18 +90,22 @@ The payload is the text that a `json_logger` passes to spdlog:
 | Part      | Size             | Content                                                                      |
 | --------- | ---------------- | ---------------------------------------------------------------------------- |
 | token     | 32 bytes         | `jspdlog:` and 24 random characters from a 64-character alphabet             |
-| version   | 1 byte           | `PAYLOAD_VERSION`, currently `2`                                             |
+| version   | 1 byte           | `PAYLOAD_VERSION`, currently `3`                                             |
 | sizes     | 2 × 8 hex digits | the size of the fields and of the exception section                          |
 | fields    | as given         | each field as `,"key":value`, already escaped                                |
-| exception | as given         | type and message of the exception and each cause, as JSON strings, or `null` |
+| exception | as given         | type, message and optional code and category of the exception and each cause |
 | message   | the rest         | the message as a quoted JSON string, or nothing for a line without a message |
 
 - The sizes are first written as zeros. Once the fields and the exception are written, the real sizes replace the
   zeros. The payload is built in one pass. Each of those two sections can hold at most 2^32 - 1 bytes; a larger section
   throws `std::length_error`, which goes to the error handler.
-- The exception section is not JSON. It holds two values per exception, outermost first, and at most eight causes
-  (`MAX_EXCEPTION_DEPTH`). The formatter turns it into an object, using the exception keys of its own options. That is
-  why the exception has its own section and is not a field. Each sink can name its members differently.
+- The exception section is not JSON. It holds two to four values per exception, outermost first, and at most eight
+  causes (`MAX_EXCEPTION_DEPTH`). The type is a JSON string. The message is a JSON string, or `null` for a cause that is
+  not a `std::exception`. After a message that is a string there can be a code, an integer that fits an `int`, with no
+  plus sign, no leading zero and no negative zero, and then the category as a JSON string. The code and the category
+  come together or not at all. A code starts with a digit or a minus sign, and everything else starts with a quote, so
+  the reader always knows what comes next. The formatter turns it into an object, using the exception keys of its own
+  options. That is why the exception has its own section and is not a field. Each sink can name its members differently.
 - The message is escaped once, in the payload, however many sinks the logger has.
 - `detail::parse_payload` checks the token, version, section sizes, leading field comma, exception section and message
   quotes. It is not a JSON validator. A payload that fails these checks is treated as foreign text and escaped into

@@ -16,6 +16,7 @@
 //
 // Usage: jspdlog_overhead [iterations]. Prints a Markdown table on stdout.
 
+#include <jspdlog/factories.h>
 #include <jspdlog/jspdlog.h>
 
 #include <spdlog/details/null_mutex.h>
@@ -354,7 +355,7 @@ int main(int argc, char **argv)
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "jspdlog_overhead.log";
     const auto file_sink = [&] {
         constexpr bool TRUNCATE = true;
-        return std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), TRUNCATE);
+        return std::make_shared<spdlog::sinks::basic_file_sink_mt>(jspdlog::to_filename(path), TRUNCATE);
     };
     {
         spdlog::logger logger("bench", file_sink());

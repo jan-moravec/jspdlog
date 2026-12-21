@@ -366,25 +366,25 @@ Values keep their JSON type when they are nested. So
 `std::map<std::string, std::optional<std::vector<int>>>` and `std::vector<jspdlog::fields>` work. The
 [nesting limit](#guarantees-and-limits) is 256 objects and arrays.
 
-| C++ type                                                    | JSON                                                                     |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `std::string`, `std::string_view`, `const char*`, `char`    | string (a null `const char*` is `null`)                                  |
-| `bool`, integers, `std::byte`                               | `true` / `false`, number                                                 |
-| `float`, `double`, `long double`                            | number; `2.0` keeps `.0`; NaN and Inf are `null`                         |
-| `std::nullptr_t`, `std::nullopt_t`, `std::monostate`        | `null`                                                                   |
-| `std::optional<T>`                                          | the value, or `null` when empty                                          |
-| enums                                                       | the name if {fmt} has a formatter for the enum, otherwise the number     |
-| `std::filesystem::path`                                     | UTF-8 string                                                             |
-| `std::chrono::duration`                                     | milliseconds as a number                                                 |
-| `std::chrono::system_clock::time_point`                     | RFC 3339 UTC string with milliseconds, `"2026-11-23T08:00:00.123Z"`      |
-| ranges (`vector`, `array`, `span`, `list`, `set`, C arrays) | array                                                                    |
-| maps whose key converts to `std::string_view`               | object, in the iteration order of the map                                |
-| `std::pair`, `std::tuple`, maps with other keys             | array (`[key, value]` pairs for such maps)                               |
-| `std::variant`                                              | the active alternative; `null` when valueless                            |
-| `std::exception` and derived types, `std::exception_ptr`    | object with `type`, `message` and `cause`, see [Exceptions](#exceptions) |
-| `jspdlog::fields`                                           | nested object                                                            |
-| `jspdlog::raw_json{"..."}`                                  | inserted as is, not checked (an empty or blank string is `null`)         |
-| your own types                                              | through `jspdlog_serialize` or `jspdlog::serializer`, below              |
+| C++ type                                                                    | JSON                                                                                                             |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `std::string`, `std::string_view`, `const char*`, `char`                    | string (a null `const char*` is `null`)                                                                          |
+| `bool`, integers, `std::byte`                                               | `true` / `false`, number                                                                                         |
+| `float`, `double`, `long double`                                            | number; `2.0` keeps `.0`; NaN and Inf are `null`                                                                 |
+| `std::nullptr_t`, `std::nullopt_t`, `std::monostate`                        | `null`                                                                                                           |
+| `std::optional<T>`                                                          | the value, or `null` when empty                                                                                  |
+| enums                                                                       | the name if {fmt} has a formatter for the enum, otherwise the number                                             |
+| `std::filesystem::path`                                                     | UTF-8 string                                                                                                     |
+| `std::chrono::duration`                                                     | milliseconds as a number                                                                                         |
+| `std::chrono::system_clock::time_point`                                     | RFC 3339 UTC string with milliseconds, `"2026-11-23T08:00:00.123Z"`                                              |
+| ranges (`vector`, `array`, `span`, `list`, `set`, C arrays)                 | array                                                                                                            |
+| maps whose key converts to `std::string_view`                               | object, in the iteration order of the map                                                                        |
+| `std::pair`, `std::tuple`, maps with other keys                             | array (`[key, value]` pairs for such maps)                                                                       |
+| `std::variant`                                                              | the active alternative; `null` when valueless                                                                    |
+| `std::exception` and derived types, `std::exception_ptr`, `std::error_code` | object with `type`, `message`, `cause`, and `code` and `category` for error codes, see [Exceptions](#exceptions) |
+| `jspdlog::fields`                                                           | nested object                                                                                                    |
+| `jspdlog::raw_json{"..."}`                                                  | inserted as is, not checked (an empty or blank string is `null`)                                                 |
+| your own types                                                              | through `jspdlog_serialize` or `jspdlog::serializer`, below                                                      |
 
 - **Durations** are integers when each tick is a whole number of milliseconds, as for `milliseconds` and `seconds`.
   Other durations, such as `microseconds` or floating-point ones, are floats that keep `.0`. So the JSON type depends
@@ -429,6 +429,24 @@ struct jspdlog::serializer<QString>
     static void write(jspdlog::json_writer &w, const QString &s) { w.value(s.toStdString()); }
 };
 ```
+
+An enum has no function that argument-dependent lookup must find, so a specialization suits a project with other naming
+rules too:
+
+```cpp
+enum class state { idle, busy };
+
+template <>
+struct jspdlog::serializer<state>
+{
+    static void write(jspdlog::json_writer &w, state s) { w.value(s == state::idle ? "idle" : "busy"); }
+};
+```
+
+Declare the specialization in a header that every source file includes before it logs the type, best next to the type
+itself. If one source file logs the type without seeing it, the program breaks the one definition rule, and the
+compiler does not warn. The value is then written as a number or a name. The same holds for `jspdlog_serialize` and
+`format_as`.
 
 The writer adds the commas for you. In an object, call `key` before each value. In an array, call `value` for each
 element. `member(k, v)` does both in one call. A serializer must write exactly one value, and only debug builds check
@@ -482,23 +500,45 @@ catch (const std::exception &ex)
 {
     logger.error(ex, {"host", host}, "connect failed");
 }
-// {...,"level":"error","host":"db1","error":{"type":"std::system_error","message":"Connection refused"},"message":"connect failed"}
+// {...,"level":"error","host":"db1","error":{"type":"std::system_error","message":"connect: Connection refused","code":111,"category":"generic"},"message":"connect failed"}
 
 try { run(); }
 catch (...) { logger.error(std::current_exception(), {"job", id}, "job failed"); }
 ```
 
-- The first argument can be anything derived from `std::exception`, or a `std::exception_ptr`. A null pointer is
-  written as `"error":null`. An exception that is not a `std::exception` is written as `{"type":"unknown"}`.
+- The first argument can be anything derived from `std::exception`, a `std::exception_ptr` or a `std::error_code`. A
+  null pointer is written as `"error":null`. An exception that is not a `std::exception` is written as
+  `{"type":"unknown"}`.
+
+- A `std::error_code` has no exception around it, so you can log it as it is. It works in every call form and in the
+  macros. Its type is `std::error_code`, its message is `ec.message()`, and its `code` and `category` follow:
+
+  ```cpp
+  logger.warn(ec, {"peer", peer}, "accepting a client failed");
+  // ...,"peer":"10.0.0.7:5120","error":{"type":"std::error_code","message":"Connection reset by peer","code":104,"category":"system"},"message":"accepting a client failed"}
+  ```
+
+  The message depends on the system and the standard library, so filter on `code` and `category`. A code of 0 is
+  written like any other, and a category without a name gives an empty string.
+
+- A `std::system_error` has `code` and `category` too, also as a nested cause. That includes
+  `std::filesystem::filesystem_error` and `std::ios_base::failure`, which derive from it. Finding the type needs RTTI.
+  libstdc++ with the old string ABI is the one exception, because its `ios_base::failure` does not derive from
+  `std::system_error`.
+
 - The exception comes after the fields of the line, just before the message. To rename its key or members, set
   `json_options::exception`.
+
 - The type name is the dynamic type, demangled, and it is the same on GCC, Clang and MSVC, for example
   `std::runtime_error` or `shop::payment_error`. Without RTTI the type is always `std::exception`, and causes are not
   written.
+
 - The exception is serialized only when the line is processed; argument expressions are still evaluated before the
   call.
+
 - An exception can also be a field value, as in `{"cause", ex}`. It is then written as an object with `type`, `message`
-  and `cause`.
+  and `cause`, and with `code` and `category` for a `std::error_code` or a `std::system_error`. A value always has
+  these member names. The call form uses the names of `json_options::exception`.
 
 Examples: [14_exception_ptr.cpp](example/14_exception_ptr.cpp), [11_presets.cpp](example/11_presets.cpp).
 
@@ -668,6 +708,16 @@ an ordinary `json_logger`. The sinks are spdlog's thread-safe sinks, without col
 | `truncate`        | `false` | Empty a file that exists when it is opened, instead of appending to it. |
 | `max_files`       | 0       | Files kept, the current one included; 0 keeps all.                      |
 
+The file factories take a `std::filesystem::path`, so a string, a wide string or a path all work. For a file sink that you
+create yourself, `jspdlog::to_filename(path)` gives the form that your spdlog expects. On Windows with spdlog v1, names
+are narrow unless spdlog is built with `SPDLOG_WCHAR_FILENAMES`. A name that the ANSI code page cannot represent then
+makes the factory throw `spdlog::spdlog_ex`. Set the macro through spdlog's own CMake option or in its `tweakme.h`.
+Defining it only in your own project does not match a prebuilt spdlog.
+
+spdlog's file sinks are safe for several threads, but not for several processes. When one process rotates the file, the
+others do not know about it. Let one process write each file, or give each process its own file name, for example with
+the process id in it.
+
 Example: [12_factories.cpp](example/12_factories.cpp).
 
 ### Async loggers
@@ -676,7 +726,8 @@ Example: [12_factories.cpp](example/12_factories.cpp).
 versions. It does not use spdlog's global thread pool, and `spdlog::shutdown()` does not affect it.
 
 ```cpp
-auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("app.log", 10 * 1024 * 1024, 5);
+auto sink =
+    std::make_shared<spdlog::sinks::rotating_file_sink_mt>(jspdlog::to_filename("app.log"), 10 * 1024 * 1024, 5);
 jspdlog::async_options async;
 async.queue_size = 16384;
 async.overflow = jspdlog::overflow_policy::overrun_oldest;
@@ -721,7 +772,15 @@ TEST_CASE("checkout logs the order id")
   `make_capture_logger`.
 - `lines()` returns a copy of all lines, `last()` returns the newest line or an empty string, and `clear()` removes all
   lines. All three are safe to call while other threads log.
-- The header does not parse lines. To check single values, parse the line with a JSON library.
+- `lines_with(message)` returns the lines whose top-level `message` is exactly that text. Pass the key of your preset as
+  the second argument, for example `"body"` for `otel()`.
+- `value_of(line, key)` returns the JSON text of a top-level value, `keys_of(line)` lists the top-level keys in order,
+  and `duplicate_keys(line)` lists the keys that repeat. They return copies of the raw text, as the line has it: a number
+  is `42`, and a string keeps its quotes and escapes. Keys inside nested objects and arrays are not looked at. They
+  throw `std::invalid_argument` for text that is not one JSON object. For typed values, parse the line with a JSON
+  library.
+- Debug builds already stop on a repeated key, before a sink sees the line. `duplicate_keys` is for tests that run with
+  `NDEBUG`. To check every line of a debug build, use your own `JSPDLOG_ASSERT`.
 
 Example: [15_testing.cpp](example/15_testing.cpp).
 
@@ -1072,7 +1131,7 @@ To give each sink its own schema, set up the sinks once with `install_json_forma
 ```cpp
 #include <jspdlog/presets.h>
 
-auto file = std::make_shared<spdlog::sinks::basic_file_sink_mt>("app.ecs.json");
+auto file = std::make_shared<spdlog::sinks::basic_file_sink_mt>(jspdlog::to_filename("app.ecs.json"));
 auto console = std::make_shared<spdlog::sinks::stdout_sink_mt>();
 jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
 jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
@@ -1092,7 +1151,8 @@ below:
 
 ```cpp
 auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("app.log", 10 * 1024 * 1024, 5);
+auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+    jspdlog::to_filename("app.log"), 10 * 1024 * 1024, 5);
 jspdlog::json_logger logger("app", {console, file});
 ```
 
@@ -1188,7 +1248,7 @@ One header supports both versions. These differences affect your code:
 | Level type          | `spdlog::level::level_enum`             | `enum class spdlog::level` | `jspdlog::level::info` works for both                |
 | Async               | `async_logger` and a thread pool        | `async_sink`               | `make_async_logger`, or your own with `wrap()` on v1 |
 | Async `discard_new` | not in 1.12                             | yes                        | `make_async_logger` throws where it is missing       |
-| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `spdlog::filename_t`                  |
+| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `std::filesystem::path`               |
 | Default logger      | `spdlog::default_logger()`              | `spdlog::global_logger()`  | `install_json_formatter` on either                   |
 | Registry            | `register_logger`, `get`, `set_pattern` | removed                    | see [Registry](#registry-and-default-logger)         |
 | Async worker errors | the logger's error handler              | `async_sink`'s own handler | `make_async_logger` installs both                    |
@@ -1280,14 +1340,13 @@ is created.
 **Which line ending does jspdlog use?** By default, `\n` on every platform, even where spdlog's own lines end in
 `\r\n`. To get CR LF, set `opts.eol = "\r\n"`.
 
-**How do I set the level from an environment variable?** Read the variable and pass it to `jspdlog::level_from_name`.
-It accepts `trace`, `debug`, `info`, `warn`, `warning`, `err`, `error`, `critical` and `off`, in any case, on spdlog v1
-and v2. For anything else it returns an empty `std::optional`, so a typo keeps your default level instead of turning
-logging off.
+**How do I set the level from an environment variable?** Pass its name to `jspdlog::level_from_env`. It reads the
+variable, also on MSVC where `std::getenv` warns, and gives it to `jspdlog::level_from_name`, which accepts `trace`,
+`debug`, `info`, `warn`, `warning`, `err`, `error`, `critical` and `off`, in any case, on spdlog v1 and v2. For anything
+else it returns an empty `std::optional`, so a typo keeps your default level instead of turning logging off.
 
 ```cpp
-const char *name = std::getenv("APP_LOG_LEVEL");
-logger.set_level(jspdlog::level_from_name(name ? name : "").value_or(jspdlog::level::info));
+logger.set_level(jspdlog::level_from_env("APP_LOG_LEVEL").value_or(jspdlog::level::info));
 ```
 
 **Why is a key written twice?** A field of the call has the same key as a bound field, as another field of the call, or
@@ -1307,38 +1366,38 @@ gets lost when work moves to another thread or a coroutine. Pass a logger, or a 
 The full reference is in the Doxygen comments in the headers. No generated documentation is published. Everything is
 in namespace `jspdlog`.
 
-| Name                                                                                                                  | Header            | Purpose                                                          | See                                                 |
-| --------------------------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
-| `json_logger`                                                                                                         | `jspdlog.h`       | The logger: levels, `log`, `with`, `clone`, `at`                 | [Logging calls](#logging-calls)                     |
-| `json_logger::wrap`                                                                                                   | `jspdlog.h`       | Wrap an existing `spdlog::logger`                                | [Options belong to sinks](#options-belong-to-sinks) |
-| `level`                                                                                                               | `jspdlog.h`       | spdlog's level type of either version                            | [spdlog v1 and v2](#spdlog-v1-and-v2)               |
-| `level_from_name`                                                                                                     | `jspdlog.h`       | A level from its name, empty for an unknown one                  | [FAQ](#faq)                                         |
-| `fields`                                                                                                              | `jspdlog.h`       | Typed keys and values, serialized when built                     | [Fields](#fields-and-child-loggers)                 |
-| `raw_json`                                                                                                            | `jspdlog.h`       | Pre-serialized JSON as a value                                   | [JSON libraries](#json-libraries)                   |
-| `redacted`, `masked`                                                                                                  | `jspdlog.h`       | Hide a sensitive value                                           | [Sensitive values](#sensitive-values)               |
-| `as_hex`, `as_base64`                                                                                                 | `jspdlog.h`       | Bytes as a string                                                | [Bytes](#bytes)                                     |
-| `json_writer`, `serializer`, `jspdlog_serialize`                                                                      | `jspdlog.h`       | The JSON form of your own types                                  | [Your own types](#your-own-types)                   |
-| `json_options`                                                                                                        | `jspdlog.h`       | The schema of a sink's lines                                     | [Configuring the output](#configuring-the-output)   |
-| `timestamp_options`, `timestamp_format`                                                                               | `jspdlog.h`       | The timestamp group of the options and its formats               | [Configuring the output](#configuring-the-output)   |
-| `source_options`, `exception_options`                                                                                 | `jspdlog.h`       | The call site and exception groups of the options                | [Configuring the output](#configuring-the-output)   |
-| `level_name_table`                                                                                                    | `jspdlog.h`       | The type of `json_options::level_names`                          | [Configuring the output](#configuring-the-output)   |
-| `presets::ecs`, `gcp`, `datadog`, `otel`                                                                              | `presets.h`       | Filled `json_options` for common schemas                         | [Schema presets](#schema-presets)                   |
-| `json_formatter`, `install_json_formatter`                                                                            | `jspdlog.h`       | The formatter of a sink                                          | [Working with spdlog](#working-with-spdlog)         |
-| `reserved_keys`, `JSPDLOG_ASSERT`                                                                                     | `jspdlog.h`       | Find keys a line writes twice                                    | [Duplicate keys](#duplicate-keys)                   |
-| `call_site`, `located_logger`                                                                                         | `jspdlog.h`       | Log for your caller                                              | [Call sites](#call-sites)                           |
-| `message_t`                                                                                                           | `jspdlog.h`       | The message parameter of a wrapper that forwards a format string | [Call sites](#call-sites)                           |
-| `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                                         | `macros.h`        | Level macros                                                     | [Skipping work](#skipping-work-when-a-level-is-off) |
-| `error_handler`, `error_report_options`                                                                               | `error_handler.h` | Report logging errors as JSON                                    | [Errors](#errors-and-the-error-handler)             |
-| `make_stdout_logger`, `make_stderr_logger`, `make_file_logger`, `make_rotating_file_logger`, `make_daily_file_logger` | `factories.h`     | Common loggers                                                   | [Factories](#factories)                             |
-| `make_async_logger`, `overflow_policy`                                                                                | `factories.h`     | A logger with a worker thread of its own                         | [Async loggers](#async-loggers)                     |
-| `factory_options`, `file_options`, `rotating_options`, `daily_options`, `async_options`                               | `factories.h`     | Settings of the factories                                        | [Factories](#factories)                             |
-| `trace_context`, `parse_traceparent`, `trace_keys`, `trace_fields`                                                    | `trace.h`         | W3C trace context as fields                                      | [Trace context](#trace-context)                     |
-| `presets::ecs_trace_fields`, `gcp_trace_fields`, `datadog_trace_fields`                                               | `trace.h`         | Trace context under a schema's names                             | [Trace context](#trace-context)                     |
-| `testing::capture_sink`, `make_capture_logger`, `stable_options`, `capture`                                           | `testing.h`       | Keep lines for tests                                             | [Testing](#testing-your-logging)                    |
-| `serializer<nlohmann::basic_json>`                                                                                    | `nlohmann.h`      | nlohmann/json values                                             | [JSON libraries](#json-libraries)                   |
-| `serializer<rapidjson::GenericValue>`                                                                                 | `rapidjson.h`     | RapidJSON values                                                 | [JSON libraries](#json-libraries)                   |
-| `serializer<boost::json::value>`                                                                                      | `boost_json.h`    | Boost.JSON values                                                | [JSON libraries](#json-libraries)                   |
-| `serializer` for glaze types                                                                                          | `glaze.h`         | Types that glaze writes                                          | [JSON libraries](#json-libraries)                   |
+| Name                                                                                                                                 | Header            | Purpose                                                            | See                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
+| `json_logger`                                                                                                                        | `jspdlog.h`       | The logger: levels, `log`, `with`, `clone`, `at`                   | [Logging calls](#logging-calls)                     |
+| `json_logger::wrap`                                                                                                                  | `jspdlog.h`       | Wrap an existing `spdlog::logger`                                  | [Options belong to sinks](#options-belong-to-sinks) |
+| `level`                                                                                                                              | `jspdlog.h`       | spdlog's level type of either version                              | [spdlog v1 and v2](#spdlog-v1-and-v2)               |
+| `level_from_name`, `level_from_env`                                                                                                  | `jspdlog.h`       | A level from its name or an environment variable, empty if unknown | [FAQ](#faq)                                         |
+| `fields`                                                                                                                             | `jspdlog.h`       | Typed keys and values, serialized when built                       | [Fields](#fields-and-child-loggers)                 |
+| `raw_json`                                                                                                                           | `jspdlog.h`       | Pre-serialized JSON as a value                                     | [JSON libraries](#json-libraries)                   |
+| `redacted`, `masked`                                                                                                                 | `jspdlog.h`       | Hide a sensitive value                                             | [Sensitive values](#sensitive-values)               |
+| `as_hex`, `as_base64`                                                                                                                | `jspdlog.h`       | Bytes as a string                                                  | [Bytes](#bytes)                                     |
+| `json_writer`, `serializer`, `jspdlog_serialize`                                                                                     | `jspdlog.h`       | The JSON form of your own types                                    | [Your own types](#your-own-types)                   |
+| `json_options`                                                                                                                       | `jspdlog.h`       | The schema of a sink's lines                                       | [Configuring the output](#configuring-the-output)   |
+| `timestamp_options`, `timestamp_format`                                                                                              | `jspdlog.h`       | The timestamp group of the options and its formats                 | [Configuring the output](#configuring-the-output)   |
+| `source_options`, `exception_options`                                                                                                | `jspdlog.h`       | The call site and exception groups of the options                  | [Configuring the output](#configuring-the-output)   |
+| `level_name_table`                                                                                                                   | `jspdlog.h`       | The type of `json_options::level_names`                            | [Configuring the output](#configuring-the-output)   |
+| `presets::ecs`, `gcp`, `datadog`, `otel`                                                                                             | `presets.h`       | Filled `json_options` for common schemas                           | [Schema presets](#schema-presets)                   |
+| `json_formatter`, `install_json_formatter`                                                                                           | `jspdlog.h`       | The formatter of a sink                                            | [Working with spdlog](#working-with-spdlog)         |
+| `reserved_keys`, `JSPDLOG_ASSERT`                                                                                                    | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
+| `call_site`, `located_logger`                                                                                                        | `jspdlog.h`       | Log for your caller                                                | [Call sites](#call-sites)                           |
+| `message_t`                                                                                                                          | `jspdlog.h`       | The message parameter of a wrapper that forwards a format string   | [Call sites](#call-sites)                           |
+| `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                                                        | `macros.h`        | Level macros                                                       | [Skipping work](#skipping-work-when-a-level-is-off) |
+| `error_handler`, `error_report_options`                                                                                              | `error_handler.h` | Report logging errors as JSON                                      | [Errors](#errors-and-the-error-handler)             |
+| `make_stdout_logger`, `make_stderr_logger`, `make_file_logger`, `make_rotating_file_logger`, `make_daily_file_logger`, `to_filename` | `factories.h`     | Common loggers                                                     | [Factories](#factories)                             |
+| `make_async_logger`, `overflow_policy`                                                                                               | `factories.h`     | A logger with a worker thread of its own                           | [Async loggers](#async-loggers)                     |
+| `factory_options`, `file_options`, `rotating_options`, `daily_options`, `async_options`                                              | `factories.h`     | Settings of the factories                                          | [Factories](#factories)                             |
+| `trace_context`, `parse_traceparent`, `trace_keys`, `trace_fields`                                                                   | `trace.h`         | W3C trace context as fields                                        | [Trace context](#trace-context)                     |
+| `presets::ecs_trace_fields`, `gcp_trace_fields`, `datadog_trace_fields`                                                              | `trace.h`         | Trace context under a schema's names                               | [Trace context](#trace-context)                     |
+| `testing::capture_sink`, `make_capture_logger`, `stable_options`, `capture`                                                          | `testing.h`       | Keep lines for tests                                               | [Testing](#testing-your-logging)                    |
+| `serializer<nlohmann::basic_json>`                                                                                                   | `nlohmann.h`      | nlohmann/json values                                               | [JSON libraries](#json-libraries)                   |
+| `serializer<rapidjson::GenericValue>`                                                                                                | `rapidjson.h`     | RapidJSON values                                                   | [JSON libraries](#json-libraries)                   |
+| `serializer<boost::json::value>`                                                                                                     | `boost_json.h`    | Boost.JSON values                                                  | [JSON libraries](#json-libraries)                   |
+| `serializer` for glaze types                                                                                                         | `glaze.h`         | Types that glaze writes                                            | [JSON libraries](#json-libraries)                   |
 
 ## Versioning
 

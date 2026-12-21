@@ -515,6 +515,93 @@ TEST_CASE("formatter: an exception section holds a limited number of causes", "[
     CHECK(format_payload(formatter, payload) == expected);
 }
 
+TEST_CASE("formatter: an exception section can carry a code and a category", "[formatter]")
+{
+    jspdlog::json_formatter formatter(no_header_options());
+    const auto written = [&](const std::string &section) { return format_payload(formatter, payload_of("", section)); };
+
+    CHECK(
+        written(R"("t""m"7"c")") == R"({"error":{"type":"t","message":"m","code":7,"category":"c"}})"
+                                    "\n"
+    );
+    // A code on every exception of a chain, a cause without one, and the extremes of an int.
+    CHECK(
+        written(R"("a""b"-1"c""d"null"e""f"0"")") ==
+        R"({"error":{"type":"a","message":"b","code":-1,"category":"c","cause":{"type":"d","cause":)"
+        R"({"type":"e","message":"f","code":0,"category":""}}}})"
+        "\n"
+    );
+    CHECK(
+        written(R"("t""m"2147483647"c""u""v"-2147483648"d")") ==
+        R"({"error":{"type":"t","message":"m","code":2147483647,"category":"c","cause":)"
+        R"({"type":"u","message":"v","code":-2147483648,"category":"d"}}})"
+        "\n"
+    );
+
+    // The keys of the sink name the two members.
+    auto opts = renamed_exception_keys();
+    opts.exception.code = "N";
+    opts.exception.category = "D";
+    jspdlog::json_formatter renamed(opts);
+    CHECK(
+        format_payload(renamed, payload_of("", R"("t""m"7"c")")) == R"({"E":{"T":"t","M":"m","N":7,"D":"c"}})"
+                                                                    "\n"
+    );
+}
+
+TEST_CASE("formatter: a code that does not follow the grammar makes the payload foreign", "[formatter]")
+{
+    jspdlog::json_formatter formatter(no_header_options());
+    for (const std::string section : {
+             R"("t""m"7)",              // a code without a category
+             R"("t""m"7"c)",            // a category that is cut short
+             R"("t""m"7"c"1)",          // a code of the next exception without anything else
+             R"("t""m""c")",            // a category without a code
+             R"("t"null7"c")",          // a code after a null message
+             R"("t"null"c")",           // a category after a null message
+             R"("t""m"+1"c")",          // a plus sign
+             R"("t""m"01"c")",          // a leading zero
+             R"("t""m"-01"c")",         // a leading zero after the sign
+             R"("t""m"-0"c")",          // a negative zero
+             R"("t""m"-"c")",           // a sign alone
+             R"("t""m"2147483648"c")",  // beyond int
+             R"("t""m"-2147483649"c")", // below int
+             R"("t""m"99999999999999999999"c")",
+             R"("t""m"1.5"c")", // not an integer
+             R"("t""m"1e3"c")",
+             R"("t""m"7null)",    // the category must be a string
+             R"("t""m"7"c"7"d")", // two codes
+         })
+    {
+        const std::string payload = payload_of("", section);
+        std::string expected = R"({"message":)";
+        jspdlog::detail::append_json_quoted(expected, payload);
+        expected += "}\n";
+        INFO(section);
+        CHECK(format_payload(formatter, payload) == expected);
+    }
+}
+
+TEST_CASE("formatter: a section with the most causes and a code on each", "[formatter]")
+{
+    jspdlog::json_formatter formatter(no_header_options());
+    std::string section;
+    for (int i = 0; i <= jspdlog::detail::MAX_EXCEPTION_DEPTH; ++i)
+    {
+        section += R"("t""m"-5"c")";
+    }
+    CHECK(
+        format_payload(formatter, payload_of("", section))
+            .rfind(R"({"error":{"type":"t","message":"m","code":-5)", 0) == 0
+    );
+
+    const std::string payload = payload_of("", section + R"("t""m"-5"c")");
+    std::string expected = R"({"message":)";
+    jspdlog::detail::append_json_quoted(expected, payload);
+    expected += "}\n";
+    CHECK(format_payload(formatter, payload) == expected);
+}
+
 TEST_CASE("formatter: a payload whose sizes do not add up is foreign", "[formatter]")
 {
     jspdlog::json_formatter formatter(no_header_options());
@@ -805,6 +892,12 @@ TEST_CASE("formatter: a key of the options that escaping would change is rejecte
     rejected(o);
     o = deterministic_options();
     o.exception.type = "t\\";
+    rejected(o);
+    o = deterministic_options();
+    o.exception.code = "c\"";
+    rejected(o);
+    o = deterministic_options();
+    o.exception.category = "c\xFF";
     rejected(o);
     o = deterministic_options();
     o.source.file = "f\n";
@@ -1441,6 +1534,20 @@ TEST_CASE("formatter: options that would write a key twice are rejected", "[form
         o.exception.cause = "message";
         rejected(o);
     }
+    SECTION("the code key and another member of an exception")
+    {
+        o.exception.code = "type";
+        rejected(o);
+        o.exception.code = "cause";
+        rejected(o);
+    }
+    SECTION("the category key and another member of an exception")
+    {
+        o.exception.category = "message";
+        rejected(o);
+        o.exception.category = "code";
+        rejected(o);
+    }
 }
 
 TEST_CASE("formatter: keys in different objects, and keys that are off, may be equal", "[formatter]")
@@ -1481,6 +1588,8 @@ TEST_CASE("formatter: keys in different objects, and keys that are off, may be e
     {
         o.exception.type = "level";
         o.exception.cause = "logger";
+        o.exception.code = "process";
+        o.exception.category = "thread";
         CHECK_NOTHROW(jspdlog::json_formatter(o));
     }
     SECTION("level names and severity numbers")

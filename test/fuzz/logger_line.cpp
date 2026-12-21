@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <set>
 #include <stdexcept>
+#include <system_error>
 
 namespace
 {
@@ -239,6 +241,70 @@ void check_exception(
     FUZZ_CHECK(error.at(cause).at(message) == ojson("inner"));
 }
 
+// A category whose name is fuzzed. The name ends at its first null byte, as a C string does.
+class fuzzed_category final : public std::error_category
+{
+public:
+    explicit fuzzed_category(std::string name)
+        : name_(std::move(name))
+    {
+    }
+    [[nodiscard]] const char *name() const noexcept override { return name_.c_str(); }
+    [[nodiscard]] std::string message(int code) const override { return "m" + std::to_string(code); }
+
+private:
+    std::string name_;
+};
+
+// Logs a std::error_code and a std::system_error with a fuzzed code and category, and checks their members.
+void check_error_code(
+    const fuzz::harness &h,
+    const jspdlog::json_options &options,
+    const std::vector<static_field> &sink_fields,
+    const std::set<std::string> &header_keys,
+    std::string_view eol,
+    int code,
+    const std::string &category_name
+)
+{
+    const fuzzed_category category(category_name);
+    const std::error_code ec(code, category);
+    for (const bool system : {false, true})
+    {
+        h.sink->lines.clear();
+        if (system)
+        {
+            h.logger.error(std::system_error(ec, "context"));
+        }
+        else
+        {
+            h.logger.error(ec);
+        }
+        FUZZ_CHECK(h.sink->lines.size() == 1);
+        const ojson parsed = fuzz::parse_line(h.sink->lines.front(), eol);
+        check_static_fields(parsed, sink_fields);
+        // A cut line has the whole exception or none of it.
+        if (check_limit(parsed, h.sink->lines.front(), eol, options, header_keys) &&
+            !parsed.contains(fuzz::written_text(options.exception.key)))
+        {
+            continue;
+        }
+        const ojson &error = parsed.at(fuzz::written_text(options.exception.key));
+        const std::string type = fuzz::written_text(options.exception.type);
+        const std::string message = fuzz::written_text(options.exception.message);
+        const std::string code_key = fuzz::written_text(options.exception.code);
+        const std::string category_key = fuzz::written_text(options.exception.category);
+        FUZZ_CHECK((fuzz::keys_of(error) == std::vector<std::string>{type, message, code_key, category_key}));
+        FUZZ_CHECK(error.at(type) == ojson(system ? "std::system_error" : "std::error_code"));
+        FUZZ_CHECK(error.at(code_key) == ojson(code));
+        FUZZ_CHECK(error.at(category_key) == ojson(fuzz::written_text(category.name())));
+        if (!system)
+        {
+            FUZZ_CHECK(error.at(message) == ojson("m" + std::to_string(code)));
+        }
+    }
+}
+
 } // namespace
 
 // NOLINTNEXTLINE(readability-identifier-naming): libFuzzer requires this name
@@ -459,6 +525,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     check_static_fields(plain, sink_fields);
     check_limit(plain, h.sink->lines.front(), eol, options, header_keys);
     check_exception(h, options, sink_fields, header_keys, eol);
+    // The code comes from the first bytes of the message, and the category from the logger name.
+    int code = 0;
+    std::memcpy(&code, message.data(), std::min(message.size(), sizeof code));
+    check_error_code(h, options, sink_fields, header_keys, eol, code, name);
     // A key with a quote is rejected.
     {
         jspdlog::json_options bad = fuzz::deterministic_options();
