@@ -777,8 +777,12 @@ TEST_CASE("checkout logs the order id")
 - `value_of(line, key)` returns the JSON text of a top-level value, `keys_of(line)` lists the top-level keys in order,
   and `duplicate_keys(line)` lists the keys that repeat. They return copies of the raw text, as the line has it: a number
   is `42`, and a string keeps its quotes and escapes. Keys inside nested objects and arrays are not looked at. They
-  throw `std::invalid_argument` for text that is not one JSON object. For typed values, parse the line with a JSON
+  throw `std::invalid_argument` for text that is not one JSON object. For other typed values, parse the line with a JSON
   library.
+- `string_of(line, key)` returns a top-level string value decoded, without quotes and escapes, so you can compare it or
+  search it. It throws `std::invalid_argument` when the value is not a string, such as a number or `null`. For a nested
+  string, pass it the object that `value_of` returns:
+  `string_of(*value_of(sink->last(), "source"), "file") == "main.cpp"`.
 - Debug builds already stop on a repeated key, before a sink sees the line. `duplicate_keys` is for tests that run with
   `NDEBUG`. To check every line of a debug build, use your own `JSPDLOG_ASSERT`.
 

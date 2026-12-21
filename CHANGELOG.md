@@ -14,7 +14,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   warnings as errors.
 
 - `jspdlog/testing.h` has `capture_sink::lines_with`, `value_of`, `keys_of` and `duplicate_keys`, to check single
-  values and the keys of a line without a JSON library.
+  values and the keys of a line without a JSON library. `string_of` returns a string value decoded, and throws when the
+  value is not a string.
 
 - A `std::error_code` is an exception argument of every call form and of the macros, and a field value. It is written
   with `type`, `message`, `code` and `category`. `exception_options` has the new keys `code` and `category`.

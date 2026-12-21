@@ -1,5 +1,7 @@
 // Target 1: append_json_quoted. The escaped text must decode to the input with each maximal ill-formed subpart
 // replaced, whatever the bytes are.
+#include <jspdlog/testing.h>
+
 #include "fuzz_support.h"
 
 // NOLINTNEXTLINE(readability-identifier-naming): libFuzzer requires this name
@@ -23,5 +25,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
 
     // Independent oracle: a real JSON parser, which rejects invalid UTF-8.
     FUZZ_CHECK(nlohmann::json::parse(quoted).get<std::string>() == expected);
+
+    // The reader of jspdlog/testing.h gives the written text back.
+    FUZZ_CHECK(jspdlog::testing::string_of("{\"k\":" + std::string(quoted) + "}", "k") == expected);
     return 0;
 }

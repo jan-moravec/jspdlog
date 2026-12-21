@@ -9,8 +9,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -200,7 +202,104 @@ TEST_CASE("testing: the line readers throw for text that is not one JSON object"
         CHECK_THROWS_AS(testing::keys_of(text), std::invalid_argument);
         CHECK_THROWS_AS(testing::duplicate_keys(text), std::invalid_argument);
         CHECK_THROWS_AS(testing::value_of(text, "a"), std::invalid_argument);
+        CHECK_THROWS_AS(testing::string_of(text, "a"), std::invalid_argument);
     }
+}
+
+TEST_CASE("testing: string_of decodes a string value", "[testing]")
+{
+    const std::string line = R"({"s":"127.0.0.1:5120","e":"","p":"C:\\logs\\app.log","r": "x" ,"s":"second"})";
+    CHECK(testing::string_of(line, "s") == "127.0.0.1:5120"); // the first of a repeated key
+    CHECK(testing::string_of(line, "e") == "");
+    const std::string path = "C:\\logs\\app.log";
+    CHECK(testing::string_of(line, "p") == path);
+    CHECK(testing::string_of(line, "r") == "x"); // white space around a raw value
+    CHECK_FALSE(testing::string_of(line, "missing").has_value());
+    CHECK_FALSE(testing::string_of("{}", "s").has_value());
+}
+
+TEST_CASE("testing: string_of decodes every escape", "[testing]")
+{
+    const std::string short_escapes = R"({"s":"\" \\ \/ \b \f \n \r \t"})";
+    CHECK(testing::string_of(short_escapes, "s") == std::string("\" \\ / \b \f \n \r \t"));
+
+    static constexpr std::string_view HEX = "0123456789abcdef";
+    std::string controls = R"({"s":")";
+    std::string expected;
+    for (std::size_t c = 0; c < 0x20U; ++c)
+    {
+        controls += "\\u00";
+        controls.push_back(HEX[c / HEX.size()]);
+        controls.push_back(HEX[c % HEX.size()]);
+        expected.push_back(static_cast<char>(c));
+    }
+    controls += R"("})";
+    CHECK(testing::string_of(controls, "s") == expected);
+
+    // Upper and lower case hex, two- and three-byte UTF-8, and a surrogate pair for U+1F600.
+    const std::string unicode = R"({"s":"\u00e9\u00C9 \u20ac \ud83d\ude00 \uD83D\uDE00"})";
+    CHECK(testing::string_of(unicode, "s") == "\xC3\xA9\xC3\x89 \xE2\x82\xAC \xF0\x9F\x98\x80 \xF0\x9F\x98\x80");
+    // The code points just above the surrogates, and the highest pair, U+10FFFF.
+    const std::string edges = R"({"s":"\ue000\uffff\udbff\udfff"})";
+    CHECK(testing::string_of(edges, "s") == "\xEE\x80\x80\xEF\xBF\xBF\xF4\x8F\xBF\xBF");
+    // Raw UTF-8 and bytes that are not UTF-8 are copied unchanged.
+    CHECK(testing::string_of("{\"s\":\"\xC3\xA9\xFF\"}", "s") == "\xC3\xA9\xFF");
+}
+
+TEST_CASE("testing: string_of throws for a value that is not a valid JSON string", "[testing]")
+{
+    for (const char *line : {
+             R"({"a":1})",
+             R"({"a":null})",
+             R"({"a":true})",
+             R"({"a":{"b":"c"}})",
+             R"({"a":["c"]})",
+             R"({"a":"\x"})",
+             R"({"a":"\u12"})",
+             R"({"a":"\u12g4"})",
+             R"({"a":"\ud83d"})",
+             R"({"a":"\ud83dx"})",
+             R"({"a":"\ud83d\u0041"})",
+             R"({"a":"\ud83d\ue000"})",
+             R"({"a":"\ud83d\n"})",
+             R"({"a":"\ude00"})",
+             R"({"a":"\ude00\ud83d"})",
+             "{\"a\":\"tab\there\"}",
+         })
+    {
+        CAPTURE(line);
+        CHECK_THROWS_AS(testing::string_of(line, "a"), std::invalid_argument);
+    }
+}
+
+TEST_CASE("testing: string_of reads a nested string from the text that value_of gives", "[testing]")
+{
+    const auto [logger, sink] = testing::make_capture_logger("test", [] {
+        auto options = testing::stable_options();
+        options.source.enabled = true;
+        return options;
+    }());
+    logger.info("with source");
+    // An empty text, for a line without the key, makes every string_of call below throw.
+    const std::string source = testing::value_of(sink->last(), "source").value_or("");
+    CHECK(testing::string_of(source, "file") == "test_testing.cpp");
+    CHECK(testing::string_of(source, "function").has_value());
+    CHECK_THROWS_AS(testing::string_of(source, "line"), std::invalid_argument);
+}
+
+TEST_CASE("testing: string_of gives back what was logged", "[testing]")
+{
+    const auto [logger, sink] = testing::make_capture_logger();
+    std::string text = "quote \" backslash \\ slash / tab \t newline \n nul ";
+    text.push_back('\0');
+    text += " \x01\x1f\x7f \xC3\xA9t\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80 C:\\logs\\app.log";
+    logger.info({"text", text}, text);
+    CHECK(testing::string_of(sink->last(), "text") == text);
+    CHECK(testing::string_of(sink->last(), "message") == text);
+
+    // jspdlog writes U+FFFD for each maximal invalid subpart of the bytes, and string_of reads it as such.
+    logger.info({"text", std::string_view{"a\xC3z\xFF"}}, "invalid");
+    CHECK(testing::string_of(sink->last(), "text") == "a\xEF\xBF\xBDz\xEF\xBF\xBD");
 }
 
 TEST_CASE("testing: lines_with finds lines by the whole message", "[testing]")
