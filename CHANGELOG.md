@@ -8,6 +8,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `jspdlog::to_filename` gives a path in the form that spdlog's file sinks take, for a sink that you create yourself.
+
+- `jspdlog::level_from_env` reads a level from an environment variable. It uses `_dupenv_s` on MSVC, so it builds with
+  warnings as errors.
+
+- `jspdlog/testing.h` has `capture_sink::lines_with`, `value_of`, `keys_of` and `duplicate_keys`, to check single
+  values and the keys of a line without a JSON library.
+
+- A `std::error_code` is an exception argument of every call form and of the macros, and a field value. It is written
+  with `type`, `message`, `code` and `category`. `exception_options` has the new keys `code` and `category`.
+
 - `jspdlog/rapidjson.h`, `jspdlog/boost_json.h` and `jspdlog/glaze.h` make the values of RapidJSON, Boost.JSON and glaze
   field values, as `jspdlog/nlohmann.h` does for nlohmann/json. The glaze header replaces the README recipe.
 
@@ -17,6 +28,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `std::nullopt` is a field value, written as `null`, like `nullptr` and `std::monostate`.
 
 ### Changed
+
+- **Breaking:** the file factories take a `std::filesystem::path` instead of `spdlog::filename_t`. A string, a wide
+  string or a path all work. On Windows with spdlog v1, a name that the ANSI code page cannot represent throws
+  `spdlog::spdlog_ex` unless spdlog is built with `SPDLOG_WCHAR_FILENAMES`.
+
+- **Breaking:** a `std::system_error` is written with `code` and `category` too, also as a nested cause. That includes
+  `std::filesystem::filesystem_error` and `std::ios_base::failure`. The output of existing calls gets two more members.
+
+- **Breaking:** the payload has version 3, because an exception can carry a code and a category.
 
 - **Breaking:** a compile-time format string needs a replacement field for each argument, so `info("user_id", 42)` does
   not compile instead of dropping the 42. A string with explicit argument indexes or names is not checked this way.

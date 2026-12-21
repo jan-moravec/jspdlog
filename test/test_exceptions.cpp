@@ -9,10 +9,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <exception>
+#include <filesystem>
+#include <ios>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
 using jspdlog::fields;
@@ -987,4 +991,256 @@ TEST_CASE("exceptions: an exception message is escaped", "[exceptions]")
     const std::string expected = std::string(R"({"logger":"t","level":"error",)") +
                                  R"("error":{"type":"std::runtime_error","message":"a \"quoted\"\nline"}})";
     CHECK(f.last() == expected);
+}
+
+namespace
+{
+
+// A category of your own, whose messages do not depend on the system.
+class test_category final : public std::error_category
+{
+public:
+    [[nodiscard]] const char *name() const noexcept override { return "test"; }
+    [[nodiscard]] std::string message(int code) const override { return "failure " + std::to_string(code); }
+};
+
+// A category without a name, which the standard allows to return a null pointer.
+class nameless_category final : public std::error_category
+{
+public:
+    [[nodiscard]] const char *name() const noexcept override { return nullptr; }
+    [[nodiscard]] std::string message(int code) const override { return "nameless " + std::to_string(code); }
+};
+
+std::error_code test_error(int code)
+{
+    static const test_category category;
+    return {code, category};
+}
+
+std::string error_object(const std::string &message, int code, const std::string &category)
+{
+    return R"({"type":"std::error_code","message":")" + message + R"(","code":)" + std::to_string(code) +
+           R"(,"category":")" + category + R"("})";
+}
+
+} // namespace
+
+TEST_CASE("exceptions: a std::error_code is an exception argument and a value", "[exceptions]")
+{
+    const fixture f;
+    const std::error_code ec = test_error(104);
+    const std::string object = error_object("failure 104", 104, "test");
+
+    f.logger.error(ec, {"peer", "10.0.0.7"}, "accepting a client failed");
+    CHECK(
+        f.last() == R"({"logger":"t","level":"error","peer":"10.0.0.7","error":)" + object +
+                        R"(,"message":"accepting a client failed"})"
+    );
+
+    // Every call form gives the line of the value form, as it does for an exception.
+    const fields named{"k", 1};
+    const std::string text = "a 7";
+    f.logger.error({"error", ec});
+    const std::string none = f.last();
+    f.logger.error(ec);
+    CHECK(f.last() == none);
+    CHECK(none == R"({"logger":"t","level":"error","error":)" + object + "}");
+
+    f.logger.error({"error", ec}, "a 7");
+    const std::string with_message = f.last();
+    f.logger.error(ec, "a {}", 7);
+    CHECK(f.last() == with_message);
+    f.logger.error(ec, text);
+    CHECK(f.last() == with_message);
+
+    f.logger.error({"k", 1, "error", ec});
+    const std::string with_fields = f.last();
+    f.logger.error(ec, {"k", 1});
+    CHECK(f.last() == with_fields);
+    f.logger.error(ec, named);
+    CHECK(f.last() == with_fields);
+
+    f.logger.error({"k", 1, "error", ec}, "a 7");
+    const std::string with_both = f.last();
+    f.logger.error(ec, {"k", 1}, "a {}", 7);
+    CHECK(f.last() == with_both);
+    f.logger.error(ec, named, text);
+    CHECK(f.last() == with_both);
+
+    // Every level, and log().
+    const auto same = [&](const auto &via_call, jspdlog::level lvl) {
+        via_call();
+        const std::string a = f.last();
+        f.logger.log(lvl, ec, {"k", 1}, "a 7");
+        CHECK(a == f.last());
+    };
+    same([&] { f.logger.trace(ec, {"k", 1}, "a 7"); }, jspdlog::level::trace);
+    same([&] { f.logger.debug(ec, {"k", 1}, "a 7"); }, jspdlog::level::debug);
+    same([&] { f.logger.info(ec, {"k", 1}, "a 7"); }, jspdlog::level::info);
+    same([&] { f.logger.warn(ec, {"k", 1}, "a 7"); }, jspdlog::level::warn);
+    same([&] { f.logger.critical(ec, {"k", 1}, "a 7"); }, jspdlog::level::critical);
+
+    // The same through a child logger and at the call site.
+    f.logger.with({"a", 1}).error(ec);
+    CHECK(f.last() == R"({"logger":"t","level":"error","a":1,"error":)" + object + "}");
+    f.logger.at(jspdlog::call_site{}).error(ec, "x");
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + object + R"(,"message":"x"})");
+}
+
+TEST_CASE("exceptions: a std::error_code as a field value has fixed keys", "[exceptions]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.exception.code = "num";
+    opts.exception.category = "domain";
+    const fixture f("t", opts);
+    const std::error_code ec = test_error(5);
+    f.logger.info({"e", ec});
+    CHECK(f.last() == R"({"logger":"t","level":"info","e":)" + error_object("failure 5", 5, "test") + "}");
+    f.logger.info({"e", std::vector<std::error_code>{ec, test_error(-1)}});
+    CHECK(
+        f.last() == R"({"logger":"t","level":"info","e":[)" + error_object("failure 5", 5, "test") + "," +
+                        error_object("failure -1", -1, "test") + "]}"
+    );
+    // The call form uses the keys of the options.
+    f.logger.error(ec);
+    CHECK(
+        f.last() == R"({"logger":"t","level":"error","error":{"type":"std::error_code","message":"failure 5",)"
+                    R"("num":5,"domain":"test"}})"
+    );
+}
+
+TEST_CASE("exceptions: the code of an error code is written as it is", "[exceptions]")
+{
+    const fixture f;
+    for (const int code : {0, 1, -1, 104, std::numeric_limits<int>::max(), std::numeric_limits<int>::min()})
+    {
+        INFO(code);
+        f.logger.error(test_error(code));
+        CHECK(
+            f.last() == R"({"logger":"t","level":"error","error":)" +
+                            error_object("failure " + std::to_string(code), code, "test") + "}"
+        );
+    }
+
+    // A category without a name gives an empty string.
+    static const nameless_category nameless;
+    f.logger.error(std::error_code(3, nameless));
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + error_object("nameless 3", 3, "") + "}");
+
+    // A default error code is the zero of the system category.
+    const std::error_code none;
+    f.logger.error(none);
+    CHECK(
+        f.last() ==
+        R"({"logger":"t","level":"error","error":)" + error_object(none.message(), 0, none.category().name()) + "}"
+    );
+
+    // The standard errors of the generic category have a message of the system.
+    const std::error_code generic = std::make_error_code(std::errc::connection_reset);
+    f.logger.error(generic);
+    CHECK(
+        f.last() ==
+        R"({"logger":"t","level":"error","error":)" + error_object(generic.message(), generic.value(), "generic") + "}"
+    );
+}
+
+#if JSPDLOG_DETAIL_HAS_RTTI
+TEST_CASE("exceptions: a std::system_error has a code and a category, alone and as a cause", "[exceptions]")
+{
+    const fixture f;
+    const std::system_error ex(test_error(7), "context");
+    const std::string what = ex.what();
+    const std::string object = R"({"type":"std::system_error","message":")" + what + R"(","code":7,"category":"test"})";
+
+    f.logger.error(ex);
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + object + "}");
+    f.logger.info({"e", ex});
+    CHECK(f.last() == R"({"logger":"t","level":"info","e":)" + object + "}");
+    f.logger.error(std::make_exception_ptr(ex));
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + object + "}");
+
+    // As a cause, and as the outer exception of a plain one.
+    std::exception_ptr nested;
+    try
+    {
+        try
+        {
+            throw ex;
+        }
+        catch (...)
+        {
+            std::throw_with_nested(std::runtime_error("outer"));
+        }
+    }
+    catch (...)
+    {
+        nested = std::current_exception();
+    }
+    const std::string chain = R"({"type":"std::runtime_error","message":"outer","cause":)" + object + "}";
+    f.logger.error(nested);
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":)" + chain + "}");
+    f.logger.info({"e", nested});
+    CHECK(f.last() == R"({"logger":"t","level":"info","e":)" + chain + "}");
+
+    // An exception that is not a std::system_error has none.
+    f.logger.error(std::runtime_error("plain"));
+    CHECK(f.last() == R"({"logger":"t","level":"error","error":{"type":"std::runtime_error","message":"plain"}})");
+}
+
+TEST_CASE("exceptions: the classes derived from std::system_error have a code too", "[exceptions]")
+{
+    const fixture f;
+    const std::filesystem::filesystem_error fs("cannot open", test_error(2));
+    f.logger.error(fs);
+    CHECK(f.last().find(R"("code":2,"category":"test"}})") != std::string::npos);
+    CHECK(f.last().find("std::filesystem::filesystem_error") != std::string::npos);
+
+    // Only where the standard library derives it from std::system_error, which the old string ABI of libstdc++ does
+    // not.
+    if constexpr (std::is_base_of_v<std::system_error, std::ios_base::failure>)
+    {
+        const std::ios_base::failure io("io failed", test_error(9));
+        f.logger.error(io);
+        CHECK(f.last().find(R"("code":9,"category":"test"}})") != std::string::npos);
+    }
+}
+#endif
+
+TEST_CASE("exceptions: the options name the code and the category", "[exceptions]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.exception.code = "number";
+    opts.exception.category = "domain";
+    const fixture f("t", opts);
+    f.logger.error(test_error(4), {"k", 1});
+    CHECK(
+        f.last() == R"({"logger":"t","level":"error","k":1,"error":{"type":"std::error_code","message":"failure 4",)"
+                    R"("number":4,"domain":"test"}})"
+    );
+}
+
+TEST_CASE("exceptions: a std::error_code under every preset", "[exceptions]")
+{
+    for (auto options : {
+             jspdlog::json_options{},
+             jspdlog::presets::ecs(),
+             jspdlog::presets::gcp(),
+             jspdlog::presets::datadog(),
+             jspdlog::presets::otel(),
+         })
+    {
+        options.timestamp.key = std::nullopt;
+        options.logger_key = std::nullopt;
+        options.process_key = std::nullopt;
+        options.thread_key = std::nullopt;
+        options.level_key = std::nullopt;
+        options.severity_key = std::nullopt;
+        const fixture f("t", options);
+        const auto &e = options.exception;
+        const std::string expected = R"({")" + e.key + R"(":{")" + e.type + R"(":"std::error_code",")" + e.message +
+                                     R"(":"failure 8",")" + e.code + R"(":8,")" + e.category + R"(":"test"}})";
+        f.logger.error(test_error(8));
+        CHECK(f.last() == expected);
+    }
 }

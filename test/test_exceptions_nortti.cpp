@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 #if JSPDLOG_DETAIL_HAS_RTTI
 #error "this unit must be built without RTTI"
@@ -27,6 +28,13 @@ void check(const std::string &actual, const std::string &expected, const char *w
         std::cerr << "FAILED: " << what << "\n  actual:   " << actual << "\n  expected: " << expected << '\n';
     }
 }
+
+class test_category final : public std::error_category
+{
+public:
+    [[nodiscard]] const char *name() const noexcept override { return "test"; }
+    [[nodiscard]] std::string message(int code) const override { return "failure " + std::to_string(code); }
+};
 
 } // namespace
 
@@ -64,6 +72,25 @@ int main()
             f.last(), R"({"logger":"t","level":"error","error":{"type":"std::exception","message":"outer"}})", "nested"
         );
     }
+
+    // A std::error_code is an argument, so its code and category need no RTTI. A std::system_error is found only
+    // through RTTI, so it has none here.
+    const test_category category;
+    const std::error_code ec(5, category);
+    f.logger.error(ec, "failed");
+    check(
+        f.last(),
+        start + R"("error":{"type":"std::error_code","message":"failure 5","code":5,"category":"test"},)"
+                R"("message":"failed"})",
+        "error code"
+    );
+    const std::system_error system(ec, "context");
+    f.logger.error(system);
+    check(
+        f.last(),
+        start + R"("error":{"type":"std::exception","message":")" + system.what() + R"("}})",
+        "system_error without code"
+    );
 
     if (failures == 0)
     {

@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -25,5 +26,23 @@ int main()
     const std::string expected = R"({"logger":"test","level":"info","order_id":42,"message":"checked out"})";
     // The line the test saw, printed so that you see it too.
     std::puts(sink->last().c_str());
-    return sink->last() == expected ? 0 : 1;
+    if (sink->last() != expected)
+    {
+        return 1;
+    }
+
+    // Single values, without a JSON library. They are raw JSON text, so a string keeps its quotes.
+    const auto order_id = jspdlog::testing::value_of(sink->last(), "order_id");
+    const std::vector<std::string> keys = jspdlog::testing::keys_of(sink->last());
+    const bool unique_keys = jspdlog::testing::duplicate_keys(sink->last()).empty();
+    const bool found = sink->lines_with("checked out").size() == 1;
+    std::fprintf(
+        stderr,
+        "order_id=%s keys=%zu unique=%d found=%d\n",
+        order_id.value_or("").c_str(),
+        keys.size(),
+        unique_keys,
+        found
+    );
+    return order_id == "42" && unique_keys && found ? 0 : 1;
 }

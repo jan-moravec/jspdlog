@@ -4,8 +4,13 @@
  *
  * Give the code under test a logger from jspdlog::testing::make_capture_logger, then compare the lines of its
  * capture_sink with what you expect. The default options leave out the header fields that change from run to run, so
- * you can compare whole lines. The header needs nothing beyond spdlog. It does not parse lines, so use a JSON library
- * to check single values.
+ * you can compare whole lines. The header needs nothing beyond spdlog.
+ *
+ * To look at single values it has a small reader for the top-level keys of one line: value_of, keys_of and
+ * duplicate_keys, and capture_sink::lines_with to find lines by their message. They return raw text, as the line has
+ * it, and they look at top-level keys only. A test that wants typed values or nested members parses the line with a
+ * JSON library. They throw std::invalid_argument for text that is not one JSON object, such as a line of a sink with
+ * another formatter.
  *
  * @code
  * #include <jspdlog/testing.h>
@@ -27,15 +32,140 @@
 
 #include <spdlog/sinks/base_sink.h>
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 /** @brief Helpers for tests of code that logs. */
 namespace jspdlog::testing
 {
+
+/** @brief Implementation details. Not part of the public API. */
+namespace detail
+{
+
+/**
+ * @brief Calls visit with every top-level field of a JSON object line, in order.
+ *
+ * Each field is a jspdlog::detail::field_entry. Throws std::invalid_argument if the line is not an object, or if text
+ * is left that does not read as a field. Without that check, a line of a sink with the wrong formatter would look like
+ * an object without keys.
+ */
+template <typename Visit>
+void for_each_field(std::string_view line, Visit &&visit)
+{
+    if (line.size() < 2 || line.front() != '{' || line.back() != '}')
+    {
+        throw std::invalid_argument("jspdlog::testing: the line is not a JSON object");
+    }
+    const std::string inside = "," + std::string(line.substr(1, line.size() - 2));
+    if (inside.size() == 1)
+    {
+        return; // {}
+    }
+    std::string_view rest = inside;
+    jspdlog::detail::field_entry entry;
+    while (jspdlog::detail::next_field(rest, entry))
+    {
+        visit(entry);
+    }
+    if (!rest.empty())
+    {
+        throw std::invalid_argument("jspdlog::testing: the line is not a JSON object that jspdlog could have written");
+    }
+}
+
+/** @brief The key of a field as the line has it, without its quotes. */
+inline std::string_view key_text(const jspdlog::detail::field_entry &entry)
+{
+    return entry.key.substr(1, entry.key.size() - 2);
+}
+
+} // namespace detail
+
+/**
+ * @brief The JSON text of the value of a top-level key of a line, or an empty optional if the line has no such key.
+ *
+ * The key is compared as the line has it, with its escapes. The value is raw JSON text, so a number is 42 and a string
+ * keeps its quotes and escapes. A repeated key gives its first value. Throws std::invalid_argument if the line is not a
+ * JSON object.
+ *
+ * @code
+ * CHECK(jspdlog::testing::value_of(sink->last(), "port") == "8080");
+ * @endcode
+ */
+[[nodiscard]] inline std::optional<std::string> value_of(std::string_view line, std::string_view key)
+{
+    std::optional<std::string> found;
+    detail::for_each_field(line, [&](const jspdlog::detail::field_entry &entry) {
+        if (found || detail::key_text(entry) != key)
+        {
+            return;
+        }
+        // The text is ,"key":value. The value can have white space around it, which raw JSON allows.
+        std::string_view value = entry.text.substr(entry.key.size() + 2);
+        const auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+        while (!value.empty() && is_space(value.front()))
+        {
+            value.remove_prefix(1);
+        }
+        while (!value.empty() && is_space(value.back()))
+        {
+            value.remove_suffix(1);
+        }
+        found = std::string(value);
+    });
+    return found;
+}
+
+/**
+ * @brief The top-level keys of a line in order, as the line has them, without quotes. A repeated key is listed each
+ * time.
+ *
+ * Throws std::invalid_argument if the line is not a JSON object.
+ */
+[[nodiscard]] inline std::vector<std::string> keys_of(std::string_view line)
+{
+    std::vector<std::string> keys;
+    detail::for_each_field(line, [&](const jspdlog::detail::field_entry &entry) {
+        keys.emplace_back(detail::key_text(entry));
+    });
+    return keys;
+}
+
+/**
+ * @brief The top-level keys that a line has more than once, each listed once, in the order of its first repeat.
+ *
+ * Debug builds stop on a repeated key before a sink sees it, so this is for tests that run with NDEBUG. Throws
+ * std::invalid_argument if the line is not a JSON object.
+ */
+[[nodiscard]] inline std::vector<std::string> duplicate_keys(std::string_view line)
+{
+    std::vector<std::string> seen;
+    std::vector<std::string> repeated;
+    detail::for_each_field(line, [&](const jspdlog::detail::field_entry &entry) {
+        const std::string key(detail::key_text(entry));
+        if (std::find(repeated.begin(), repeated.end(), key) != repeated.end())
+        {
+            return;
+        }
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+        {
+            repeated.push_back(key);
+        }
+        else
+        {
+            seen.push_back(key);
+        }
+    });
+    return repeated;
+}
 
 /**
  * @brief A sink that keeps every formatted line in memory, without the line ending.
@@ -59,6 +189,29 @@ public:
     {
         const std::scoped_lock lock(lines_mutex_);
         return lines_.empty() ? std::string{} : lines_.back();
+    }
+
+    /**
+     * @brief A copy of the lines whose message is exactly the given text, oldest first.
+     *
+     * The message is the value of message_key at the top level of the line. A field or a nested key with the same text
+     * does not match. Pass the key of the preset in use, such as body for otel. Throws std::invalid_argument if a
+     * line is not a JSON object.
+     */
+    [[nodiscard]] std::vector<std::string>
+    lines_with(std::string_view message, std::string_view message_key = "message") const
+    {
+        std::string quoted;
+        jspdlog::detail::append_json_quoted(quoted, message);
+        std::vector<std::string> matching;
+        for (std::string &line : lines())
+        {
+            if (value_of(line, message_key) == quoted)
+            {
+                matching.push_back(std::move(line));
+            }
+        }
+        return matching;
     }
 
     /** @brief Removes every line. */
