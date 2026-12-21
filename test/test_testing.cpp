@@ -239,6 +239,9 @@ TEST_CASE("testing: string_of decodes every escape", "[testing]")
     // Upper and lower case hex, two- and three-byte UTF-8, and a surrogate pair for U+1F600.
     const std::string unicode = R"({"s":"\u00e9\u00C9 \u20ac \ud83d\ude00 \uD83D\uDE00"})";
     CHECK(testing::string_of(unicode, "s") == "\xC3\xA9\xC3\x89 \xE2\x82\xAC \xF0\x9F\x98\x80 \xF0\x9F\x98\x80");
+    // The code points just above the surrogates, and the highest pair, U+10FFFF.
+    const std::string edges = R"({"s":"\ue000\uffff\udbff\udfff"})";
+    CHECK(testing::string_of(edges, "s") == "\xEE\x80\x80\xEF\xBF\xBF\xF4\x8F\xBF\xBF");
     // Raw UTF-8 and bytes that are not UTF-8 are copied unchanged.
     CHECK(testing::string_of("{\"s\":\"\xC3\xA9\xFF\"}", "s") == "\xC3\xA9\xFF");
 }
@@ -257,6 +260,8 @@ TEST_CASE("testing: string_of throws for a value that is not a valid JSON string
              R"({"a":"\ud83d"})",
              R"({"a":"\ud83dx"})",
              R"({"a":"\ud83d\u0041"})",
+             R"({"a":"\ud83d\ue000"})",
+             R"({"a":"\ud83d\n"})",
              R"({"a":"\ude00"})",
              R"({"a":"\ude00\ud83d"})",
              "{\"a\":\"tab\there\"}",

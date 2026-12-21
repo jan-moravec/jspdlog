@@ -87,13 +87,16 @@ inline std::string_view key_text(const jspdlog::detail::field_entry &entry)
     return entry.key.substr(1, entry.key.size() - 2);
 }
 
-/** @brief The value of the four hex digits at at, in either case, or -1 when the text has no four hex digits there. */
+/**
+ * @brief The value of the four hex digits at at, in either case, or -1 when the text has no four hex digits there.
+ * at is at most the size of text.
+ */
 inline long hex4(std::string_view text, std::size_t at) noexcept
 {
     static constexpr std::size_t DIGITS = 4;
     static constexpr long TEN = 10;
     static constexpr long BASE = 16;
-    if (at > text.size() || text.size() - at < DIGITS)
+    if (text.size() - at < DIGITS)
     {
         return -1;
     }
@@ -309,7 +312,8 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
         return std::nullopt;
     }
     std::optional<std::string> decoded;
-    if (value->size() >= 2 && value->front() == '"')
+    // value_of never gives an empty value, and a value that starts with a quote is one whole string literal.
+    if (value->front() == '"')
     {
         decoded = detail::decode_json_string(*value);
     }
