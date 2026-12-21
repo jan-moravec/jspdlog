@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -222,11 +223,14 @@ TEST_CASE("testing: string_of decodes every escape", "[testing]")
     const std::string short_escapes = R"({"s":"\" \\ \/ \b \f \n \r \t"})";
     CHECK(testing::string_of(short_escapes, "s") == std::string("\" \\ / \b \f \n \r \t"));
 
+    static constexpr std::string_view HEX = "0123456789abcdef";
     std::string controls = R"({"s":")";
     std::string expected;
-    for (unsigned c = 0; c < 0x20U; ++c)
+    for (std::size_t c = 0; c < 0x20U; ++c)
     {
-        controls += fmt::format("\\u{:04x}", c);
+        controls += "\\u00";
+        controls.push_back(HEX[c / HEX.size()]);
+        controls.push_back(HEX[c % HEX.size()]);
         expected.push_back(static_cast<char>(c));
     }
     controls += R"("})";
@@ -241,21 +245,22 @@ TEST_CASE("testing: string_of decodes every escape", "[testing]")
 
 TEST_CASE("testing: string_of throws for a value that is not a valid JSON string", "[testing]")
 {
-    for (const char *line :
-         {R"({"a":1})",
-          R"({"a":null})",
-          R"({"a":true})",
-          R"({"a":{"b":"c"}})",
-          R"({"a":["c"]})",
-          R"({"a":"\x"})",
-          R"({"a":"\u12"})",
-          R"({"a":"\u12g4"})",
-          R"({"a":"\ud83d"})",
-          R"({"a":"\ud83dx"})",
-          R"({"a":"\ud83d\u0041"})",
-          R"({"a":"\ude00"})",
-          R"({"a":"\ude00\ud83d"})",
-          "{\"a\":\"tab\there\"}"})
+    for (const char *line : {
+             R"({"a":1})",
+             R"({"a":null})",
+             R"({"a":true})",
+             R"({"a":{"b":"c"}})",
+             R"({"a":["c"]})",
+             R"({"a":"\x"})",
+             R"({"a":"\u12"})",
+             R"({"a":"\u12g4"})",
+             R"({"a":"\ud83d"})",
+             R"({"a":"\ud83dx"})",
+             R"({"a":"\ud83d\u0041"})",
+             R"({"a":"\ude00"})",
+             R"({"a":"\ude00\ud83d"})",
+             "{\"a\":\"tab\there\"}",
+         })
     {
         CAPTURE(line);
         CHECK_THROWS_AS(testing::string_of(line, "a"), std::invalid_argument);
@@ -270,12 +275,11 @@ TEST_CASE("testing: string_of reads a nested string from the text that value_of 
         return options;
     }());
     logger.info("with source");
-    const std::optional<std::string> source = testing::value_of(sink->last(), "source");
-    REQUIRE(source.has_value());
-    const std::optional<std::string> file = testing::string_of(*source, "file");
-    CHECK(file == "test_testing.cpp");
-    CHECK(testing::string_of(*source, "function").has_value());
-    CHECK_THROWS_AS(testing::string_of(*source, "line"), std::invalid_argument);
+    // An empty text, for a line without the key, makes every string_of call below throw.
+    const std::string source = testing::value_of(sink->last(), "source").value_or("");
+    CHECK(testing::string_of(source, "file") == "test_testing.cpp");
+    CHECK(testing::string_of(source, "function").has_value());
+    CHECK_THROWS_AS(testing::string_of(source, "line"), std::invalid_argument);
 }
 
 TEST_CASE("testing: string_of gives back what was logged", "[testing]")

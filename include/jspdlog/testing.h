@@ -134,6 +134,7 @@ inline void append_utf8(std::string &out, unsigned long cp)
     static constexpr unsigned long FOUR_BYTE_LEAD = 0xF0U;
     static constexpr unsigned long CONTINUATION = 0x80U;
     static constexpr unsigned long SIX_BITS = 0x3FU;
+    static constexpr unsigned BITS = 6U; // the payload bits of a continuation byte
     const auto byte = [&out](unsigned long b) { out.push_back(static_cast<char>(static_cast<unsigned char>(b))); };
     if (cp < ONE_BYTE_END)
     {
@@ -141,20 +142,20 @@ inline void append_utf8(std::string &out, unsigned long cp)
     }
     else if (cp < TWO_BYTE_END)
     {
-        byte(TWO_BYTE_LEAD | (cp >> 6U));
+        byte(TWO_BYTE_LEAD | (cp >> BITS));
         byte(CONTINUATION | (cp & SIX_BITS));
     }
     else if (cp < THREE_BYTE_END)
     {
-        byte(THREE_BYTE_LEAD | (cp >> 12U));
-        byte(CONTINUATION | ((cp >> 6U) & SIX_BITS));
+        byte(THREE_BYTE_LEAD | (cp >> (2 * BITS)));
+        byte(CONTINUATION | ((cp >> BITS) & SIX_BITS));
         byte(CONTINUATION | (cp & SIX_BITS));
     }
     else
     {
-        byte(FOUR_BYTE_LEAD | (cp >> 18U));
-        byte(CONTINUATION | ((cp >> 12U) & SIX_BITS));
-        byte(CONTINUATION | ((cp >> 6U) & SIX_BITS));
+        byte(FOUR_BYTE_LEAD | (cp >> (3 * BITS)));
+        byte(CONTINUATION | ((cp >> (2 * BITS)) & SIX_BITS));
+        byte(CONTINUATION | ((cp >> BITS) & SIX_BITS));
         byte(CONTINUATION | (cp & SIX_BITS));
     }
 }

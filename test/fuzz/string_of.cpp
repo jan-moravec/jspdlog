@@ -33,7 +33,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         FUZZ_CHECK(threw); // not an object that the readers take
         return 0;
     }
-    FUZZ_CHECK(raw.has_value()); // k is the first key, and the line is an object
+    if (!raw)
+    {
+        fuzz::fail("raw.has_value()", __FILE__, __LINE__); // k is the first key of an object
+    }
 
     const std::optional<std::string> expected = fuzz::decode_json_string(*raw);
     FUZZ_CHECK(threw == !expected.has_value());
