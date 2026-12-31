@@ -327,10 +327,27 @@ child.info({"user", "bob"}, "hi");
 // ...,"user":"ada","user":"bob","message":"hi"}
 ```
 
-Release builds write such a line as it is. Debug builds report it through `JSPDLOG_ASSERT`, which calls `assert` by
-default. There are two ways to find these mistakes earlier.
+jspdlog writes such a line as it is. There are three ways to find these mistakes.
 
-**In tests or at start-up**, call `jspdlog::reserved_keys(options)`. It returns the keys that a field must not use in a
+**When a line is written**, set `on_duplicate_key` in the options of the sink. It is empty by default, so you pay for
+the check only if you ask for it. jspdlog calls it with the first repeated key of a line, the logger name and the call
+site. `terminate_on_duplicate_key` prints them and ends the program. In production, count or record the key instead:
+
+```cpp
+jspdlog::json_options options;
+options.on_duplicate_key = jspdlog::terminate_on_duplicate_key;
+
+options.on_duplicate_key = [](const jspdlog::duplicate_key &) { ++repeated_keys; };  // your std::atomic counter
+```
+
+The check compares every key of a line with every earlier one, so it costs more the more fields a line has. Your
+function runs while the sink is locked, so it must not log to that sink. If it throws, the line is dropped and the error
+handler is called.
+
+**In tests**, `testing::stable_options()` sets `terminate_on_duplicate_key`, so a [capture
+logger](#testing-your-logging) ends the program on a repeated key.
+
+**Before you log**, call `jspdlog::reserved_keys(options)`. It returns the keys that a field must not use in a
 sink with these options:
 
 ```cpp
@@ -343,9 +360,12 @@ for (const std::string &key : jspdlog::reserved_keys(options))
 The list does not include the exception key, `error` by default. That key is reserved only in lines that log an
 exception. If you pass fields to exception calls, check `options.exception.key` too.
 
-**On every line, in every build**, define your own `JSPDLOG_ASSERT` that also runs in release builds. Define it the same
-way in every source file, before you include jspdlog. jspdlog then checks every line for repeated keys, and checks
-that your serializers write exactly one value.
+### Your own assert
+
+jspdlog checks its own use through `JSPDLOG_ASSERT`, which calls `assert` by default. It finds a serializer that does
+not write exactly one value, a null pointer as a key and, before C++20, a format string with fewer `{}` than arguments.
+To run these checks in release builds too, define your own macro. Define it the same way in every source file, before
+you include jspdlog.
 
 The inline functions of jspdlog use `JSPDLOG_ASSERT`. So the macro and `NDEBUG` must be the same in every source file of
 a program, also in debug builds without your own macro. Otherwise the program breaks the one definition rule, as it does
@@ -575,6 +595,7 @@ Options belong to a sink, not to a logger. If several loggers share a sink, see
 | `eol`                            | `"\n"`              | the line ending, the same on every platform              |
 | `static_fields`                  | none                | fields written in every line, below                      |
 | `max_line_size`, `truncated_key` | off, `truncated`    | see [Long lines](#long-lines)                            |
+| `on_duplicate_key`               | none                | see [Duplicate keys](#duplicate-keys)                    |
 
 `timestamp` is a `timestamp_options`:
 
@@ -785,8 +806,8 @@ TEST_CASE("checkout logs the order id")
   search it. It throws `std::invalid_argument` when the value is not a string, such as a number or `null`. For a nested
   string, pass it the object that `value_of` returns:
   `string_of(*value_of(sink->last(), "source"), "file") == "main.cpp"`.
-- Debug builds already stop on a repeated key, before a sink sees the line. `duplicate_keys` is for tests that run with
-  `NDEBUG`. To check every line of a debug build, use your own `JSPDLOG_ASSERT`.
+- `stable_options()` also ends the program when a line has a key twice, in every build. For a test that allows such
+  lines, clear `on_duplicate_key` in the options, and find the keys with `duplicate_keys`.
 
 Example: [15_testing.cpp](example/15_testing.cpp).
 
@@ -1392,7 +1413,8 @@ in namespace `jspdlog`.
 | `level_name_table`                                                                                                                   | `jspdlog.h`       | The type of `json_options::level_names`                            | [Configuring the output](#configuring-the-output)   |
 | `presets::ecs`, `gcp`, `datadog`, `otel`                                                                                             | `presets.h`       | Filled `json_options` for common schemas                           | [Schema presets](#schema-presets)                   |
 | `json_formatter`, `install_json_formatter`                                                                                           | `jspdlog.h`       | The formatter of a sink                                            | [Working with spdlog](#working-with-spdlog)         |
-| `reserved_keys`, `JSPDLOG_ASSERT`                                                                                                    | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
+| `JSPDLOG_ASSERT`                                                                                                                     | `jspdlog.h`       | Report misuse your own way                                         | [Your own assert](#your-own-assert)                 |
+| `reserved_keys`, `duplicate_key`, `terminate_on_duplicate_key`                                                                       | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
 | `call_site`, `located_logger`                                                                                                        | `jspdlog.h`       | Log for your caller                                                | [Call sites](#call-sites)                           |
 | `message_t`                                                                                                                          | `jspdlog.h`       | The message parameter of a wrapper that forwards a format string   | [Call sites](#call-sites)                           |
 | `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                                                        | `macros.h`        | Level macros                                                       | [Skipping work](#skipping-work-when-a-level-is-off) |

@@ -162,11 +162,13 @@ keys a line usually has. Inserting a key that already exists replaces its value 
 their first insertion. If a value throws while it is being
 written, a guard removes the half-written field, so the object stays as it was.
 
-**Why the fields of a call are not merged into the line.** `with()` merges once, when the child is created. Checking
-the fields of every call against the bound fields and the reserved keys would cost time on every line. Version 0.8.0
-removed that check, and lines with call fields became 9 to 36 percent faster. So a repeated key is now the caller's
-mistake. Debug builds report it through `JSPDLOG_ASSERT`, using `detail::clashes`. That check compares every key with
-every earlier key, which takes quadratic time. That is why it is off in release builds by default.
+**Why the fields of a call are not merged into the line.** `with()` merges once, when the child is created. Checking the
+fields of every call against the bound fields and the reserved keys would cost time on every line. Version 0.8.0 removed
+that check, and lines with call fields became 9 to 36 percent faster. So a repeated key is now the caller's mistake.
+`json_options::on_duplicate_key` can report it, using `detail::find_duplicate_key`. That check compares every key with
+every earlier key, which takes quadratic time. That is why it is empty by default, and then costs one branch per line.
+It is a function and not a setting to stop or not, so that a program in production can count or record the key. It
+belongs to the options of the sink, because the reserved keys do too.
 
 ## Values
 

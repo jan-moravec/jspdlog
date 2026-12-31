@@ -569,6 +569,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     options.exception.type = TYPE_KEY;
     options.exception.message = MESSAGE_KEY;
     options.exception.cause = CAUSE_KEY;
+    options.on_duplicate_key = fuzz::fail_on_duplicate_key;
     const fuzz::harness h("t", options);
     const jspdlog::json_logger child = h.logger.with(a.f);
     const jspdlog::json_logger grandchild = child.with(c.f);

@@ -40,6 +40,7 @@ add_executable(
     test_formatter.cpp
     test_json_logger.cpp
     test_fields.cpp
+    test_duplicate_keys.cpp
     test_exceptions.cpp
     test_presets.cpp
     presets.cpp
@@ -79,6 +80,18 @@ add_executable(jspdlog_assert_tests test_assert.cpp)
 target_link_libraries(jspdlog_assert_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 jspdlog_set_warnings(jspdlog_assert_tests)
 catch_discover_tests(jspdlog_assert_tests)
+
+# Ends the program, so it is its own executable.
+add_executable(jspdlog_terminate_test terminate_on_duplicate_key.cpp)
+target_link_libraries(jspdlog_terminate_test PRIVATE jspdlog::jspdlog)
+jspdlog_set_warnings(jspdlog_terminate_test)
+add_test(NAME terminate_on_duplicate_key COMMAND jspdlog_terminate_test)
+set_tests_properties(
+    terminate_on_duplicate_key
+    PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "the key \"id\" appears twice in a line of logger \"orders\", logged at shop.cpp:7 \\(pay\\)"
+)
 
 # The error handler tests run under a short timeout: a handler that deadlocks must show up as a failure, not a hang.
 add_executable(jspdlog_error_handler_tests test_error_handler.cpp error_handler.cpp)

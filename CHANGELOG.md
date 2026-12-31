@@ -6,12 +6,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `json_options::on_duplicate_key` is called when a line has a key twice, with the key, the logger name and the call
+  site. It is empty by default. `terminate_on_duplicate_key` prints them and ends the program.
+
 ### Changed
+
+- **Breaking:** debug builds do not stop on a repeated key any more, and `JSPDLOG_ASSERT` does not report one. Set
+  `on_duplicate_key` instead. `testing::stable_options()` sets it to `terminate_on_duplicate_key`, so tests with a
+  capture logger find repeated keys, now in release builds too.
 
 - **Breaking:** a braced list with a single string, such as `info({"user_id"})`, does not compile, in every call form.
   The key used to become the message. Before C++20, a message after the list was dropped in release builds.
+
 - Before C++20, a message that used none of its format arguments, such as `info("user_id", 42)`, ends with a note that
   says so. Release builds used to drop the arguments without a word.
+
 - **Breaking:** `json_logger::wrap` needs a second argument. `wrap(logger, options)` installs a `json_formatter` on
   every sink, and `wrap(logger, {})` one with the default options. `wrap(logger, jspdlog::keep_formatters)` installs
   nothing, as `wrap(logger)` did.

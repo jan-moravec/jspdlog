@@ -315,6 +315,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::uint8_t flags = r.byte();
     const std::uint8_t preset = r.byte();
     jspdlog::json_options options = base_options(preset);
+    options.on_duplicate_key = fuzz::fail_on_duplicate_key;
     const auto eol_choice = static_cast<std::uint8_t>(r.byte() % 3U);
     const std::string name = r.string(16);
 
