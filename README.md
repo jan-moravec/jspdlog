@@ -248,6 +248,7 @@ logger.log(jspdlog::level::warn, "disk {}% full", pct);
   example `info(fmt::to_string(buf))`.
 - The message is always a JSON string. A single argument that is not a string, such as `info(42)`, does not compile. To
   keep the type of a value, put it in a field, as in `info({"value", 42})`.
+- A braced list needs a value for each key. `info({"user_id"})` does not compile, with or without a message after it.
 - Each form can also take an [exception](#exceptions) as its first argument.
 
 Example: [01_console.cpp](example/01_console.cpp).

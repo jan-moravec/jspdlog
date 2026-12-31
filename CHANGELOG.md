@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a braced list with a single string, such as `info({"user_id"})`, does not compile, in every call form.
+  The key used to become the message. Before C++20, a message after the list was dropped in release builds.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

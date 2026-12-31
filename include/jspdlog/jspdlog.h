@@ -4503,6 +4503,16 @@ template <typename E>
 using if_exception = std::enable_if_t<is_exception_arg_v<E>, int>;
 
 /**
+ * @brief Enables an overload for a braced list that holds a single string, such as {"user_id"}.
+ *
+ * It is a key without a value. Without a deleted overload for it, the list would convert to a message, so the key would
+ * be logged as the message, and a message after the list would be taken for a format argument. An array parameter
+ * deduces the number of elements from the list, and a string literal passed without braces has elements of type char.
+ */
+template <typename T, std::size_t N>
+using if_lone_string = std::enable_if_t<N == 1 && std::is_convertible_v<const T &, std::string_view>, int>;
+
+/**
  * @brief Whether a single argument is neither a string, a format string nor a fields object, so it cannot be a message.
  *
  * A fields object is excluded because a call form with fields converts it to the per-call parameter, and a template
@@ -4975,7 +4985,8 @@ inline const call_fields &empty_call_fields() noexcept
  * - an exception and a message
  * - an exception, fields and a message
  *
- * A single argument of another type is deleted. json_logger describes what they write.
+ * A single argument of another type is deleted, and so is a braced list with a single string, which is a key without a
+ * value. json_logger describes what they write.
  *
  * Derived provides dispatch_, which takes the level, the exception_ref, the fields, the call site and a function that
  * appends the message, and decides whether anything is written.
@@ -5035,6 +5046,14 @@ public:
     template <typename T, std::enable_if_t<is_rejected_message_v<T>, int> = 0>
     void log(level lvl, const T &) const = delete;
 
+    /** @brief Rejects a braced list with one string, which is a key without a value. */
+    template <typename T, std::size_t N, if_lone_string<T, N> = 0, typename... Rest>
+    void log(level lvl, const T (&)[N], Rest &&...) const = delete;
+
+    /** @brief Rejects an exception with such a braced list. */
+    template <typename E, typename T, std::size_t N, if_exception<E> = 0, if_lone_string<T, N> = 0, typename... Rest>
+    void log(level lvl, const E &, const T (&)[N], Rest &&...) const = delete;
+
 // Defines the call forms for one level. Undefined right after use.
 #define JSPDLOG_DETAIL_LEVEL_FUNCTIONS(name, lvl)                                                                      \
     template <typename... Args>                                                                                        \
@@ -5067,7 +5086,11 @@ public:
         log_message_(lvl, make_exception_ref(ex), f, m, std::forward<Args>(args)...);                                  \
     }                                                                                                                  \
     template <typename T, std::enable_if_t<is_rejected_message_v<T>, int> = 0>                                         \
-    void name(const T &) const = delete;
+    void name(const T &) const = delete;                                                                               \
+    template <typename T, std::size_t N, if_lone_string<T, N> = 0, typename... Rest>                                   \
+    void name(const T(&)[N], Rest &&...) const = delete;                                                               \
+    template <typename E, typename T, std::size_t N, if_exception<E> = 0, if_lone_string<T, N> = 0, typename... Rest>  \
+    void name(const E &, const T(&)[N], Rest &&...) const = delete;
 
     JSPDLOG_DETAIL_LEVEL_FUNCTIONS(trace, level::trace)
     JSPDLOG_DETAIL_LEVEL_FUNCTIONS(debug, level::debug)
@@ -5184,9 +5207,10 @@ private:
  * its values are serialized and its lazy values run.
  *
  * The message is always a JSON string, and a single argument that is not a string is rejected at compile time. Put
- * values that should keep their type in fields. With arguments, a string literal is a format string checked at compile
- * time. Without them, a literal, std::string, std::string_view, C string or char array is written as it is. Convert
- * other string types first.
+ * values that should keep their type in fields. A braced list with a single string, such as {"user_id"}, is a key
+ * without a value and is rejected too. With arguments, a string literal is a format string checked at compile time.
+ * Without them, a literal, std::string, std::string_view, C string or char array is written as it is. Convert other
+ * string types first.
  *
  * Every call records its file, line and function, and the formatter writes them when source.enabled is set in the
  * json_options. The function is the short name the compiler gives, which differs between compilers. A function that

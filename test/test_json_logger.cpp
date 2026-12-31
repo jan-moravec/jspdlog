@@ -97,6 +97,70 @@ TEST_CASE("json_logger: a literal without arguments is the message as it is", "[
     CHECK(errors.empty());
 }
 
+// Whether a call compiles. The logger is a template parameter, so a call of a deleted overload is only a false.
+#define JSPDLOG_TEST_ACCEPTS(name, ...)                                                                                \
+    template <typename Logger, typename = void>                                                                        \
+    inline constexpr bool name = false;                                                                                \
+    template <typename Logger>                                                                                         \
+    inline constexpr bool name<Logger, std::void_t<decltype(std::declval<const Logger &>().__VA_ARGS__)>> = true
+
+namespace
+{
+JSPDLOG_TEST_ACCEPTS(accepts_pair_v, info({"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_pair_v, error(std::declval<const std::runtime_error &>(), {"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_log_pair_v, log(jspdlog::level::info, {"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_v, info({"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_std_string_v, info({std::declval<const std::string &>()}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_message_v, info({"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_single_format_v, info({"k"}, "m {}", 1));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_single_v, error(std::declval<const std::runtime_error &>(), {"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_single_message_v, error(std::declval<const std::runtime_error &>(), {"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_log_single_v, log(jspdlog::level::info, {"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_log_single_message_v, log(jspdlog::level::info, {"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(
+    accepts_log_exception_single_v, log(jspdlog::level::err, std::declval<const std::runtime_error &>(), {"k"}, "m")
+);
+
+template <typename Logger>
+constexpr bool rejects_every_single_string()
+{
+    return !accepts_single_v<Logger> && !accepts_single_std_string_v<Logger> && !accepts_single_message_v<Logger> &&
+           !accepts_single_format_v<Logger> && !accepts_exception_single_v<Logger> &&
+           !accepts_exception_single_message_v<Logger> && !accepts_log_single_v<Logger> &&
+           !accepts_log_single_message_v<Logger> && !accepts_log_exception_single_v<Logger>;
+}
+} // namespace
+
+TEST_CASE("json_logger: a braced list with a single string is rejected in every call form", "[json_logger]")
+{
+    // The same check accepts the forms with a value, so it does not fail for another reason.
+    STATIC_CHECK(accepts_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(accepts_exception_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(accepts_log_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(rejects_every_single_string<jspdlog::json_logger>());
+    STATIC_CHECK(rejects_every_single_string<jspdlog::located_logger>());
+}
+
+TEST_CASE("json_logger: the calls next to a rejected single string still work", "[json_logger]")
+{
+    const fixture f;
+    const std::string head = R"({"logger":"t","level":"info")";
+    f.logger.info("");
+    CHECK(f.last() == head + R"(,"message":""})");
+    f.logger.info({});
+    CHECK(f.last() == head + "}");
+    f.logger.info({}, "m");
+    CHECK(f.last() == head + R"(,"message":"m"})");
+    f.logger.info({"k", "v"});
+    CHECK(f.last() == head + R"(,"k":"v"})");
+    const std::string text = "k";
+    f.logger.info({text, text}, "m {}", 1);
+    CHECK(f.last() == head + R"(,"k":"k","message":"m 1"})");
+    const jspdlog::fields object{"k", 1};
+    f.logger.info({object}, "m");
+    CHECK(f.last() == head + R"(,"k":1,"message":"m"})");
+}
+
 TEST_CASE("json_logger: a writable char buffer is a runtime string", "[json_logger]")
 {
     const fixture f;

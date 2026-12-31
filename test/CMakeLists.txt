@@ -182,6 +182,10 @@ set(JSPDLOG_COMPILE_FAIL_EXPECT_lazy_returns_callable "jspdlog: a lazy value mus
 set(JSPDLOG_COMPILE_FAIL_EXPECT_nlohmann_without_header "jspdlog: include <jspdlog/nlohmann\\.h>")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_argument "format_string_has_fewer_fields_than_arguments")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_second_argument "format_string_has_fewer_fields_than_arguments")
+# The word that GCC, Clang and MSVC all use for a call of a deleted function. An ambiguous call must not pass.
+set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string_with_message "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_exception_single_string "deleted")
 # Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
 set(JSPDLOG_COMPILE_FAIL_EXPECT_no_exceptions "jspdlog needs C\\+\\+ exceptions")
 
@@ -192,6 +196,9 @@ foreach(
     message_from_int_pair
     info_vector
     odd_fields
+    single_string
+    single_string_with_message
+    exception_single_string
     fields_int
     value_pointer
     value_wchar
