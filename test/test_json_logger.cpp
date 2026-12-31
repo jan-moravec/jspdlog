@@ -97,6 +97,91 @@ TEST_CASE("json_logger: a literal without arguments is the message as it is", "[
     CHECK(errors.empty());
 }
 
+// Whether a call compiles. The logger is a template parameter, so a call of a deleted overload is only a false.
+#define JSPDLOG_TEST_ACCEPTS(name, ...)                                                                                \
+    template <typename Logger, typename = void>                                                                        \
+    inline constexpr bool name = false;                                                                                \
+    template <typename Logger>                                                                                         \
+    inline constexpr bool name<Logger, std::void_t<decltype(std::declval<const Logger &>().__VA_ARGS__)>> = true
+
+namespace
+{
+JSPDLOG_TEST_ACCEPTS(accepts_pair_v, info({"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_pair_v, error(std::declval<const std::runtime_error &>(), {"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_log_pair_v, log(jspdlog::level::info, {"k", "v"}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_v, info({"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_std_string_v, info({std::declval<const std::string &>()}));
+JSPDLOG_TEST_ACCEPTS(accepts_single_message_v, info({"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_single_format_v, info({"k"}, "m {}", 1));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_single_v, error(std::declval<const std::runtime_error &>(), {"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_exception_single_message_v, error(std::declval<const std::runtime_error &>(), {"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_log_single_v, log(jspdlog::level::info, {"k"}));
+JSPDLOG_TEST_ACCEPTS(accepts_log_single_message_v, log(jspdlog::level::info, {"k"}, "m"));
+JSPDLOG_TEST_ACCEPTS(
+    accepts_log_exception_single_v, log(jspdlog::level::err, std::declval<const std::runtime_error &>(), {"k"}, "m")
+);
+// The inner braces must not make a message of the string either, as an initializer of fmt::runtime's type would.
+JSPDLOG_TEST_ACCEPTS(accepts_nested_pair_v, info({{"k", "v"}}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_v, info({{"k"}}));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_message_v, info({{"k"}}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_format_v, info({{"k"}}, "m {}", 1));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_exception_v, error(std::declval<const std::runtime_error &>(), {{"k"}}));
+JSPDLOG_TEST_ACCEPTS(
+    accepts_nested_exception_message_v, error(std::declval<const std::runtime_error &>(), {{"k"}}, "m")
+);
+JSPDLOG_TEST_ACCEPTS(accepts_nested_log_v, log(jspdlog::level::info, {{"k"}}, "m"));
+
+template <typename Logger>
+constexpr bool rejects_every_nested_single_string()
+{
+    return !accepts_nested_v<Logger> && !accepts_nested_message_v<Logger> && !accepts_nested_format_v<Logger> &&
+           !accepts_nested_exception_v<Logger> && !accepts_nested_exception_message_v<Logger> &&
+           !accepts_nested_log_v<Logger>;
+}
+
+template <typename Logger>
+constexpr bool rejects_every_single_string()
+{
+    return !accepts_single_v<Logger> && !accepts_single_std_string_v<Logger> && !accepts_single_message_v<Logger> &&
+           !accepts_single_format_v<Logger> && !accepts_exception_single_v<Logger> &&
+           !accepts_exception_single_message_v<Logger> && !accepts_log_single_v<Logger> &&
+           !accepts_log_single_message_v<Logger> && !accepts_log_exception_single_v<Logger>;
+}
+} // namespace
+
+TEST_CASE("json_logger: a braced list with a single string is rejected in every call form", "[json_logger]")
+{
+    // The same check accepts the forms with a value, so it does not fail for another reason.
+    STATIC_CHECK(accepts_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(accepts_exception_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(accepts_log_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(rejects_every_single_string<jspdlog::json_logger>());
+    STATIC_CHECK(rejects_every_single_string<jspdlog::located_logger>());
+    STATIC_CHECK(accepts_nested_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(rejects_every_nested_single_string<jspdlog::json_logger>());
+    STATIC_CHECK(rejects_every_nested_single_string<jspdlog::located_logger>());
+}
+
+TEST_CASE("json_logger: the calls next to a rejected single string still work", "[json_logger]")
+{
+    const fixture f;
+    const std::string head = R"({"logger":"t","level":"info")";
+    f.logger.info("");
+    CHECK(f.last() == head + R"(,"message":""})");
+    f.logger.info({});
+    CHECK(f.last() == head + "}");
+    f.logger.info({}, "m");
+    CHECK(f.last() == head + R"(,"message":"m"})");
+    f.logger.info({"k", "v"});
+    CHECK(f.last() == head + R"(,"k":"v"})");
+    const std::string text = "k";
+    f.logger.info({text, text}, "m {}", 1);
+    CHECK(f.last() == head + R"(,"k":"k","message":"m 1"})");
+    const jspdlog::fields object{"k", 1};
+    f.logger.info({object}, "m");
+    CHECK(f.last() == head + R"(,"k":1,"message":"m"})");
+}
+
 TEST_CASE("json_logger: a writable char buffer is a runtime string", "[json_logger]")
 {
     const fixture f;
@@ -455,18 +540,42 @@ TEST_CASE("json_logger: construction", "[json_logger]")
         auto raw = std::make_shared<spdlog::logger>("raw", sink);
         raw->set_pattern("%v");
         jspdlog::install_json_formatter(*raw, test_support::deterministic_options());
-        const auto logger = jspdlog::json_logger::wrap(raw);
+        const auto logger = jspdlog::json_logger::wrap(raw, jspdlog::keep_formatters);
         logger.info("adopted");
         CHECK(sink->last() == R"({"logger":"raw","level":"info","message":"adopted"})");
         CHECK(logger.spdlog_logger() == raw);
     }
-    SECTION("wrap rejects null")
+    SECTION("wrap with options installs a formatter on every sink")
     {
-        CHECK_THROWS_AS(jspdlog::json_logger::wrap(nullptr), std::invalid_argument);
+        const auto s1 = std::make_shared<test_support::capture_sink>();
+        const auto s2 = std::make_shared<test_support::capture_sink>();
+        const auto raw = std::make_shared<spdlog::logger>("raw", spdlog::sinks_init_list{s1, s2});
+        raw->set_pattern("%v");
+        const auto logger = jspdlog::json_logger::wrap(raw, test_support::deterministic_options());
+        logger.info({"k", 1}, "x");
+        CHECK(s1->last() == R"({"logger":"raw","level":"info","k":1,"message":"x"})");
+        CHECK(s2->last() == s1->last());
+        CHECK(logger.spdlog_logger() == raw);
+
+        // An empty braced list means the default options, which write a timestamp.
+        jspdlog::json_logger::wrap(raw, {}).info({"k", 1}, "x");
+        CHECK(s1->last().find(R"({"timestamp":")") == 0);
+        CHECK(s1->last().find(R"("k":1,"message":"x"})") != std::string::npos);
+    }
+    SECTION("wrap rejects null and invalid options, and then leaves the formatters alone")
+    {
+        CHECK_THROWS_AS(jspdlog::json_logger::wrap(nullptr, jspdlog::keep_formatters), std::invalid_argument);
+        CHECK_THROWS_AS(jspdlog::json_logger::wrap(nullptr, {}), std::invalid_argument);
+        const fixture f;
+        auto invalid = test_support::deterministic_options();
+        invalid.level_key = invalid.logger_key;
+        CHECK_THROWS_AS(jspdlog::json_logger::wrap(f.logger.spdlog_logger(), invalid), std::invalid_argument);
+        f.logger.info({"k", 1}, "x");
+        CHECK(f.last() == R"({"logger":"t","level":"info","k":1,"message":"x"})");
     }
 }
 
-TEST_CASE("json_logger: wrap keeps the formatters of the sinks", "[json_logger]")
+TEST_CASE("json_logger: wrap with keep_formatters keeps the formatters of the sinks", "[json_logger]")
 {
     auto ecs = jspdlog::presets::ecs();
     ecs.timestamp.key = std::nullopt;
@@ -481,7 +590,7 @@ TEST_CASE("json_logger: wrap keeps the formatters of the sinks", "[json_logger]"
     jspdlog::install_json_formatter(*second, datadog);
 
     const auto raw = std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{first, second});
-    const auto db = jspdlog::json_logger::wrap(raw);
+    const auto db = jspdlog::json_logger::wrap(raw, jspdlog::keep_formatters);
     CHECK(db.spdlog_logger() == raw);
     CHECK(db.context().empty());
     // Each sink writes its own schema, exceptions included.
@@ -496,8 +605,9 @@ TEST_CASE("json_logger: wrap keeps the formatters of the sinks", "[json_logger]"
     );
 
     // A second logger on the same sinks changes nothing about them.
-    const auto http =
-        jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{first, second}));
+    const auto http = jspdlog::json_logger::wrap(
+        std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{first, second}), jspdlog::keep_formatters
+    );
     http.with({"a", 1}).info("y");
     CHECK(first->last() == R"({"log.logger":"http","log.level":"info","a":1,"message":"y"})");
     CHECK(second->last() == R"({"logger.name":"http","status":"info","a":1,"message":"y"})");
@@ -507,7 +617,8 @@ TEST_CASE("json_logger: wrap on a sink without a json_formatter shows the payloa
 {
     const auto sink = std::make_shared<test_support::capture_sink>();
     sink->set_pattern("%v");
-    const auto logger = jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("t", sink));
+    const auto logger =
+        jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("t", sink), jspdlog::keep_formatters);
     logger.info({"k", 1}, "x");
     const auto &token = jspdlog::detail::process_token();
     // The version byte, then the sizes of the fields and of the exception section.

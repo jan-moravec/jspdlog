@@ -159,11 +159,10 @@
 /**
  * @brief Called with a condition that must hold and a message.
  *
- * Debug builds use it to find misuse of json_writer, and field keys that appear twice in a line or clash with the keys
- * of the line. A json_formatter checks the keys when it writes the line. Define it before including jspdlog to use your
- * own handler, for example one that logs. With NDEBUG, the default expands to nothing and the condition is not
- * evaluated. A definition that evaluates its condition in every build compares every field of a line with every earlier
- * one, for each line and sink.
+ * Debug builds use it to find misuse of json_writer, a null pointer as a field key, and before C++20 a format string
+ * with fewer replacement fields than arguments. Define it before including jspdlog to use your own handler, for example
+ * one that logs. With NDEBUG, the default expands to nothing and the condition is not evaluated. Keys that a line has
+ * twice are not found here but through json_options::on_duplicate_key.
  *
  * Inline functions of the header use it, so as with assert, the macro and NDEBUG must be the same in every translation
  * unit of a program. Otherwise the program breaks the one definition rule.
@@ -191,6 +190,16 @@
 #define JSPDLOG_DETAIL_COLD __declspec(noinline)
 #else
 #define JSPDLOG_DETAIL_COLD
+#endif
+
+// Marks a constructor parameter that the object refers to, so that Clang warns about an object that outlives it.
+#ifdef __clang__
+#if __has_cpp_attribute(clang::lifetimebound)
+#define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
+#endif
+#endif
+#ifndef JSPDLOG_DETAIL_LIFETIMEBOUND
+#define JSPDLOG_DETAIL_LIFETIMEBOUND
 #endif
 
 #ifdef __cpp_consteval
@@ -1428,16 +1437,16 @@ inline parsed_payload parse_payload(std::string_view p, const payload_token &tok
 }
 
 /**
- * @brief Whether a top-level key of the fields appears twice, is one of the reserved keys, or is the exception key.
+ * @brief Returns the first top-level key of the fields that appears twice, is one of the reserved keys, or is the
+ * exception key. It is empty when there is none.
  *
- * The exception key is the error key for a line with the exception of an exception call, and empty otherwise. The keys
- * are quoted like those of the text.
- *
- * Its only caller is JSPDLOG_ASSERT, which with the default definition evaluates it in debug builds only. It compares
- * every key with every earlier one, which is quadratic in the number of fields.
+ * The exception key is the error key for a line with the exception of an exception call, and empty otherwise. All keys
+ * are quoted like those of the text, also the result. It compares every key with every earlier one, which is quadratic
+ * in the number of fields.
  */
-inline bool
-clashes(std::string_view fields, const std::vector<std::string> &reserved, std::string_view exception_key) noexcept
+inline std::string_view find_duplicate_key(
+    std::string_view fields, const std::vector<std::string> &reserved, std::string_view exception_key
+) noexcept
 {
     std::string_view rest = fields;
     field_entry entry;
@@ -1445,7 +1454,7 @@ clashes(std::string_view fields, const std::vector<std::string> &reserved, std::
     {
         if (entry.key == exception_key || std::find(reserved.begin(), reserved.end(), entry.key) != reserved.end())
         {
-            return true;
+            return entry.key;
         }
         std::string_view earlier = fields.substr(0, static_cast<std::size_t>(entry.text.data() - fields.data()));
         field_entry other;
@@ -1453,11 +1462,11 @@ clashes(std::string_view fields, const std::vector<std::string> &reserved, std::
         {
             if (other.key == entry.key)
             {
-                return true;
+                return entry.key;
             }
         }
     }
-    return false;
+    return {};
 }
 
 /** @brief Throws std::length_error when a part of this size does not fit the 4 GiB of the payload protocol. */
@@ -2062,15 +2071,15 @@ private:
 };
 
 /**
- * @brief Typed key/value fields for a log line, serialized when they are inserted.
+ * @brief Typed key/value fields for a log line, serialized when they are set.
  *
  * Pass them per call, usually as a braced list such as {"user_id", 42, "ok", true}, or bind them to a child logger with
  * json_logger::with. Values keep their JSON type, so numbers and booleans stay filterable as such. Fields keep the
- * order in which their keys were first inserted. Inserting a key that exists replaces its value and keeps its position,
- * and when two sets are merged the right-hand side wins.
+ * order in which their keys were first set. Setting a key that exists replaces its value and keeps its position, and
+ * update and operator+ do the same for every field of the right-hand side.
  *
  * A key is written exactly as it is given. So it must be valid UTF-8, with no quote, backslash or control character,
- * and the constructor and insert throw std::invalid_argument for any other key. Names that come from data belong in a
+ * and the constructor and set throw std::invalid_argument for any other key. Names that come from data belong in a
  * map value, whose keys are escaped. A braced list passed to a logging call escapes such a key instead.
  *
  * Fields are meant to be small. A lookup scans the keys, which is faster than a map for the handful of keys a log line
@@ -2080,12 +2089,12 @@ private:
  * A field with a reserved key of the sink writes that key twice in the line. Examples are the message key, and the
  * error key in a line with the exception of an exception call. A call field whose key is already bound, or that a
  * braced list repeats, does the same. Avoiding that is up to the caller. reserved_keys lists the reserved keys, and
- * debug builds report every duplicate key through JSPDLOG_ASSERT when a line is written.
+ * json_options::on_duplicate_key finds duplicate keys when a line is written.
  */
 class fields
 {
 public:
-    /** @brief Creates an empty set. Add fields with insert or merge. */
+    /** @brief Creates an empty set. Add fields with set or update. */
     fields() = default;
 
     /**
@@ -2103,37 +2112,38 @@ public:
     }
 
     /**
-     * @brief Inserts any value that has a JSON form, as json_writer lists them.
+     * @brief Sets a key to any value that has a JSON form, as json_writer lists them. A key that exists gets the new
+     * value at its old position.
      *
-     * The key is copied at once, so it can be a temporary. An existing key gets the new value at its old position. A
-     * type without a JSON form, a wide character and a pointer other than a C string are rejected at compile time. Give
-     * your own types a JSON form with jspdlog_serialize or a specialization of serializer.
+     * The key is copied at once, so it can be a temporary. A type without a JSON form, a wide character and a pointer
+     * other than a C string are rejected at compile time. Give your own types a JSON form with jspdlog_serialize or a
+     * specialization of serializer.
      *
      * Throws std::invalid_argument for a key that escaping would change, as the class describes, and std::length_error
      * if the fields would exceed 4 GiB. The fields are then unchanged.
      */
     template <typename T>
-    void insert(std::string_view key, const T &value)
+    void set(std::string_view key, const T &value)
     {
         detail::require_plain_field_key(key);
         put_value_(key, value);
     }
 
     /**
-     * @brief Inserts under a char array key. The key ends at its first null character or at the end of the array, so a
+     * @brief Sets a char array key. The key ends at its first null character or at the end of the array, so a
      * buffer without a null character is not read past its end.
      */
     template <std::size_t N, typename T>
-    void insert(const char (&key)[N], const T &value)
+    void set(const char (&key)[N], const T &value)
     {
-        insert(detail::char_array_view(key), value);
+        set(detail::char_array_view(key), value);
     }
 
     /**
-     * @brief Adds every field of other. Where both have a key, the value from other wins and the key keeps its
+     * @brief Sets every field of other. Where both have a key, the value from other wins and the key keeps its
      * position.
      */
-    void merge(const fields &other)
+    void update(const fields &other)
     {
         if (&other == this)
         {
@@ -2146,10 +2156,10 @@ public:
         }
     }
 
-    /** @brief Returns the merge of both sets. Where both have a key, the value from rhs wins. */
+    /** @brief Returns lhs updated with rhs. Where both have a key, the value from rhs wins. */
     friend fields operator+(fields lhs, const fields &rhs)
     {
-        lhs.merge(rhs);
+        lhs.update(rhs);
         return lhs;
     }
 
@@ -2157,7 +2167,7 @@ public:
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     /** @brief The number of distinct keys. */
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
-    /** @brief Whether a key is present. A key that insert would reject is never present. */
+    /** @brief Whether a key is present. A key that set would reject is never present. */
     [[nodiscard]] bool contains(std::string_view key) const noexcept { return index_of_(key) != entries_.size(); }
     /** @brief Whether a char array key is present. It ends at its first null character or at its end. */
     template <std::size_t N>
@@ -3468,6 +3478,139 @@ struct exception_options
     std::string category = "category";
 };
 
+namespace detail
+{
+
+/**
+ * @brief The first parameter of the call_site constructor. Its constructor is explicit, so no string converts to a
+ * call_site, which would make a braced list of two strings ambiguous between fields and a message.
+ */
+struct site_tag
+{
+    /** @brief The only constructor. */
+    explicit site_tag() = default;
+};
+
+/** @brief The line number of an spdlog::source_loc or a std::source_location, whose types differ, as an int. */
+template <typename Line>
+constexpr int to_line(Line line) noexcept
+{
+    return static_cast<int>(line);
+}
+
+} // namespace detail
+
+/**
+ * @brief The place of a logging call, which is its file, line and function.
+ *
+ * A default-constructed call_site records where it is constructed, so a function that logs for its caller takes one as
+ * a defaulted parameter and passes it on with json_logger::at:
+ *
+ * @code
+ * void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call_site where = {})
+ * {
+ *     log.at(where).info({"what", what}, "audit"); // the line of audit's caller
+ * }
+ * @endcode
+ *
+ * The file and function are pointers, not copies. They must outlive the logging call, which string literals and the
+ * compiler's names do. With an async logger they must live as long as the queued line, because spdlog does not copy
+ * them into it.
+ */
+class call_site
+{
+public:
+    // The builtins are default arguments of a constructor that is not a template. GCC evaluates a builtin in the
+    // default argument of a function template where the template is written instead of where it is called, which a
+    // constructor default argument avoids.
+    /** @brief Records the place where it is constructed. Leave every argument at its default. */
+    // Implicit on purpose, so that a parameter declared as call_site where = {} works.
+    // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
+    constexpr call_site(
+        detail::site_tag /*tag*/ = detail::site_tag{},
+        const char *file = __builtin_FILE(),
+        int line = __builtin_LINE(),
+        const char *function = __builtin_FUNCTION()
+    ) noexcept
+        : file_(file), line_(line), function_(function)
+    {
+    }
+
+    /**
+     * @brief A call site given explicitly, for example by another logging framework. A null file or a line of 0 or less
+     * means no call site, and a json_formatter leaves it out of the line. A null function is written as an empty
+     * string.
+     */
+    [[nodiscard]] static constexpr call_site of(const char *file, int line, const char *function) noexcept
+    {
+        return {detail::site_tag{}, file, line, function};
+    }
+
+    /** @brief The call site of an spdlog::source_loc. */
+    [[nodiscard]] static call_site of(const spdlog::source_loc &loc) noexcept
+    {
+        return of(loc.filename, detail::to_line(loc.line), loc.funcname);
+    }
+
+#ifdef __cpp_lib_source_location
+    /** @brief The call site of a std::source_location, from C++20 on. */
+    [[nodiscard]] static call_site of(const std::source_location &loc) noexcept
+    {
+        return of(loc.file_name(), detail::to_line(loc.line()), loc.function_name());
+    }
+#endif
+
+    /** @brief The source file, as the compiler spells it. */
+    [[nodiscard]] constexpr const char *file() const noexcept { return file_; }
+    /** @brief The line of the call. */
+    [[nodiscard]] constexpr int line() const noexcept { return line_; }
+    /** @brief The name of the calling function, which depends on the compiler or on where the call site came from. */
+    [[nodiscard]] constexpr const char *function() const noexcept { return function_; }
+
+private:
+    /** @brief The source file. */
+    const char *file_;
+    /** @brief The line of the call. */
+    int line_;
+    /** @brief The name of the calling function. */
+    const char *function_;
+};
+
+/**
+ * @brief A key that a line has twice, as json_options::on_duplicate_key gets it. The views are valid during the call
+ * only.
+ */
+struct duplicate_key
+{
+    /** @brief The key as the line has it, without quotes. A character that JSON escapes is still escaped. */
+    std::string_view key;
+    /** @brief The name of the logger that wrote the line. */
+    std::string_view logger;
+    /**
+     * @brief The place of the logging call.
+     *
+     * For a line without one, such as an error report, the file and the function are empty and the line is 0. Neither
+     * is ever null, so a function can make strings of them.
+     */
+    call_site where;
+};
+
+/**
+ * @brief A json_options::on_duplicate_key that prints the key, the logger and the call site to stderr, and then calls
+ * std::terminate. testing::stable_options uses it.
+ */
+[[noreturn]] inline void terminate_on_duplicate_key(const duplicate_key &found) noexcept
+{
+    const auto text = [](const char *s) { return std::string_view{s != nullptr ? s : ""}; };
+    std::string report = "jspdlog: the key \"";
+    report.append(found.key).append("\" appears twice in a line of logger \"").append(found.logger);
+    report.append("\", logged at ").append(text(found.where.file())).append(":");
+    report.append(std::to_string(found.where.line())).append(" (").append(text(found.where.function())).append(")\n");
+    static_cast<void>(std::fputs(report.c_str(), stderr));
+    static_cast<void>(std::fflush(stderr));
+    std::terminate();
+}
+
 /**
  * @brief Settings of a sink's output. The json_formatter of the sink applies them, and checks the keys for duplicates
  * when it is created.
@@ -3545,7 +3688,7 @@ struct json_options
      * Use them for what belongs to the deployment and not to a request, such as ecs.version, service.name or host.name.
      * Their keys are reserved keys, so a field of a line must not repeat one. None of them may be a header, source,
      * message or error key, or the truncated key when max_line_size is set. Like every key of a fields object, a key
-     * that escaping would change throws at once when it is inserted.
+     * that escaping would change throws at once when it is set.
      *
      * @code
      * auto options = jspdlog::presets::ecs(); // from jspdlog/presets.h
@@ -3553,6 +3696,22 @@ struct json_options
      * @endcode
      */
     fields static_fields;
+
+    /**
+     * @brief Called when a json_logger writes a line that has a key twice. It is empty by default, and then no line is
+     * checked.
+     *
+     * That is a field that repeats another field of the line or one of the reserved_keys, or that uses the error key in
+     * a line with the exception of an exception call. It is called once per line and sink, with the first such key, and
+     * the line is then written with the key twice. Use terminate_on_duplicate_key to stop the program, or a function
+     * that counts or records the key.
+     *
+     * The check compares every key with every earlier one, so its time grows with the square of the number of fields.
+     * The function runs while the sink is locked, on the worker thread of an async logger. So it must not log to that
+     * sink. If it throws, that sink drops the line, and the error handler of the logger gets the exception. If an
+     * spdlog v2 async_sink writes to the sink, its own handler gets it instead. Each sink of a logger has a copy of it.
+     */
+    std::function<void(const duplicate_key &)> on_duplicate_key;
 };
 
 /** @brief Implementation details. Not part of the public API. */
@@ -3665,8 +3824,8 @@ inline void validate(const json_options &o)
  * key, or its three keys when source.flat is set too, the keys of the static fields, the truncated key when
  * max_line_size is set, and the message key. It does not validate the options, which a json_formatter does.
  *
- * A field with one of these keys writes the key twice. Avoiding that is up to the caller. Release builds write the line
- * as it is, and debug builds report it through JSPDLOG_ASSERT. The error key is not in the list, because a field may
+ * A field with one of these keys writes the key twice. Avoiding that is up to the caller. The line is written as it is,
+ * and json_options::on_duplicate_key can report it. The error key is not in the list, because a field may
  * use it in a line without the exception of an exception call. In a line with one, it is reserved too, so also check
  * options.exception.key for fields that go into such lines.
  *
@@ -3724,8 +3883,8 @@ inline void validate(const json_options &o)
  * whole into the message field. Raw JSON and custom serializers must supply valid values. A line longer than
  * max_line_size is written in short form, as json_options::max_line_size describes.
  *
- * Debug builds check through JSPDLOG_ASSERT that no key appears twice in a line. So no field may repeat another field,
- * one of the reserved_keys of these options, or the error key in a line with the exception of an exception call.
+ * No field should repeat another field, one of the reserved_keys of these options, or the error key in a line with the
+ * exception of an exception call. With json_options::on_duplicate_key set, every line is checked for that.
  *
  * Like spdlog's own formatters, it keeps a timestamp cache and is called under the sink's mutex, so give each sink its
  * own instance. Install it with install_json_formatter, or call format from a callback sink.
@@ -3841,15 +4000,10 @@ public:
         );
         if (parsed.ours)
         {
-            JSPDLOG_ASSERT(
-                !detail::clashes(
-                    parsed.fields,
-                    reserved_,
-                    parsed.exception.empty() ? std::string_view{}
-                                             : std::string_view{error_key_.data(), error_key_.size() - 1}
-                ),
-                "jspdlog: a key appears twice in the line"
-            );
+            if (opts_.on_duplicate_key)
+            {
+                report_duplicate_key_(msg, parsed);
+            }
             append_fields(parsed.fields);
             if (!parsed.exception.empty())
             {
@@ -3891,6 +4045,24 @@ public:
 private:
     friend class json_logger;
 
+    /** @brief Calls on_duplicate_key if a key appears twice in the line. */
+    JSPDLOG_DETAIL_COLD void
+    report_duplicate_key_(const spdlog::details::log_msg &msg, const detail::parsed_payload &parsed) const
+    {
+        const std::string_view exception_key =
+            parsed.exception.empty() ? std::string_view{} : std::string_view{error_key_.data(), error_key_.size() - 1};
+        const std::string_view key = detail::find_duplicate_key(parsed.fields, reserved_, exception_key);
+        if (!key.empty())
+        {
+            const call_site where = call_site::of(msg.source);
+            const bool known = where.file() != nullptr && where.line() > 0;
+            const bool named = known && where.function() != nullptr;
+            const call_site shown =
+                call_site::of(known ? where.file() : "", known ? where.line() : 0, named ? where.function() : "");
+            opts_.on_duplicate_key({key.substr(1, key.size() - 2), detail::view(msg.logger_name), shown});
+        }
+    }
+
     /** @brief Copies the prepared keys and tables, for clone, which saves validating and quoting them again. */
     json_formatter(const json_formatter &) = default;
 
@@ -3920,9 +4092,12 @@ private:
         error_code_key_ = quote_key_(opts_.exception.code);
         error_category_key_ = quote_key_(opts_.exception.category);
         truncated_key_ = quote_key_(opts_.truncated_key);
-        for (const std::string &key : reserved_keys(opts_))
+        if (opts_.on_duplicate_key)
         {
-            reserved_.push_back('"' + key + '"');
+            for (const std::string &key : reserved_keys(opts_))
+            {
+                reserved_.push_back('"' + key + '"');
+            }
         }
         const std::string level_key = prepare(opts_.level_key);
         const std::string severity_key = prepare(opts_.severity_key);
@@ -4235,8 +4410,8 @@ private:
     /** @brief The truncated key, quoted and followed by a colon. */
     std::string truncated_key_;
     /**
-     * @brief The keys of reserved_keys in quotes, which debug builds look for in the fields of a line. Stored in every
-     * build, so the layout does not depend on NDEBUG.
+     * @brief The keys of reserved_keys in quotes, which report_duplicate_key_ looks for in the fields of a line. Empty
+     * without json_options::on_duplicate_key.
      */
     std::vector<std::string> reserved_;
     /** @brief The level key and the level name as quoted JSON strings with a colon between them, indexed by level. */
@@ -4278,100 +4453,28 @@ inline void install_json_formatter(spdlog::sinks::sink &sink, const json_options
 namespace detail
 {
 
-/**
- * @brief The first parameter of the call_site constructor. Its constructor is explicit, so no string converts to a
- * call_site, which would make a braced list of two strings ambiguous between fields and a message.
- */
-struct site_tag
+/** @brief The parameter of the keep_formatters_t constructor, so that only keep_formatters creates one. */
+struct keep_formatters_init
 {
     /** @brief The only constructor. */
-    explicit site_tag() = default;
+    explicit keep_formatters_init() = default;
 };
-
-/** @brief The line number of an spdlog::source_loc or a std::source_location, whose types differ, as an int. */
-template <typename Line>
-constexpr int to_line(Line line) noexcept
-{
-    return static_cast<int>(line);
-}
 
 } // namespace detail
 
 /**
- * @brief The place of a logging call, which is its file, line and function.
- *
- * A default-constructed call_site records where it is constructed, so a function that logs for its caller takes one as
- * a defaulted parameter and passes it on with json_logger::at:
- *
- * @code
- * void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call_site where = {})
- * {
- *     log.at(where).info({"what", what}, "audit"); // the line of audit's caller
- * }
- * @endcode
- *
- * The file and function are pointers, not copies. They must outlive the logging call, which string literals and the
- * compiler's names do. With an async logger they must live as long as the queued line, because spdlog does not copy
- * them into it.
+ * @brief The type of keep_formatters. It has no default constructor, so {} as the second argument of json_logger::wrap
+ * means the default json_options.
  */
-class call_site
+struct keep_formatters_t
 {
-public:
-    // The builtins are default arguments of a constructor that is not a template. GCC evaluates a builtin in the
-    // default argument of a function template where the template is written instead of where it is called, which a
-    // constructor default argument avoids.
-    /** @brief Records the place where it is constructed. Leave every argument at its default. */
-    // Implicit on purpose, so that a parameter declared as call_site where = {} works.
-    // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    constexpr call_site(
-        detail::site_tag /*tag*/ = detail::site_tag{},
-        const char *file = __builtin_FILE(),
-        int line = __builtin_LINE(),
-        const char *function = __builtin_FUNCTION()
-    ) noexcept
-        : file_(file), line_(line), function_(function)
-    {
-    }
-
-    /**
-     * @brief A call site given explicitly, for example by another logging framework. A null file or a line of 0 or less
-     * means no call site, and a json_formatter leaves it out of the line. A null function is written as an empty
-     * string.
-     */
-    [[nodiscard]] static constexpr call_site of(const char *file, int line, const char *function) noexcept
-    {
-        return {detail::site_tag{}, file, line, function};
-    }
-
-    /** @brief The call site of an spdlog::source_loc. */
-    [[nodiscard]] static call_site of(const spdlog::source_loc &loc) noexcept
-    {
-        return of(loc.filename, detail::to_line(loc.line), loc.funcname);
-    }
-
-#ifdef __cpp_lib_source_location
-    /** @brief The call site of a std::source_location, from C++20 on. */
-    [[nodiscard]] static call_site of(const std::source_location &loc) noexcept
-    {
-        return of(loc.file_name(), detail::to_line(loc.line()), loc.function_name());
-    }
-#endif
-
-    /** @brief The source file, as the compiler spells it. */
-    [[nodiscard]] constexpr const char *file() const noexcept { return file_; }
-    /** @brief The line of the call. */
-    [[nodiscard]] constexpr int line() const noexcept { return line_; }
-    /** @brief The name of the calling function, which depends on the compiler or on where the call site came from. */
-    [[nodiscard]] constexpr const char *function() const noexcept { return function_; }
-
-private:
-    /** @brief The source file. */
-    const char *file_;
-    /** @brief The line of the call. */
-    int line_;
-    /** @brief The name of the calling function. */
-    const char *function_;
+    /** @brief Used by keep_formatters only. */
+    explicit constexpr keep_formatters_t(detail::keep_formatters_init /*init*/) noexcept {}
 };
+
+/** @brief Passed to json_logger::wrap for a logger whose sinks have a json_formatter already, which then stays. */
+// NOLINTNEXTLINE(readability-identifier-naming): a tag that callers write, named like std::nullopt
+inline constexpr keep_formatters_t keep_formatters{detail::keep_formatters_init{}};
 
 namespace detail
 {
@@ -4416,6 +4519,13 @@ std::string_view format_text(const F &f) noexcept
     {
         return f.get();
     }
+}
+#else
+/** @brief The text of a format string. */
+template <typename F>
+spdlog::fmt_lib::string_view format_text(const F &f) noexcept
+{
+    return f;
 }
 #endif
 
@@ -4501,6 +4611,16 @@ inline constexpr bool is_exception_arg_v =
  */
 template <typename E>
 using if_exception = std::enable_if_t<is_exception_arg_v<E>, int>;
+
+/**
+ * @brief Enables an overload for a braced list that holds a single string, such as {"user_id"}.
+ *
+ * It is a key without a value. Without a deleted overload for it, the list would convert to a message, so the key would
+ * be logged as the message, and a message after the list would be taken for a format argument. An array parameter
+ * deduces the number of elements from the list, and a string literal passed without braces has elements of type char.
+ */
+template <typename T, std::size_t N>
+using if_lone_string = std::enable_if_t<N == 1 && std::is_convertible_v<const T &, std::string_view>, int>;
 
 /**
  * @brief Whether a single argument is neither a string, a format string nor a fields object, so it cannot be a message.
@@ -4591,8 +4711,8 @@ write_placeholder(spdlog::memory_buf_t &out, std::size_t size, std::string_view 
  *
  * A braced list is kept as references to its keys and values, which live until the end of the full expression that
  * contains the call, and is serialized only when the line is written. So a call at a disabled level serializes nothing.
- * A fields object is referenced whole, because it is already serialized. It is not copyable, and user code never names
- * it.
+ * A fields object is referenced whole, because it is already serialized. It is not copyable. User code names it as
+ * jspdlog::call_fields.
  */
 class call_fields
 {
@@ -4606,7 +4726,7 @@ public:
     /** @brief Refers to a fields object, which must outlive the call. */
     // Implicit on purpose, so that a fields object can be passed to a logging call as it is.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    call_fields(const fields &f) noexcept
+    call_fields(const fields &f JSPDLOG_DETAIL_LIFETIMEBOUND) noexcept
         : named_(&f)
     {
     }
@@ -4619,7 +4739,11 @@ public:
     template <typename K, typename V, typename... Rest>
     // Implicit on purpose, so that a braced list converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    call_fields(const K &key, const V &value, const Rest &...rest) noexcept
+    call_fields(
+        const K &key JSPDLOG_DETAIL_LIFETIMEBOUND,
+        const V &value JSPDLOG_DETAIL_LIFETIMEBOUND,
+        const Rest &...rest JSPDLOG_DETAIL_LIFETIMEBOUND
+    ) noexcept
     {
         static_assert(sizeof...(Rest) % 2 == 0, "fields: expected key/value pairs");
         static_assert(
@@ -4633,11 +4757,8 @@ public:
     call_fields &operator=(const call_fields &) = delete;
     ~call_fields() = default;
 
-    /** @brief The fields object this refers to, or null for a braced list. */
-    [[nodiscard]] const fields *named() const noexcept { return named_; }
-
-    /** @brief The number of key and value references of a braced list. */
-    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+private:
+    friend class jspdlog::json_logger;
 
     /**
      * @brief One key and value of a braced list.
@@ -4651,20 +4772,28 @@ public:
         std::string_view key;
         /** @brief The value, which the braced list owns. */
         const void *value;
-        /** @brief Writes the whole field with write_item, which restores the type of the value. */
+        /** @brief Writes the whole field with write_item_, which restores the type of the value. */
         void (*write)(spdlog::memory_buf_t &, const ref &);
     };
 
-    /** @brief The reference at index i. */
-    [[nodiscard]] const ref &at(std::size_t i) const noexcept { return refs_[i]; }
-
     /**
-     * @brief Appends a reference as a field, which is a comma, the key and the serialized value.
+     * @brief Appends the fields, each as a comma, the key and the serialized value.
      *
-     * This runs the serializer of the value. If it throws, a placeholder is written as the value, and only
+     * This runs the serializers of a braced list. If one throws, a placeholder is written as the value, and only
      * std::bad_alloc is passed on.
      */
-    static void append_ref(spdlog::memory_buf_t &out, const ref &r) { r.write(out, r); }
+    void append_to_(spdlog::memory_buf_t &out) const
+    {
+        if (named_ != nullptr)
+        {
+            append(out, writer_access::text(*named_));
+            return;
+        }
+        for (std::size_t i = 0; i < size_; ++i)
+        {
+            refs_[i].write(out, refs_[i]);
+        }
+    }
 
 #ifdef _MSC_VER
 // A lazy value that always throws makes the code after the call unreachable in these functions, which C4702 reports.
@@ -4673,7 +4802,7 @@ public:
 #endif
     /** @brief The function a reference stores to write its field. Value writes the value from its pointer. */
     template <void (*Value)(json_writer &, const void *)>
-    static void write_item(spdlog::memory_buf_t &out, const ref &r)
+    static void write_item_(spdlog::memory_buf_t &out, const ref &r)
     {
         out.push_back(',');
         append_json_quoted(out, r.key);
@@ -4704,7 +4833,6 @@ public:
         );
     }
 
-private:
     /**
      * @brief Serializes the value behind a pointer of type V. A lazy value is run first, and its result is written.
      */
@@ -4741,7 +4869,7 @@ private:
         refs_[size_++] = ref{
             key_view(key),
             static_cast<const void *>(std::addressof(value)),
-            &write_item<&write_ref_<V>>,
+            &write_item_<&write_ref_<V>>,
         };
         if constexpr (sizeof...(Rest) > 0)
         {
@@ -4872,7 +5000,8 @@ public:
     JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site()) noexcept
         : fmt_(s), where_(where)
     {
-// Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it.
+// Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it. The line
+// itself says when no argument was used, which log_message_ finds out at a lower cost.
 #if JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL || !defined(NDEBUG) || !defined(JSPDLOG_DETAIL_DEFAULT_ASSERT)
         const spdlog::fmt_lib::string_view text = s;
         if (!detail::uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
@@ -4892,17 +5021,25 @@ public:
     }
 
 #if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT
-    /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
+    /**
+     * @brief Converts fmt::runtime(...), capturing the call site of the logging function.
+     *
+     * It is a template that takes exactly that type, because a parameter of the type itself could be initialized from
+     * braces. Then the list in info({{"user_id"}}, "message") would be a message, and the real one would be lost.
+     */
+    template <typename R, std::enable_if_t<std::is_same_v<R, detail::runtime_format_string>, int> = 0>
     // Implicit on purpose, so that a message converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(detail::runtime_format_string r, call_site where = call_site()) noexcept
-        : fmt_(r), where_(where)
+    basic_message(R r, call_site where = call_site()) noexcept
+        : fmt_(r), is_runtime_(true), where_(where)
     {
     }
 #endif
 
     /** @brief Whether the message is written as it is. Then plain returns it, and otherwise format does. */
     [[nodiscard]] bool is_plain() const noexcept { return is_plain_; }
+    /** @brief Whether the format string comes from fmt::runtime, which may leave arguments out on purpose. */
+    [[nodiscard]] bool is_runtime() const noexcept { return is_runtime_; }
     /** @brief The text of a plain message, viewed in the caller's string. */
     [[nodiscard]] std::string_view plain() const noexcept { return plain_; }
     /** @brief The format string, which is empty for a plain message. */
@@ -4927,6 +5064,8 @@ private:
     std::string_view plain_;
     /** @brief Whether the message is plain_ and not fmt_. */
     bool is_plain_ = false;
+    /** @brief Whether fmt_ comes from fmt::runtime. */
+    bool is_runtime_ = false;
     /** @brief The call site. */
     call_site where_;
 };
@@ -4943,14 +5082,37 @@ private:
  * time where {fmt} or std::format can check it, any other compile-time format string they accept, or
  * fmt::runtime(text), which is checked at run time. A compile-time format string needs a replacement field for each
  * argument, unless it uses explicit argument indexes or names, so info("user_id", 42) does not compile instead of
- * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT. Without
- * arguments, a string literal, std::string, std::string_view, C string or char array is written as it is, not as a
- * format string, so braces stay as they are. This matches spdlog. A char array ends at its first null character.
+ * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT, and a
+ * message that used none of its arguments usually ends with a note that says so. A message whose format string has
+ * escaped braces, or that used only some of its arguments, usually has no note. Without arguments, a string literal,
+ * std::string, std::string_view, C string or char array is written as it is, not as a format string, so braces stay as
+ * they are. This matches spdlog. A char array ends at its first null character.
  *
  * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
  */
 template <typename... Args>
 using message_t = detail::basic_message<typename detail::type_identity<Args>::type...>;
+
+/**
+ * @brief The fields parameter of a logging function, which takes a braced list or a fields object.
+ *
+ * Use it as the parameter type of your own wrapper, always as a const reference. A braced list then stays lazy, so its
+ * values are serialized only when the line is written. A const fields & parameter would serialize them at every call,
+ * also when the level is off, and it does not take a lazy value.
+ *
+ * @code
+ * void audit(const jspdlog::json_logger &log, const jspdlog::call_fields &f, jspdlog::call_site where = {})
+ * {
+ *     log.at(where).info(f, "audit"); // the line of audit's caller
+ * }
+ *
+ * audit(logger, {"user", user, "plan", [&] { return explain(q); }});
+ * @endcode
+ *
+ * Never make a variable, a member or a queued value of this type. It refers to the keys and values, which are often
+ * temporaries that end with the call. Clang warns about such a variable. To keep fields, use a fields object.
+ */
+using detail::call_fields;
 
 namespace detail
 {
@@ -4975,7 +5137,8 @@ inline const call_fields &empty_call_fields() noexcept
  * - an exception and a message
  * - an exception, fields and a message
  *
- * A single argument of another type is deleted. json_logger describes what they write.
+ * A single argument of another type is deleted, and so is a braced list with a single string, which is a key without a
+ * value. json_logger describes what they write.
  *
  * Derived provides dispatch_, which takes the level, the exception_ref, the fields, the call site and a function that
  * appends the message, and decides whether anything is written.
@@ -5035,6 +5198,14 @@ public:
     template <typename T, std::enable_if_t<is_rejected_message_v<T>, int> = 0>
     void log(level lvl, const T &) const = delete;
 
+    /** @brief Rejects a braced list with one string, which is a key without a value. */
+    template <typename T, std::size_t N, if_lone_string<T, N> = 0, typename... Rest>
+    void log(level lvl, const T (&)[N], Rest &&...) const = delete;
+
+    /** @brief Rejects an exception with such a braced list. */
+    template <typename E, typename T, std::size_t N, if_exception<E> = 0, if_lone_string<T, N> = 0, typename... Rest>
+    void log(level lvl, const E &, const T (&)[N], Rest &&...) const = delete;
+
 // Defines the call forms for one level. Undefined right after use.
 #define JSPDLOG_DETAIL_LEVEL_FUNCTIONS(name, lvl)                                                                      \
     template <typename... Args>                                                                                        \
@@ -5067,7 +5238,11 @@ public:
         log_message_(lvl, make_exception_ref(ex), f, m, std::forward<Args>(args)...);                                  \
     }                                                                                                                  \
     template <typename T, std::enable_if_t<is_rejected_message_v<T>, int> = 0>                                         \
-    void name(const T &) const = delete;
+    void name(const T &) const = delete;                                                                               \
+    template <typename T, std::size_t N, if_lone_string<T, N> = 0, typename... Rest>                                   \
+    void name(const T(&)[N], Rest &&...) const = delete;                                                               \
+    template <typename E, typename T, std::size_t N, if_exception<E> = 0, if_lone_string<T, N> = 0, typename... Rest>  \
+    void name(const E &, const T(&)[N], Rest &&...) const = delete;
 
     JSPDLOG_DETAIL_LEVEL_FUNCTIONS(trace, level::trace)
     JSPDLOG_DETAIL_LEVEL_FUNCTIONS(debug, level::debug)
@@ -5128,6 +5303,16 @@ private:
                 write_placeholder(out, out.size(), "message format threw", nullptr);
                 return;
             }
+#if !JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL
+            // A message that used no argument is as long as its format string, unless that has escaped braces. Reading
+            // the format string only then makes the check free for the other lines.
+            const auto text = format_text(m.format());
+            if (!m.is_runtime() && msg.size() == text.size() &&
+                !uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
+            {
+                append(msg, " <jspdlog: the format string has fewer {} than arguments>");
+            }
+#endif
             append_json_quoted(out, std::string_view{msg.data(), msg.size()});
         });
     }
@@ -5184,9 +5369,10 @@ private:
  * its values are serialized and its lazy values run.
  *
  * The message is always a JSON string, and a single argument that is not a string is rejected at compile time. Put
- * values that should keep their type in fields. With arguments, a string literal is a format string checked at compile
- * time. Without them, a literal, std::string, std::string_view, C string or char array is written as it is. Convert
- * other string types first.
+ * values that should keep their type in fields. A braced list with a single string, such as {"user_id"}, is a key
+ * without a value and is rejected too. With arguments, a string literal is a format string checked at compile time.
+ * Without them, a literal, std::string, std::string_view, C string or char array is written as it is. Convert other
+ * string types first.
  *
  * Every call records its file, line and function, and the formatter writes them when source.enabled is set in the
  * json_options. The function is the short name the compiler gives, which differs between compilers. A function that
@@ -5195,15 +5381,16 @@ private:
  * A line holds the header fields, the static fields of the sink, the bound fields of outer and inner loggers, the
  * fields of the call and then the message. If an inner logger's with gives a key again, the new value replaces the old
  * one where the key first appeared. A field of a call must not repeat a bound key or another key of the call, because
- * the line would then have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds
- * report it through JSPDLOG_ASSERT.
+ * the line would then have the key twice. Avoiding that is up to the caller, as for reserved keys.
+ * json_options::on_duplicate_key finds such lines.
  *
- * The options belong to the sinks. The constructors install a json_formatter with the given options on every sink of
+ * The options belong to the sinks. The constructors, and wrap with options, install a json_formatter on every sink of
  * the spdlog::logger, replacing what was there. They throw std::invalid_argument if the options would write a key
  * twice, or contain a key that escaping would change. So if two json_loggers share a sink, the options of the logger
- * created last apply to the lines of both. wrap installs nothing, for sinks that were set up with
- * install_json_formatter. A sink added to the spdlog::logger later, or shared with a plain spdlog logger, needs
- * install_json_formatter to get JSON lines.
+ * created last apply to the lines of both, also when it was given no options. Use clone for a second logger on the same
+ * sinks. wrap with keep_formatters installs nothing, for sinks that were set up with install_json_formatter. A sink
+ * added to the spdlog::logger later, or shared with a plain spdlog logger, needs install_json_formatter to get JSON
+ * lines.
  *
  * The logging calls, flush, flush_on and set_level are noexcept, so they are safe in destructors, in catch blocks and
  * while the stack unwinds. A sink, flush or allocation error goes to the error handler of the spdlog::logger, and the
@@ -5218,7 +5405,7 @@ private:
  * is not a std::exception. If writing the exception of a call throws, it is written with the type "<jspdlog: exception
  * writer threw>" and no message. A message that fails to format, for example because a user formatter throws, is
  * written as "<jspdlog: message format threw: what()>" in the same way, and the line keeps its fields and exception.
- * Only std::bad_alloc is passed on to the error handler, and the line is dropped. fields::insert and with serialize in
+ * Only std::bad_alloc is passed on to the error handler, and the line is dropped. fields::set and with serialize in
  * the caller's code, so they throw what a serializer throws.
  *
  * A json_formatter takes fields only from payloads with its own token, and each executable and shared library may have
@@ -5242,21 +5429,24 @@ public:
     json_logger() noexcept = default;
 
     /**
-     * @brief Creates a logger that writes to one sink. Throws std::invalid_argument if the sink is null, if the options
-     * would write a key twice, or if they contain a key that escaping would change.
+     * @brief Creates a logger that writes to one sink, and replaces the formatter of the sink. If another json_logger
+     * uses the sink, its lines follow these options from then on, so create a second logger with clone instead.
+     *
+     * Throws std::invalid_argument if the sink is null, if the options would write a key twice, or if they contain a
+     * key that escaping would change.
      */
     json_logger(std::string name, spdlog::sink_ptr sink, const json_options &options = {})
         : json_logger(make_logger_(std::move(name), std::move(sink)), options)
     {
     }
 
-    /** @brief Creates a logger that writes to several sinks. Throws like the constructor for one sink. */
+    /** @brief Creates a logger that writes to several sinks. Replaces formatters and throws as for one sink. */
     json_logger(std::string name, spdlog::sinks_init_list sinks, const json_options &options = {})
         : json_logger(std::move(name), sinks.begin(), sinks.end(), options)
     {
     }
 
-    /** @brief Creates a logger that writes to a range of sinks. Throws like the constructor for one sink. */
+    /** @brief Creates a logger that writes to a range of sinks. Replaces formatters and throws as for one sink. */
     template <
         typename It,
         std::enable_if_t<std::is_constructible_v<spdlog::sink_ptr, typename std::iterator_traits<It>::reference>, int> =
@@ -5267,30 +5457,39 @@ public:
     }
 
     /**
-     * @brief Wraps an existing spdlog::logger, for example an async logger, without touching it.
+     * @brief Wraps an existing spdlog::logger, for example an async logger, and installs a json_formatter with the
+     * options on every sink of it. Pass {} for the default options.
      *
-     * It installs nothing, and the level, sinks and error handler stay as they are. Call install_json_formatter on the
-     * logger or its sinks first, because a sink without a json_formatter writes the payload text, as after set_pattern.
-     * Sinks set up once can be shared by several wrapped loggers, each sink with its own options. The formatters must
-     * belong to the module that calls wrap, as the class describes. Another module that wants its own logger clones one
-     * instead. Throws std::invalid_argument if the logger is null. install_json_formatter takes a reference, so check a
-     * pointer that may be null before installing.
+     * The level, sinks and error handler stay as they are. Call it only in the module that owns the sinks, as the class
+     * describes. In another module it would replace the owner's formatter, and the fields of the owner's lines would
+     * end up inside the message. Such a module clones a json_logger instead. Throws std::invalid_argument if the logger
+     * is null, and for the options like a constructor.
+     */
+    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger, const json_options &options)
+    {
+        return {check_wrapped_(std::move(logger)), options};
+    }
+
+    /**
+     * @brief Wraps an existing spdlog::logger without touching it, for sinks that were set up with
+     * install_json_formatter.
+     *
+     * A sink without a json_formatter writes the payload text, as after set_pattern. Sinks set up once can be shared by
+     * several wrapped loggers, each sink with its own options. The formatters must belong to the module that calls
+     * wrap, as the class describes. Another module that wants its own logger clones one instead. Throws
+     * std::invalid_argument if the logger is null.
      *
      * @code
      * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs()); // the presets are in jspdlog/presets.h
      * jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
      * auto db = jspdlog::json_logger::wrap(
-     *     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console})
+     *     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}), jspdlog::keep_formatters
      * );
      * @endcode
      */
-    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger)
+    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger, keep_formatters_t keep)
     {
-        if (!logger)
-        {
-            throw std::invalid_argument("jspdlog: wrap() requires a non-null logger");
-        }
-        return {std::move(logger), wrap_tag{}};
+        return {check_wrapped_(std::move(logger)), keep};
     }
 
     /**
@@ -5308,7 +5507,7 @@ public:
             return *this;
         }
         auto ctx = std::make_shared<context_data>(ctx_());
-        ctx->values.merge(f);
+        ctx->values.update(f);
         json_logger child = *this;
         child.context_ = std::move(ctx);
         return child;
@@ -5477,21 +5676,25 @@ private:
         std::shared_ptr<spdlog::logger> logger;
     };
 
-    /** @brief Selects the constructor that leaves the formatters of the sinks as they are. */
-    struct wrap_tag
+    /** @brief Returns the logger given to wrap, and rejects a null one. */
+    static std::shared_ptr<spdlog::logger> check_wrapped_(std::shared_ptr<spdlog::logger> logger)
     {
-        explicit wrap_tag() = default;
-    };
+        if (!logger)
+        {
+            throw std::invalid_argument("jspdlog: wrap() requires a non-null logger");
+        }
+        return logger;
+    }
 
     /** @brief Wraps a logger that is known not to be null. */
-    json_logger(std::shared_ptr<spdlog::logger> logger, wrap_tag /*tag*/)
+    json_logger(std::shared_ptr<spdlog::logger> logger, keep_formatters_t /*keep*/)
         : logger_(std::move(logger)), context_(make_context_())
     {
     }
 
     /** @brief Installs a json_formatter on a logger that is known not to be null. */
     json_logger(std::shared_ptr<spdlog::logger> logger, const json_options &options)
-        : json_logger(std::move(logger), wrap_tag{})
+        : json_logger(std::move(logger), keep_formatters)
     {
         logger_->set_formatter(std::unique_ptr<spdlog::formatter>(new json_formatter(options, context_->token)));
     }
@@ -5575,21 +5778,13 @@ private:
      * @brief Appends the bound fields and then the per-call fields, serializing each per-call value of a braced list.
      *
      * Keys are not compared. A per-call key that is bound, or that a braced list repeats, is written twice. That is the
-     * caller's mistake, as a reserved key is, and debug builds report it through JSPDLOG_ASSERT when a json_formatter
+     * caller's mistake, as a reserved key is, and json_options::on_duplicate_key can report it when a json_formatter
      * writes the line.
      */
     void append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
     {
         detail::append(out, ctx_().values.text_);
-        if (const fields *named = props.named())
-        {
-            detail::append(out, named->text_);
-            return;
-        }
-        for (std::size_t i = 0; i < props.size(); ++i)
-        {
-            detail::call_fields::append_ref(out, props.at(i));
-        }
+        props.append_to_(out);
     }
 
     /** @brief Appends the payload of one line to a buffer. emit_ runs it and hands spdlog what it throws. */

@@ -16,7 +16,7 @@ void lib_log_with_clone(const jspdlog::json_logger &app)
 
 void lib_log_with_wrap(std::shared_ptr<spdlog::logger> logger)
 {
-    jspdlog::json_logger::wrap(std::move(logger)).info({"rows", 3}, "done");
+    jspdlog::json_logger::wrap(std::move(logger), jspdlog::keep_formatters).info({"rows", 3}, "done");
 }
 
 void lib_report_to(spdlog::sink_ptr sink)

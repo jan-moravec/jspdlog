@@ -447,10 +447,10 @@ TEST_CASE("value types: every line is one JSON object", "[value_types]")
 #endif
 }
 
-TEST_CASE("value types: insert replaces a key and keeps its position", "[value_types]")
+TEST_CASE("value types: set replaces a key and keeps its position", "[value_types]")
 {
     fields f{"a", std::optional<int>{1}, "b", 2};
-    f.insert("a", std::vector<int>{1, 2});
+    f.set("a", std::vector<int>{1, 2});
     CHECK(f.to_json() == R"({"a":[1,2],"b":2})");
 }
 
@@ -842,8 +842,8 @@ TEST_CASE("value types: nesting is limited to json_writer::MAX_DEPTH", "[value_t
     CHECK(at_limit.to_json() == R"({"v":)" + std::string(depth, '[') + std::string(depth, ']') + "}");
 
     fields f{"a", 1};
-    CHECK_THROWS_AS(f.insert("v", make_chain(depth + 1).front()), std::length_error);
-    CHECK_THROWS_AS(f.insert("v", too_deep.front()), std::length_error);
+    CHECK_THROWS_AS(f.set("v", make_chain(depth + 1).front()), std::length_error);
+    CHECK_THROWS_AS(f.set("v", too_deep.front()), std::length_error);
     CHECK(f.to_json() == R"({"a":1})");
 
     const test_support::fixture fixture;
