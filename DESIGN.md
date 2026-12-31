@@ -137,8 +137,10 @@ The formatter writes the line, so the options belong to the formatter. Every lin
 options, for header keys and exception keys alike, whoever logged it. If options belonged to loggers, two loggers could
 write different schemas into one file, and no log pipeline could parse it.
 
-The `json_logger` constructors install a formatter on every sink, because a program with one logger and one schema
-needs exactly that. `wrap` installs nothing. It is for programs that set up each sink with its own schema.
+The `json_logger` constructors install a formatter on every sink, because a program with one logger and one schema needs
+exactly that. `wrap` takes either options, which it installs the same way, or `keep_formatters`, for programs that set
+up each sink with its own schema. It has no form without either. Installing the default options would silently replace a
+schema, and installing nothing would show the payload on a sink that has no `json_formatter`.
 
 ## Loggers and fields
 

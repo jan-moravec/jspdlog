@@ -45,8 +45,7 @@ TEST_CASE("interop: a cloned spdlog::logger and its original keep their own name
     const auto sink = std::make_shared<capture_sink>();
     const jspdlog::json_logger original("original", sink, deterministic_options());
     const auto raw = original.spdlog_logger()->clone("cl\"one");
-    jspdlog::install_json_formatter(*raw, deterministic_options());
-    const auto clone = jspdlog::json_logger::wrap(raw);
+    const auto clone = jspdlog::json_logger::wrap(raw, deterministic_options());
 
     clone.info("x");
     const std::string expected = R"({"logger":"cl\"one","level":"info","message":"x"})";
@@ -84,8 +83,8 @@ TEST_CASE("interop: two json_loggers wrapping one spdlog::logger both keep their
     const test_support::fixture f;
     const auto shared = f.logger.spdlog_logger();
     jspdlog::install_json_formatter(*shared, deterministic_options());
-    const auto a = jspdlog::json_logger::wrap(shared).with({"a", 1});
-    const auto b = jspdlog::json_logger::wrap(shared).with({"b", 2});
+    const auto a = jspdlog::json_logger::wrap(shared, jspdlog::keep_formatters).with({"a", 1});
+    const auto b = jspdlog::json_logger::wrap(shared, jspdlog::keep_formatters).with({"b", 2});
 
     a.info("x");
     CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"message":"x"})");
@@ -185,8 +184,7 @@ TEST_CASE("interop: an async logger keeps the fields and the message", "[interop
         auto pool = std::make_shared<spdlog::details::thread_pool>(64, 1);
         const auto async =
             std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
-        jspdlog::install_json_formatter(*async, deterministic_options());
-        const auto logger = jspdlog::json_logger::wrap(async);
+        const auto logger = jspdlog::json_logger::wrap(async, deterministic_options());
         logger.info({"k", 1}, "x");
         async->info("direct");
         pool.reset(); // The pool drains its queue before its worker stops.

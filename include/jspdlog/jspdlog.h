@@ -4278,6 +4278,32 @@ inline void install_json_formatter(spdlog::sinks::sink &sink, const json_options
 namespace detail
 {
 
+/** @brief The parameter of the keep_formatters_t constructor, so that only keep_formatters creates one. */
+struct keep_formatters_init
+{
+    /** @brief The only constructor. */
+    explicit keep_formatters_init() = default;
+};
+
+} // namespace detail
+
+/**
+ * @brief The type of keep_formatters. It has no default constructor, so {} as the second argument of json_logger::wrap
+ * means the default json_options.
+ */
+struct keep_formatters_t
+{
+    /** @brief Used by keep_formatters only. */
+    explicit constexpr keep_formatters_t(detail::keep_formatters_init /*init*/) noexcept {}
+};
+
+/** @brief Passed to json_logger::wrap for a logger whose sinks have a json_formatter already, which then stays. */
+// NOLINTNEXTLINE(readability-identifier-naming): a tag that callers write, named like std::nullopt
+inline constexpr keep_formatters_t keep_formatters{detail::keep_formatters_init{}};
+
+namespace detail
+{
+
 /**
  * @brief The first parameter of the call_site constructor. Its constructor is explicit, so no string converts to a
  * call_site, which would make a braced list of two strings ambiguous between fields and a message.
@@ -5246,12 +5272,13 @@ private:
  * the line would then have the key twice. Avoiding that is up to the caller, as for reserved keys, and debug builds
  * report it through JSPDLOG_ASSERT.
  *
- * The options belong to the sinks. The constructors install a json_formatter with the given options on every sink of
+ * The options belong to the sinks. The constructors, and wrap with options, install a json_formatter on every sink of
  * the spdlog::logger, replacing what was there. They throw std::invalid_argument if the options would write a key
  * twice, or contain a key that escaping would change. So if two json_loggers share a sink, the options of the logger
- * created last apply to the lines of both. wrap installs nothing, for sinks that were set up with
- * install_json_formatter. A sink added to the spdlog::logger later, or shared with a plain spdlog logger, needs
- * install_json_formatter to get JSON lines.
+ * created last apply to the lines of both, also when it was given no options. Use clone for a second logger on the same
+ * sinks. wrap with keep_formatters installs nothing, for sinks that were set up with install_json_formatter. A sink
+ * added to the spdlog::logger later, or shared with a plain spdlog logger, needs install_json_formatter to get JSON
+ * lines.
  *
  * The logging calls, flush, flush_on and set_level are noexcept, so they are safe in destructors, in catch blocks and
  * while the stack unwinds. A sink, flush or allocation error goes to the error handler of the spdlog::logger, and the
@@ -5290,21 +5317,24 @@ public:
     json_logger() noexcept = default;
 
     /**
-     * @brief Creates a logger that writes to one sink. Throws std::invalid_argument if the sink is null, if the options
-     * would write a key twice, or if they contain a key that escaping would change.
+     * @brief Creates a logger that writes to one sink, and replaces the formatter of the sink. If another json_logger
+     * uses the sink, its lines follow these options from then on, so create a second logger with clone instead.
+     *
+     * Throws std::invalid_argument if the sink is null, if the options would write a key twice, or if they contain a
+     * key that escaping would change.
      */
     json_logger(std::string name, spdlog::sink_ptr sink, const json_options &options = {})
         : json_logger(make_logger_(std::move(name), std::move(sink)), options)
     {
     }
 
-    /** @brief Creates a logger that writes to several sinks. Throws like the constructor for one sink. */
+    /** @brief Creates a logger that writes to several sinks. Replaces formatters and throws as for one sink. */
     json_logger(std::string name, spdlog::sinks_init_list sinks, const json_options &options = {})
         : json_logger(std::move(name), sinks.begin(), sinks.end(), options)
     {
     }
 
-    /** @brief Creates a logger that writes to a range of sinks. Throws like the constructor for one sink. */
+    /** @brief Creates a logger that writes to a range of sinks. Replaces formatters and throws as for one sink. */
     template <
         typename It,
         std::enable_if_t<std::is_constructible_v<spdlog::sink_ptr, typename std::iterator_traits<It>::reference>, int> =
@@ -5315,30 +5345,39 @@ public:
     }
 
     /**
-     * @brief Wraps an existing spdlog::logger, for example an async logger, without touching it.
+     * @brief Wraps an existing spdlog::logger, for example an async logger, and installs a json_formatter with the
+     * options on every sink of it. Pass {} for the default options.
      *
-     * It installs nothing, and the level, sinks and error handler stay as they are. Call install_json_formatter on the
-     * logger or its sinks first, because a sink without a json_formatter writes the payload text, as after set_pattern.
-     * Sinks set up once can be shared by several wrapped loggers, each sink with its own options. The formatters must
-     * belong to the module that calls wrap, as the class describes. Another module that wants its own logger clones one
-     * instead. Throws std::invalid_argument if the logger is null. install_json_formatter takes a reference, so check a
-     * pointer that may be null before installing.
+     * The level, sinks and error handler stay as they are. Call it only in the module that owns the sinks, as the class
+     * describes. In another module it would replace the owner's formatter, and the fields of the owner's lines would
+     * end up inside the message. Such a module clones a json_logger instead. Throws std::invalid_argument if the logger
+     * is null, and for the options like a constructor.
+     */
+    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger, const json_options &options)
+    {
+        return {check_wrapped_(std::move(logger)), options};
+    }
+
+    /**
+     * @brief Wraps an existing spdlog::logger without touching it, for sinks that were set up with
+     * install_json_formatter.
+     *
+     * A sink without a json_formatter writes the payload text, as after set_pattern. Sinks set up once can be shared by
+     * several wrapped loggers, each sink with its own options. The formatters must belong to the module that calls
+     * wrap, as the class describes. Another module that wants its own logger clones one instead. Throws
+     * std::invalid_argument if the logger is null.
      *
      * @code
      * jspdlog::install_json_formatter(*file, jspdlog::presets::ecs()); // the presets are in jspdlog/presets.h
      * jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
      * auto db = jspdlog::json_logger::wrap(
-     *     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console})
+     *     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}), jspdlog::keep_formatters
      * );
      * @endcode
      */
-    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger)
+    [[nodiscard]] static json_logger wrap(std::shared_ptr<spdlog::logger> logger, keep_formatters_t keep)
     {
-        if (!logger)
-        {
-            throw std::invalid_argument("jspdlog: wrap() requires a non-null logger");
-        }
-        return {std::move(logger), wrap_tag{}};
+        return {check_wrapped_(std::move(logger)), keep};
     }
 
     /**
@@ -5525,21 +5564,25 @@ private:
         std::shared_ptr<spdlog::logger> logger;
     };
 
-    /** @brief Selects the constructor that leaves the formatters of the sinks as they are. */
-    struct wrap_tag
+    /** @brief Returns the logger given to wrap, and rejects a null one. */
+    static std::shared_ptr<spdlog::logger> check_wrapped_(std::shared_ptr<spdlog::logger> logger)
     {
-        explicit wrap_tag() = default;
-    };
+        if (!logger)
+        {
+            throw std::invalid_argument("jspdlog: wrap() requires a non-null logger");
+        }
+        return logger;
+    }
 
     /** @brief Wraps a logger that is known not to be null. */
-    json_logger(std::shared_ptr<spdlog::logger> logger, wrap_tag /*tag*/)
+    json_logger(std::shared_ptr<spdlog::logger> logger, keep_formatters_t /*keep*/)
         : logger_(std::move(logger)), context_(make_context_())
     {
     }
 
     /** @brief Installs a json_formatter on a logger that is known not to be null. */
     json_logger(std::shared_ptr<spdlog::logger> logger, const json_options &options)
-        : json_logger(std::move(logger), wrap_tag{})
+        : json_logger(std::move(logger), keep_formatters)
     {
         logger_->set_formatter(std::unique_ptr<spdlog::formatter>(new json_formatter(options, context_->token)));
     }

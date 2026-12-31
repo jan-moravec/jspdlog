@@ -199,6 +199,7 @@ foreach(
     single_string
     single_string_with_message
     exception_single_string
+    wrap_one_argument
     fields_int
     value_pointer
     value_wchar

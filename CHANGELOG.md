@@ -12,6 +12,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The key used to become the message. Before C++20, a message after the list was dropped in release builds.
 - Before C++20, a message that used none of its format arguments, such as `info("user_id", 42)`, ends with a note that
   says so. Release builds used to drop the arguments without a word.
+- **Breaking:** `json_logger::wrap` needs a second argument. `wrap(logger, options)` installs a `json_formatter` on
+  every sink, and `wrap(logger, {})` one with the default options. `wrap(logger, jspdlog::keep_formatters)` installs
+  nothing, as `wrap(logger)` did.
 
 ## [0.10.0] - 2026-12-21
 
