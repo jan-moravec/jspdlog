@@ -43,6 +43,8 @@ The caller's job:
 - the number of lines, which is the application's job to limit
 - a JSPDLOG_ASSERT handler that runs in production. It should not abort on the two reports that start with "jspdlog: a
   payload", because crafted text logged through plain spdlog can trigger them.
+- an on_duplicate_key function that runs in production. It should not stop the program, as terminate_on_duplicate_key
+  does, when keys of a braced list come from data, because a repeated key would trigger it.
 
 A vulnerability is an invalid JSON line, or a crash or undefined behavior, from data passed through the safe paths
 above.

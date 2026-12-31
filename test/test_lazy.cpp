@@ -108,7 +108,7 @@ void check_same_line(const T &value)
     const std::string braced_bound = f.last();
 
     fields object;
-    object.insert("k", value);
+    object.set("k", value);
     f.logger.info(object, "m");
     INFO(braced);
     CHECK(f.last() == braced);
@@ -269,7 +269,58 @@ TEST_CASE("lazy: sixteen pairs are the most a braced list holds", "[lazy]")
         f.last() == R"({"logger":"t","level":"info","k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,)"
                     R"("k9":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15})"
     );
-    static_assert(jspdlog::detail::call_fields::CAPACITY == 16);
+    static_assert(jspdlog::call_fields::CAPACITY == 16);
+}
+
+namespace
+{
+
+// Counts how often it is serialized.
+struct counts_writes
+{
+    int *writes;
+};
+void jspdlog_serialize(jspdlog::json_writer &w, const counts_writes &value)
+{
+    ++*value.writes;
+    w.value(*value.writes);
+}
+
+void audit(const jspdlog::json_logger &log, const jspdlog::call_fields &f, const jspdlog::call_site &where = {})
+{
+    log.at(where).info(f, "audit");
+}
+
+} // namespace
+
+TEST_CASE("lazy: a wrapper that takes call_fields serializes only a line that is written", "[lazy]")
+{
+    auto opts = test_support::deterministic_options();
+    opts.source.enabled = true;
+    fixture f("t", opts);
+    int writes = 0;
+    int runs = 0;
+    const auto run = [&runs] { return ++runs; };
+
+    f.logger.set_level(jspdlog::level::warn);
+    audit(f.logger, {"v", counts_writes{&writes}, "lazy", run});
+    CHECK(writes == 0);
+    CHECK(runs == 0);
+    CHECK(f.sink->lines.empty());
+
+    f.logger.set_level(jspdlog::level::info);
+    const int line = __LINE__ + 1;
+    audit(f.logger, {"v", counts_writes{&writes}, "lazy", run});
+    CHECK(writes == 1);
+    CHECK(runs == 1);
+    // The line of the call above, not the one inside audit.
+    CHECK(f.last().find("\"line\":" + std::to_string(line) + ",") != std::string::npos);
+    CHECK(jspdlog::testing::value_of(f.last(), "v") == "1");
+    CHECK(jspdlog::testing::value_of(f.last(), "lazy") == "1");
+
+    const jspdlog::fields object{"k", 1};
+    audit(f.logger, object);
+    CHECK(jspdlog::testing::value_of(f.last(), "k") == "1");
 }
 
 TEST_CASE("lazy: a serializer that throws leaves a placeholder and keeps the line", "[lazy]")
@@ -534,8 +585,7 @@ TEST_CASE("lazy: an async logger runs a lazy value in the calling thread", "[laz
         auto pool = std::make_shared<spdlog::details::thread_pool>(64, 1);
         const auto async =
             std::make_shared<spdlog::async_logger>("t", capture, pool, spdlog::async_overflow_policy::block);
-        jspdlog::install_json_formatter(*async, test_support::deterministic_options());
-        const auto logger = jspdlog::json_logger::wrap(async);
+        const auto logger = jspdlog::json_logger::wrap(async, test_support::deterministic_options());
         {
             std::string local = "gone after this block";
             logger.info(

@@ -344,7 +344,7 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
 /**
  * @brief The top-level keys that a line has more than once, each listed once, in the order of its first repeat.
  *
- * Debug builds stop on a repeated key before a sink sees it, so this is for tests that run with NDEBUG. Throws
+ * stable_options ends the program on a repeated key, so this is for options without its on_duplicate_key. Throws
  * std::invalid_argument if the line is not a JSON object.
  */
 [[nodiscard]] inline std::vector<std::string> duplicate_keys(std::string_view line)
@@ -450,7 +450,9 @@ private:
 
 /**
  * @brief The default json_options without the fields that change from run to run, which are the timestamp, process and
- * thread.
+ * thread, and with terminate_on_duplicate_key as on_duplicate_key.
+ *
+ * So a test ends when the code under test writes a line with a key twice. Clear on_duplicate_key to allow such lines.
  */
 [[nodiscard]] inline json_options stable_options()
 {
@@ -458,6 +460,7 @@ private:
     options.timestamp.key = std::nullopt;
     options.process_key = std::nullopt;
     options.thread_key = std::nullopt;
+    options.on_duplicate_key = terminate_on_duplicate_key;
     return options;
 }
 

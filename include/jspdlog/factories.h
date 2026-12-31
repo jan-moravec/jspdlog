@@ -454,8 +454,7 @@ struct owned_async_logger
     owner->logger->set_error_handler(on_error);
     // The aliasing constructor. The pointer is the logger, and holding it keeps the whole owner alive.
     const std::shared_ptr<spdlog::logger> handle(owner, owner->logger.get());
-    install_json_formatter(*handle, options);
-    return json_logger::wrap(handle);
+    return json_logger::wrap(handle, options);
 #endif
 }
 

@@ -242,12 +242,15 @@ logger.log(jspdlog::level::warn, "disk {}% full", pct);
   `fmt::runtime(s)` for a format string known only at run time.
 - Each argument needs its own `{}`. So `info("user_id", 42)` does not compile instead of dropping the 42. Put typed
   values in fields. A format string with explicit indexes or names, such as `{0}`, is not checked this way. Before C++20
-  the check runs at run time, through `JSPDLOG_ASSERT`.
+  the check runs at run time, through `JSPDLOG_ASSERT`. In every build, a message that used none of its arguments then
+  usually ends with `<jspdlog: the format string has fewer {} than arguments>`. A release build usually does not report
+  a message that used only some of them, or whose format string has escaped braces, such as `"{{id}} done"`.
 - Without arguments, the string is written as it is, braces included, as in spdlog. This works for a literal, a
   `std::string`, a `std::string_view`, a `const char*` and a `char` buffer. Convert other string types first, for
   example `info(fmt::to_string(buf))`.
 - The message is always a JSON string. A single argument that is not a string, such as `info(42)`, does not compile. To
   keep the type of a value, put it in a field, as in `info({"value", 42})`.
+- A braced list needs a value for each key. `info({"user_id"})` does not compile, with or without a message after it.
 - Each form can also take an [exception](#exceptions) as its first argument.
 
 Example: [01_console.cpp](example/01_console.cpp).
@@ -262,7 +265,7 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 // ...,"user_id":42,"admin":false,"ratio":0.25,"name":"ada","message":"login"}
 
 jspdlog::fields order{"order_id", 17, "currency", "EUR"};
-order.insert("total", 12.5);
+order.set("total", 12.5);
 logger.info(order, "paid");
 ```
 
@@ -324,10 +327,28 @@ child.info({"user", "bob"}, "hi");
 // ...,"user":"ada","user":"bob","message":"hi"}
 ```
 
-Release builds write such a line as it is. Debug builds report it through `JSPDLOG_ASSERT`, which calls `assert` by
-default. There are two ways to find these mistakes earlier.
+jspdlog writes such a line as it is. There are three ways to find these mistakes.
 
-**In tests or at start-up**, call `jspdlog::reserved_keys(options)`. It returns the keys that a field must not use in a
+**When a line is written**, set `on_duplicate_key` in the options of the sink. It is empty by default, so you pay for
+the check only if you ask for it. jspdlog calls it with the first repeated key of a line, the logger name and the call
+site. `terminate_on_duplicate_key` prints them and ends the program. In production, count or record the key instead:
+
+```cpp
+jspdlog::json_options options;
+options.on_duplicate_key = jspdlog::terminate_on_duplicate_key;
+
+options.on_duplicate_key = [](const jspdlog::duplicate_key &) { ++repeated_keys; };  // your std::atomic counter
+```
+
+The check compares every key of a line with every earlier one, so it costs more the more fields a line has. A line with
+2 fields takes about 1.2 times as many CPU instructions as without the check, one with 8 fields about 2 times, and one
+with 16 fields about 3.6 times. Your function runs while the sink is locked, so it must not log to that sink. If it
+throws, that sink drops the line and the [error handler](#errors-and-the-error-handler) is called.
+
+**In tests**, `testing::stable_options()` sets `terminate_on_duplicate_key`, so a [capture
+logger](#testing-your-logging) ends the program on a repeated key.
+
+**Before you log**, call `jspdlog::reserved_keys(options)`. It returns the keys that a field must not use in a
 sink with these options:
 
 ```cpp
@@ -340,9 +361,12 @@ for (const std::string &key : jspdlog::reserved_keys(options))
 The list does not include the exception key, `error` by default. That key is reserved only in lines that log an
 exception. If you pass fields to exception calls, check `options.exception.key` too.
 
-**On every line, in every build**, define your own `JSPDLOG_ASSERT` that also runs in release builds. Define it the same
-way in every source file, before you include jspdlog. jspdlog then checks every line for repeated keys, and checks
-that your serializers write exactly one value.
+### Your own assert
+
+jspdlog checks its own use through `JSPDLOG_ASSERT`, which calls `assert` by default. It finds a serializer that does
+not write exactly one value, a null pointer as a key and, before C++20, a format string with fewer `{}` than arguments.
+To run these checks in release builds too, define your own macro. Define it the same way in every source file, before
+you include jspdlog.
 
 The inline functions of jspdlog use `JSPDLOG_ASSERT`. So the macro and `NDEBUG` must be the same in every source file of
 a program, also in debug builds without your own macro. Otherwise the program breaks the one definition rule, as it does
@@ -572,6 +596,7 @@ Options belong to a sink, not to a logger. If several loggers share a sink, see
 | `eol`                            | `"\n"`              | the line ending, the same on every platform              |
 | `static_fields`                  | none                | fields written in every line, below                      |
 | `max_line_size`, `truncated_key` | off, `truncated`    | see [Long lines](#long-lines)                            |
+| `on_duplicate_key`               | none                | see [Duplicate keys](#duplicate-keys)                    |
 
 `timestamp` is a `timestamp_options`:
 
@@ -782,8 +807,8 @@ TEST_CASE("checkout logs the order id")
   search it. It throws `std::invalid_argument` when the value is not a string, such as a number or `null`. For a nested
   string, pass it the object that `value_of` returns:
   `string_of(*value_of(sink->last(), "source"), "file") == "main.cpp"`.
-- Debug builds already stop on a repeated key, before a sink sees the line. `duplicate_keys` is for tests that run with
-  `NDEBUG`. To check every line of a debug build, use your own `JSPDLOG_ASSERT`.
+- `stable_options()` also ends the program when a line has a key twice, in every build. For a test that allows such
+  lines, clear `on_duplicate_key` in the options, and find the keys with `duplicate_keys`.
 
 Example: [15_testing.cpp](example/15_testing.cpp).
 
@@ -898,6 +923,22 @@ void audit(const jspdlog::json_logger &log, jspdlog::message_t<Args...> message,
 
 audit(logger, "{} items removed", n);
 ```
+
+A helper that takes fields should use `const jspdlog::call_fields &` as the parameter. A braced list then stays lazy, as
+in a direct call: its values are serialized only when the line is written. With `const jspdlog::fields &`, they are
+serialized at every call, also when the level is off.
+
+```cpp
+void audit(const jspdlog::json_logger &log, const jspdlog::call_fields &f, jspdlog::call_site where = {})
+{
+    log.at(where).info(f, "audit");  // records the line of audit's caller
+}
+
+audit(logger, {"user", user, "removed", n});
+```
+
+Use `call_fields` only as a parameter. It refers to the values and does not copy them, so a variable of this type would
+refer to temporaries that are gone. Clang warns about that. To keep fields, use a `fields` object.
 
 Example: [08_source_location.cpp](example/08_source_location.cpp).
 
@@ -1035,6 +1076,7 @@ If something fails inside a logging call, you get a placeholder in the line or a
 | A serializer or lazy value                                | The value is `"<jspdlog: serializer threw: what()>"`       |
 | Writing the exception of a call                           | Its type is `"<jspdlog: exception writer threw>"`          |
 | Formatting the message                                    | The message is `"<jspdlog: message format threw: what()>"` |
+| No `{}` for the arguments of a message, before C++20      | The message ends with a note                               |
 | A sink, a flush, the async queue                          | The error handler is called                                |
 | `std::bad_alloc` or a payload section too large to encode | The error handler is called, and the line is dropped       |
 
@@ -1093,17 +1135,17 @@ Example: [17_error_handler.cpp](example/17_error_handler.cpp).
 
 ## Working with spdlog
 
-jspdlog is a thin layer over spdlog. The `json_logger` constructors install a `json_formatter` on each sink;
-`json_logger::wrap` leaves the existing formatters alone. The formatter writes the whole line. Almost everything in
-spdlog still works:
+jspdlog is a thin layer over spdlog. The `json_logger` constructors install a `json_formatter` on each sink. For an
+existing `spdlog::logger`, use `json_logger::wrap`. With options it does the same, and with `jspdlog::keep_formatters`
+it leaves the existing formatters alone. The formatter writes the whole line. Almost everything in spdlog still works:
 
-| Safe                                                                       | Needs care                                              | Breaks the JSON output                             |
-| -------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
-| any sink that formats lines: console, files, custom sinks from `base_sink` | sinks that write the raw message                        | `set_pattern()` or `set_formatter()` on the logger |
-| levels, `flush_on()`, `flush()`, the error handler                         | sinks added later, and sinks shared with a plain logger | the same globally on a registered logger (v1)      |
-| async through `async_sink` (v2) or `wrap()` (v1)                           | `wrap` on a sink that has no `json_formatter`           |                                                    |
-| logging through `spdlog_logger()` and spdlog's macros: the text is escaped | the lifetime of spdlog v1's async thread pool           |                                                    |
-| v1 `enable_backtrace()`, `dup_filter_sink`, the v1 registry and `get()`    | `SPDLOG_LEVEL_NAMES`, which changes the `level` values  |                                                    |
+| Safe                                                                       | Needs care                                               | Breaks the JSON output                             |
+| -------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
+| any sink that formats lines: console, files, custom sinks from `base_sink` | sinks that write the raw message                         | `set_pattern()` or `set_formatter()` on the logger |
+| levels, `flush_on()`, `flush()`, the error handler                         | sinks added later, and sinks shared with a plain logger  | the same globally on a registered logger (v1)      |
+| async through `async_sink` (v2) or `wrap()` (v1)                           | `keep_formatters` on a sink that has no `json_formatter` |                                                    |
+| logging through `spdlog_logger()` and spdlog's macros: the text is escaped | the lifetime of spdlog v1's async thread pool            |                                                    |
+| v1 `enable_backtrace()`, `dup_filter_sink`, the v1 registry and `get()`    | `SPDLOG_LEVEL_NAMES`, which changes the `level` values   |                                                    |
 
 [DESIGN.md](DESIGN.md) explains how jspdlog works inside spdlog, and why.
 
@@ -1125,11 +1167,12 @@ Their message is escaped into the message field, so the line is valid JSON whate
 
 Each sink has one `json_formatter`, and only the formatter applies `json_options`. So all lines of a sink follow the
 same options, whoever logged them. The `json_logger` constructors take options only to install them on the logger's
-sinks, and they replace the formatter that was there before. If you create two loggers with different options on one
-sink, both write with the options of the logger you created last.
+sinks, and they replace the formatter that was there before. If you create two loggers on one sink, both write with the
+options of the logger you created last, also when you gave it none. For a second logger with the same options, use
+`logger.clone("name")`, which leaves the sinks alone.
 
 To give each sink its own schema, set up the sinks once with `install_json_formatter`. Then wrap the loggers with
-`json_logger::wrap`, which installs nothing:
+`keep_formatters`, which installs nothing:
 
 ```cpp
 #include <jspdlog/presets.h>
@@ -1139,13 +1182,14 @@ auto console = std::make_shared<spdlog::sinks::stdout_sink_mt>();
 jspdlog::install_json_formatter(*file, jspdlog::presets::ecs());
 jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
 
-auto db = jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}));
-auto http =
-    jspdlog::json_logger::wrap(std::make_shared<spdlog::logger>("http", spdlog::sinks_init_list{file, console}));
+auto db = jspdlog::json_logger::wrap(
+    std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}), jspdlog::keep_formatters);
+auto http = db.clone("http");
 // Each sink writes its own schema for both loggers, exceptions included.
 ```
 
-If a sink of a wrapped logger has no `json_formatter`, it writes jspdlog's internal format, which is not JSON.
+With `keep_formatters`, a sink that has no `json_formatter` writes jspdlog's internal format, which is not JSON. `wrap`
+has no default for its second argument, so you always choose.
 
 ### Sinks
 
@@ -1160,7 +1204,8 @@ jspdlog::json_logger logger("app", {console, file});
 ```
 
 - **Shared sinks.** Two json_loggers can share a sink. Each line carries the name of the logger that wrote it. The sink
-  has only one formatter, so use one set of options per sink, or [wrap](#options-belong-to-sinks) the loggers.
+  has only one formatter, so `clone()` the first logger, or [wrap](#options-belong-to-sinks) the loggers with
+  `keep_formatters`.
 
 - **Sinks shared with a plain spdlog logger, and sinks added later.** If you add a sink through
   `sinks().push_back(...)` or `dist_sink::add_sink`, call `install_json_formatter(*sink, options)` on it.
@@ -1195,8 +1240,8 @@ jspdlog::json_logger logger("app", {console, file});
 ### Async logging
 
 [`make_async_logger`](#async-loggers) is the easy way. To build an async logger yourself, note that the two spdlog
-versions differ. In spdlog v2, async is a sink. In spdlog v1, async is a logger type, so you install the formatter with
-`install_json_formatter` and then `wrap` the logger.
+versions differ. In spdlog v2, async is a sink. In spdlog v1, async is a logger type, so you `wrap` the logger, which
+installs the formatter.
 
 ```cpp
 // spdlog v2
@@ -1206,8 +1251,7 @@ jspdlog::json_logger logger("app", std::make_shared<spdlog::sinks::async_sink>(c
 
 // spdlog v1
 auto async = spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("app");
-jspdlog::install_json_formatter(*async);
-auto logger = jspdlog::json_logger::wrap(async);
+auto logger = jspdlog::json_logger::wrap(async, {}); // {}: the default options
 ```
 
 An spdlog v1 async logger holds only a weak reference to its thread pool. Keep the pool alive until you stop logging.
@@ -1220,10 +1264,10 @@ Several threads can log through the same `json_logger`, its copies and its child
 ### Registry and default logger
 
 jspdlog never registers its loggers and never changes spdlog's global state. You can still register a json_logger's
-`spdlog::logger` in the spdlog v1 registry. It is then safe with `get`, `drop`, `set_level`, `flush_on`,
-`flush_every`, `cfg::load_env_levels` and `set_error_handler`. But `set_pattern`, `set_formatter` and
-`initialize_logger` replace the formatter on its sinks. After `create_async`, call `install_json_formatter` last, then
-`wrap`. spdlog v2 has no registry, only a global logger.
+`spdlog::logger` in the spdlog v1 registry. It is then safe with `get`, `drop`, `set_level`, `flush_on`, `flush_every`,
+`cfg::load_env_levels` and `set_error_handler`. But `set_pattern`, `set_formatter` and `initialize_logger` replace the
+formatter on its sinks. After `create_async`, call `wrap` with your options last. spdlog v2 has no registry, only a
+global logger.
 
 ### Compile-time settings
 
@@ -1293,8 +1337,8 @@ If a module breaks the rule, its lines are still valid JSON, but their fields en
 
 | What a module does with a sink it does not own                 | What happens                                              |
 | -------------------------------------------------------------- | --------------------------------------------------------- |
-| `wrap()` and log                                               | Its lines have the fields inside the message              |
-| construct or `install_json_formatter`                          | The owner's lines have the fields inside the message      |
+| `wrap(logger, keep_formatters)` and log                        | Its lines have the fields inside the message              |
+| construct, `wrap(logger, options)` or `install_json_formatter` | The owner's lines have the fields inside the message      |
 | `error_handler` with that sink as `error_report_options::sink` | The sink's formatter escapes each report into the message |
 
 Debug builds report a line with another module's token, or from another jspdlog version, through `JSPDLOG_ASSERT`. All
@@ -1311,7 +1355,7 @@ truncated field and closing brace already exceed the limit. The limit excludes t
 
 **Nesting.** One value can open at most 256 objects and arrays inside each other (`json_writer::MAX_DEPTH`). This stops a
 deeply nested value, for example one parsed from untrusted input, from overflowing the stack. A deeper value fails like
-a serializer that throws. In a braced list it becomes a placeholder, and `fields::insert` and `with()` throw
+a serializer that throws. In a braced list it becomes a placeholder, and `fields::set` and `with()` throw
 `std::length_error`. The limit does not look inside `raw_json` or values written by `jspdlog/glaze.h`, because glaze
 writes them itself.
 
@@ -1325,7 +1369,7 @@ These can still produce invalid or surprising output:
 
 - sinks that write the raw message, and `set_pattern()` or `set_formatter()` on a sink (see
   [Working with spdlog](#working-with-spdlog))
-- [duplicate keys](#duplicate-keys), which release builds do not check
+- [duplicate keys](#duplicate-keys), which jspdlog checks only when `on_duplicate_key` is set
 - bytes in `raw_json` that are not valid UTF-8, which jspdlog never checks
 - a `std::multimap` value, which can write a key twice
 - two different invalid keys that are replaced by the same text, written by a serializer, a map or a braced list
@@ -1372,7 +1416,7 @@ in namespace `jspdlog`.
 | Name                                                                                                                                 | Header            | Purpose                                                            | See                                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
 | `json_logger`                                                                                                                        | `jspdlog.h`       | The logger: levels, `log`, `with`, `clone`, `at`                   | [Logging calls](#logging-calls)                     |
-| `json_logger::wrap`                                                                                                                  | `jspdlog.h`       | Wrap an existing `spdlog::logger`                                  | [Options belong to sinks](#options-belong-to-sinks) |
+| `json_logger::wrap`, `keep_formatters`                                                                                               | `jspdlog.h`       | Wrap an existing `spdlog::logger`                                  | [Options belong to sinks](#options-belong-to-sinks) |
 | `level`                                                                                                                              | `jspdlog.h`       | spdlog's level type of either version                              | [spdlog v1 and v2](#spdlog-v1-and-v2)               |
 | `level_from_name`, `level_from_env`                                                                                                  | `jspdlog.h`       | A level from its name or an environment variable, empty if unknown | [FAQ](#faq)                                         |
 | `fields`                                                                                                                             | `jspdlog.h`       | Typed keys and values, serialized when built                       | [Fields](#fields-and-child-loggers)                 |
@@ -1386,8 +1430,10 @@ in namespace `jspdlog`.
 | `level_name_table`                                                                                                                   | `jspdlog.h`       | The type of `json_options::level_names`                            | [Configuring the output](#configuring-the-output)   |
 | `presets::ecs`, `gcp`, `datadog`, `otel`                                                                                             | `presets.h`       | Filled `json_options` for common schemas                           | [Schema presets](#schema-presets)                   |
 | `json_formatter`, `install_json_formatter`                                                                                           | `jspdlog.h`       | The formatter of a sink                                            | [Working with spdlog](#working-with-spdlog)         |
-| `reserved_keys`, `JSPDLOG_ASSERT`                                                                                                    | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
+| `JSPDLOG_ASSERT`                                                                                                                     | `jspdlog.h`       | Report misuse your own way                                         | [Your own assert](#your-own-assert)                 |
+| `reserved_keys`, `duplicate_key`, `terminate_on_duplicate_key`                                                                       | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
 | `call_site`, `located_logger`                                                                                                        | `jspdlog.h`       | Log for your caller                                                | [Call sites](#call-sites)                           |
+| `call_fields`                                                                                                                        | `jspdlog.h`       | The fields parameter of a wrapper that forwards a braced list      | [Call sites](#call-sites)                           |
 | `message_t`                                                                                                                          | `jspdlog.h`       | The message parameter of a wrapper that forwards a format string   | [Call sites](#call-sites)                           |
 | `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                                                        | `macros.h`        | Level macros                                                       | [Skipping work](#skipping-work-when-a-level-is-off) |
 | `error_handler`, `error_report_options`                                                                                              | `error_handler.h` | Report logging errors as JSON                                      | [Errors](#errors-and-the-error-handler)             |

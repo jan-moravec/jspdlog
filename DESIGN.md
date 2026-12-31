@@ -62,7 +62,7 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 1. **The call.** Every call form ends in `json_logger::dispatch_`. It first calls `processes_(level)`, which is
    `should_log`, plus on spdlog v1 a check whether the backtrace would store the call. If the answer is no, the call
-   returns. A braced list of fields is a `detail::call_fields`. That is an array of up to 16 references. Each reference
+   returns. A braced list of fields is a `call_fields`. That is an array of up to 16 references. Each reference
    holds a view of the key, a pointer to the value, and a function pointer that knows the value's type. Nothing is
    copied or serialized yet. That is why a disabled call costs almost nothing, and why the list has a fixed size.
 1. **Into spdlog.** `emit_` serializes the fields, the exception and the message into one buffer and passes it to
@@ -137,8 +137,10 @@ The formatter writes the line, so the options belong to the formatter. Every lin
 options, for header keys and exception keys alike, whoever logged it. If options belonged to loggers, two loggers could
 write different schemas into one file, and no log pipeline could parse it.
 
-The `json_logger` constructors install a formatter on every sink, because a program with one logger and one schema
-needs exactly that. `wrap` installs nothing. It is for programs that set up each sink with its own schema.
+The `json_logger` constructors install a formatter on every sink, because a program with one logger and one schema needs
+exactly that. `wrap` takes either options, which it installs the same way, or `keep_formatters`, for programs that set
+up each sink with its own schema. It has no form without either. Installing the default options would silently replace a
+schema, and installing nothing would show the payload on a sink that has no `json_formatter`.
 
 ## Loggers and fields
 
@@ -152,19 +154,21 @@ thread-safety requirements.
 `clone()` creates a new `spdlog::logger` with `spdlog::logger::clone`. It holds the new logger through an aliasing
 shared pointer, which also owns the original logger. So a clone keeps the worker thread of an async logger alive.
 
-A `fields` object serializes each value when it is inserted. All fields live in one `std::string`, and each field
+A `fields` object serializes each value when it is set. All fields live in one `std::string`, and each field
 starts with its comma. A small index stores the offset, size and key size of each field. The variadic constructor
 reserves space for the index and estimates the text size, but large values can require additional allocations. Adding
 the bound fields to a line is a single copy. A lookup scans the keys one by one, which is faster than a map for the few
-keys a line usually has. Inserting a key that already exists replaces its value in place, so keys keep the order of
+keys a line usually has. Setting a key that already exists replaces its value in place, so keys keep the order of
 their first insertion. If a value throws while it is being
 written, a guard removes the half-written field, so the object stays as it was.
 
-**Why the fields of a call are not merged into the line.** `with()` merges once, when the child is created. Checking
-the fields of every call against the bound fields and the reserved keys would cost time on every line. Version 0.8.0
-removed that check, and lines with call fields became 9 to 36 percent faster. So a repeated key is now the caller's
-mistake. Debug builds report it through `JSPDLOG_ASSERT`, using `detail::clashes`. That check compares every key with
-every earlier key, which takes quadratic time. That is why it is off in release builds by default.
+**Why the fields of a call are not merged into the line.** `with()` merges once, when the child is created. Checking the
+fields of every call against the bound fields and the reserved keys would cost time on every line. Version 0.8.0 removed
+that check, and lines with call fields became 9 to 36 percent faster. So a repeated key is now the caller's mistake.
+`json_options::on_duplicate_key` can report it, using `detail::find_duplicate_key`. That check compares every key with
+every earlier key, which takes quadratic time. That is why it is empty by default, and then costs one branch per line.
+It is a function and not a setting to stop or not, so that a program in production can count or record the key. It
+belongs to the options of the sink, because the reserved keys do too.
 
 ## Values
 
@@ -202,7 +206,7 @@ silently break.
 
 Logging calls are `noexcept`, and a failure should lose as little as possible.
 
-- If a serializer or a lazy value throws, `call_fields::write_item` catches the exception. It cuts the buffer back to
+- If a serializer or a lazy value throws, `call_fields::write_item_` catches the exception. It cuts the buffer back to
   where the value began, and writes a placeholder string with up to 256 bytes of `what()`. The exception of a call and
   the message are handled the same way.
 - `std::bad_alloc` is passed on, because writing a placeholder would need memory too. The same goes for
