@@ -120,6 +120,24 @@ JSPDLOG_TEST_ACCEPTS(accepts_log_single_message_v, log(jspdlog::level::info, {"k
 JSPDLOG_TEST_ACCEPTS(
     accepts_log_exception_single_v, log(jspdlog::level::err, std::declval<const std::runtime_error &>(), {"k"}, "m")
 );
+// The inner braces must not make a message of the string either, as an initializer of fmt::runtime's type would.
+JSPDLOG_TEST_ACCEPTS(accepts_nested_pair_v, info({{"k", "v"}}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_v, info({{"k"}}));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_message_v, info({{"k"}}, "m"));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_format_v, info({{"k"}}, "m {}", 1));
+JSPDLOG_TEST_ACCEPTS(accepts_nested_exception_v, error(std::declval<const std::runtime_error &>(), {{"k"}}));
+JSPDLOG_TEST_ACCEPTS(
+    accepts_nested_exception_message_v, error(std::declval<const std::runtime_error &>(), {{"k"}}, "m")
+);
+JSPDLOG_TEST_ACCEPTS(accepts_nested_log_v, log(jspdlog::level::info, {{"k"}}, "m"));
+
+template <typename Logger>
+constexpr bool rejects_every_nested_single_string()
+{
+    return !accepts_nested_v<Logger> && !accepts_nested_message_v<Logger> && !accepts_nested_format_v<Logger> &&
+           !accepts_nested_exception_v<Logger> && !accepts_nested_exception_message_v<Logger> &&
+           !accepts_nested_log_v<Logger>;
+}
 
 template <typename Logger>
 constexpr bool rejects_every_single_string()
@@ -139,6 +157,9 @@ TEST_CASE("json_logger: a braced list with a single string is rejected in every 
     STATIC_CHECK(accepts_log_pair_v<jspdlog::json_logger>);
     STATIC_CHECK(rejects_every_single_string<jspdlog::json_logger>());
     STATIC_CHECK(rejects_every_single_string<jspdlog::located_logger>());
+    STATIC_CHECK(accepts_nested_pair_v<jspdlog::json_logger>);
+    STATIC_CHECK(rejects_every_nested_single_string<jspdlog::json_logger>());
+    STATIC_CHECK(rejects_every_nested_single_string<jspdlog::located_logger>());
 }
 
 TEST_CASE("json_logger: the calls next to a rejected single string still work", "[json_logger]")

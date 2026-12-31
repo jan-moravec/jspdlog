@@ -5013,10 +5013,16 @@ public:
     }
 
 #if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT
-    /** @brief Converts fmt::runtime(...), capturing the call site of the logging function. */
+    /**
+     * @brief Converts fmt::runtime(...), capturing the call site of the logging function.
+     *
+     * It is a template that takes exactly that type, because a parameter of the type itself could be initialized from
+     * braces. Then the list in info({{"user_id"}}, "message") would be a message, and the real one would be lost.
+     */
+    template <typename R, std::enable_if_t<std::is_same_v<R, detail::runtime_format_string>, int> = 0>
     // Implicit on purpose, so that a message converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    basic_message(detail::runtime_format_string r, call_site where = call_site()) noexcept
+    basic_message(R r, call_site where = call_site()) noexcept
         : fmt_(r), is_runtime_(true), where_(where)
     {
     }
