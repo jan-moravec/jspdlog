@@ -23,6 +23,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Before C++20, a message that used none of its format arguments, such as `info("user_id", 42)`, ends with a note that
   says so. Release builds used to drop the arguments without a word.
 
+- **Breaking:** `fields::insert` is now `fields::set`, and `fields::merge` is `fields::update`. Both replace the value
+  of a key that exists, unlike the functions of the standard maps with the old names.
+
 - **Breaking:** `json_logger::wrap` needs a second argument. `wrap(logger, options)` installs a `json_formatter` on
   every sink, and `wrap(logger, {})` one with the default options. `wrap(logger, jspdlog::keep_formatters)` installs
   nothing, as `wrap(logger)` did.

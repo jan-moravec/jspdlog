@@ -108,7 +108,7 @@ void check_same_line(const T &value)
     const std::string braced_bound = f.last();
 
     fields object;
-    object.insert("k", value);
+    object.set("k", value);
     f.logger.info(object, "m");
     INFO(braced);
     CHECK(f.last() == braced);

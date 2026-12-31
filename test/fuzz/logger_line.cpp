@@ -365,11 +365,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
             field.exception = (r.byte() & 1U) != 0;
             if (field.exception)
             {
-                options.static_fields.insert(field.key, std::runtime_error(field.value));
+                options.static_fields.set(field.key, std::runtime_error(field.value));
             }
             else
             {
-                options.static_fields.insert(field.key, field.value);
+                options.static_fields.set(field.key, field.value);
             }
             sink_fields.push_back(std::move(field));
         }

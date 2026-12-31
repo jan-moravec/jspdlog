@@ -64,31 +64,31 @@ TEST_CASE("assert: a serializer must write exactly one complete value", "[assert
     SECTION("a well-formed serializer")
     {
         jspdlog::fields f;
-        f.insert("a", std::vector<int>{1, 2});
+        f.set("a", std::vector<int>{1, 2});
         CHECK(failures().empty());
     }
     SECTION("an object left open")
     {
         jspdlog::fields f;
-        f.insert("a", leaves_object_open{});
+        f.set("a", leaves_object_open{});
         CHECK(failures().size() == 1);
     }
     SECTION("no value")
     {
         jspdlog::fields f;
-        f.insert("a", writes_nothing{});
+        f.set("a", writes_nothing{});
         CHECK(failures().size() == 1);
     }
     SECTION("two values")
     {
         jspdlog::fields f;
-        f.insert("a", writes_two_values{});
+        f.set("a", writes_two_values{});
         CHECK_FALSE(failures().empty());
     }
     SECTION("a key without a value")
     {
         jspdlog::fields f;
-        f.insert("a", key_without_value{});
+        f.set("a", key_without_value{});
         CHECK_FALSE(failures().empty());
     }
 }
@@ -201,37 +201,37 @@ TEST_CASE("assert: objects and arrays must be used as what they were opened as",
     jspdlog::fields f;
     SECTION("a key inside an array")
     {
-        f.insert("a", key_in_array{});
+        f.set("a", key_in_array{});
         CHECK(failures().size() == 1);
         CHECK(failures().front() == "jspdlog: key inside an array");
     }
     SECTION("a value without a key inside an object")
     {
-        f.insert("a", value_without_key{});
+        f.set("a", value_without_key{});
         CHECK(failures().size() == 1);
         CHECK(failures().front() == "jspdlog: a value without a key in an object");
     }
     SECTION("an object closed as an array")
     {
-        f.insert("a", object_closed_as_array{});
+        f.set("a", object_closed_as_array{});
         CHECK_FALSE(failures().empty());
         CHECK(failures().front() == "jspdlog: end_array closes an object");
     }
     SECTION("an array closed as an object")
     {
-        f.insert("a", array_closed_as_object{});
+        f.set("a", array_closed_as_object{});
         CHECK_FALSE(failures().empty());
         CHECK(failures().front() == "jspdlog: end_object closes an array");
     }
     SECTION("nesting to the limit with both kinds is clean")
     {
-        f.insert("a", deep_mixed{});
+        f.set("a", deep_mixed{});
         CHECK(failures().empty());
     }
     SECTION("a container reuses the bit of a level that held another kind")
     {
-        f.insert("a", std::vector<std::vector<int>>{{1}, {2}});
-        f.insert("b", std::vector<jspdlog::fields>{jspdlog::fields{"x", 1}, jspdlog::fields{"y", 2}});
+        f.set("a", std::vector<std::vector<int>>{{1}, {2}});
+        f.set("b", std::vector<jspdlog::fields>{jspdlog::fields{"x", 1}, jspdlog::fields{"y", 2}});
         CHECK(failures().empty());
     }
 }

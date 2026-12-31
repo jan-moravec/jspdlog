@@ -84,12 +84,12 @@ bool read_lower_hex(std::string_view text, std::array<std::uint8_t, N> &out) noe
     return true;
 }
 
-/** @brief Inserts bytes as a string of lowercase hex digits. */
+/** @brief Sets a key to bytes written as a string of lowercase hex digits. */
 template <std::size_t N>
-void insert_hex(fields &f, std::string_view key, const std::array<std::uint8_t, N> &bytes)
+void set_hex(fields &f, std::string_view key, const std::array<std::uint8_t, N> &bytes)
 {
     const auto text = lower_hex(bytes);
-    f.insert(key, std::string_view{text.data(), text.size()});
+    f.set(key, std::string_view{text.data(), text.size()});
 }
 
 } // namespace detail
@@ -183,7 +183,7 @@ struct trace_keys
  * @brief Returns the trace context as fields to bind with json_logger::with.
  *
  * The IDs are written in lowercase hex, and the flags as two hex digits, in this order. A context that is not valid,
- * such as the one a tracing library returns when no span is active, gives no fields. Like fields::insert, it throws
+ * such as the one a tracing library returns when no span is active, gives no fields. Like fields::set, it throws
  * std::invalid_argument for a key in keys that escaping would change.
  *
  * @code
@@ -202,11 +202,11 @@ struct trace_keys
     fields f;
     if (ctx.valid())
     {
-        detail::insert_hex(f, keys.trace_id, ctx.trace_id);
-        detail::insert_hex(f, keys.span_id, ctx.span_id);
+        detail::set_hex(f, keys.trace_id, ctx.trace_id);
+        detail::set_hex(f, keys.span_id, ctx.span_id);
         if (keys.trace_flags)
         {
-            detail::insert_hex(f, *keys.trace_flags, std::array<std::uint8_t, 1>{{ctx.trace_flags}});
+            detail::set_hex(f, *keys.trace_flags, std::array<std::uint8_t, 1>{{ctx.trace_flags}});
         }
     }
     return f;
@@ -252,9 +252,9 @@ namespace presets
         }
         const auto id = jspdlog::detail::lower_hex(ctx.trace_id);
         trace.append(id.data(), id.size());
-        f.insert("logging.googleapis.com/trace", trace);
-        jspdlog::detail::insert_hex(f, "logging.googleapis.com/spanId", ctx.span_id);
-        f.insert("logging.googleapis.com/trace_sampled", (ctx.trace_flags & 0x01U) != 0);
+        f.set("logging.googleapis.com/trace", trace);
+        jspdlog::detail::set_hex(f, "logging.googleapis.com/spanId", ctx.span_id);
+        f.set("logging.googleapis.com/trace_sampled", (ctx.trace_flags & 0x01U) != 0);
     }
     return f;
 }

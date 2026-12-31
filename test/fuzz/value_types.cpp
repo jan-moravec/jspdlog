@@ -360,9 +360,9 @@ struct builder
             const auto number = r.value<std::int8_t>();
             const bool flag = (r.byte() & 1U) != 0;
             jspdlog::fields f;
-            f.insert(key, value);
-            f.insert("n", number);
-            f.insert("flag", flag);
+            f.set(key, value);
+            f.set("n", number);
+            f.set("flag", flag);
             n.model = fuzz::ojson::object(
                 {{fuzz::written_text(key), fuzz::written_text(value)}, {"n", number}, {"flag", flag}}
             );

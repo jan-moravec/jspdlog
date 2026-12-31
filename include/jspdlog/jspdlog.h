@@ -2061,15 +2061,15 @@ private:
 };
 
 /**
- * @brief Typed key/value fields for a log line, serialized when they are inserted.
+ * @brief Typed key/value fields for a log line, serialized when they are set.
  *
  * Pass them per call, usually as a braced list such as {"user_id", 42, "ok", true}, or bind them to a child logger with
  * json_logger::with. Values keep their JSON type, so numbers and booleans stay filterable as such. Fields keep the
- * order in which their keys were first inserted. Inserting a key that exists replaces its value and keeps its position,
- * and when two sets are merged the right-hand side wins.
+ * order in which their keys were first set. Setting a key that exists replaces its value and keeps its position, and
+ * update and operator+ do the same for every field of the right-hand side.
  *
  * A key is written exactly as it is given. So it must be valid UTF-8, with no quote, backslash or control character,
- * and the constructor and insert throw std::invalid_argument for any other key. Names that come from data belong in a
+ * and the constructor and set throw std::invalid_argument for any other key. Names that come from data belong in a
  * map value, whose keys are escaped. A braced list passed to a logging call escapes such a key instead.
  *
  * Fields are meant to be small. A lookup scans the keys, which is faster than a map for the handful of keys a log line
@@ -2084,7 +2084,7 @@ private:
 class fields
 {
 public:
-    /** @brief Creates an empty set. Add fields with insert or merge. */
+    /** @brief Creates an empty set. Add fields with set or update. */
     fields() = default;
 
     /**
@@ -2102,37 +2102,38 @@ public:
     }
 
     /**
-     * @brief Inserts any value that has a JSON form, as json_writer lists them.
+     * @brief Sets a key to any value that has a JSON form, as json_writer lists them. A key that exists gets the new
+     * value at its old position.
      *
-     * The key is copied at once, so it can be a temporary. An existing key gets the new value at its old position. A
-     * type without a JSON form, a wide character and a pointer other than a C string are rejected at compile time. Give
-     * your own types a JSON form with jspdlog_serialize or a specialization of serializer.
+     * The key is copied at once, so it can be a temporary. A type without a JSON form, a wide character and a pointer
+     * other than a C string are rejected at compile time. Give your own types a JSON form with jspdlog_serialize or a
+     * specialization of serializer.
      *
      * Throws std::invalid_argument for a key that escaping would change, as the class describes, and std::length_error
      * if the fields would exceed 4 GiB. The fields are then unchanged.
      */
     template <typename T>
-    void insert(std::string_view key, const T &value)
+    void set(std::string_view key, const T &value)
     {
         detail::require_plain_field_key(key);
         put_value_(key, value);
     }
 
     /**
-     * @brief Inserts under a char array key. The key ends at its first null character or at the end of the array, so a
+     * @brief Sets a char array key. The key ends at its first null character or at the end of the array, so a
      * buffer without a null character is not read past its end.
      */
     template <std::size_t N, typename T>
-    void insert(const char (&key)[N], const T &value)
+    void set(const char (&key)[N], const T &value)
     {
-        insert(detail::char_array_view(key), value);
+        set(detail::char_array_view(key), value);
     }
 
     /**
-     * @brief Adds every field of other. Where both have a key, the value from other wins and the key keeps its
+     * @brief Sets every field of other. Where both have a key, the value from other wins and the key keeps its
      * position.
      */
-    void merge(const fields &other)
+    void update(const fields &other)
     {
         if (&other == this)
         {
@@ -2145,10 +2146,10 @@ public:
         }
     }
 
-    /** @brief Returns the merge of both sets. Where both have a key, the value from rhs wins. */
+    /** @brief Returns lhs updated with rhs. Where both have a key, the value from rhs wins. */
     friend fields operator+(fields lhs, const fields &rhs)
     {
-        lhs.merge(rhs);
+        lhs.update(rhs);
         return lhs;
     }
 
@@ -2156,7 +2157,7 @@ public:
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     /** @brief The number of distinct keys. */
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
-    /** @brief Whether a key is present. A key that insert would reject is never present. */
+    /** @brief Whether a key is present. A key that set would reject is never present. */
     [[nodiscard]] bool contains(std::string_view key) const noexcept { return index_of_(key) != entries_.size(); }
     /** @brief Whether a char array key is present. It ends at its first null character or at its end. */
     template <std::size_t N>
@@ -3672,7 +3673,7 @@ struct json_options
      * Use them for what belongs to the deployment and not to a request, such as ecs.version, service.name or host.name.
      * Their keys are reserved keys, so a field of a line must not repeat one. None of them may be a header, source,
      * message or error key, or the truncated key when max_line_size is set. Like every key of a fields object, a key
-     * that escaping would change throws at once when it is inserted.
+     * that escaping would change throws at once when it is set.
      *
      * @code
      * auto options = jspdlog::presets::ecs(); // from jspdlog/presets.h
@@ -5351,7 +5352,7 @@ private:
  * is not a std::exception. If writing the exception of a call throws, it is written with the type "<jspdlog: exception
  * writer threw>" and no message. A message that fails to format, for example because a user formatter throws, is
  * written as "<jspdlog: message format threw: what()>" in the same way, and the line keeps its fields and exception.
- * Only std::bad_alloc is passed on to the error handler, and the line is dropped. fields::insert and with serialize in
+ * Only std::bad_alloc is passed on to the error handler, and the line is dropped. fields::set and with serialize in
  * the caller's code, so they throw what a serializer throws.
  *
  * A json_formatter takes fields only from payloads with its own token, and each executable and shared library may have
@@ -5453,7 +5454,7 @@ public:
             return *this;
         }
         auto ctx = std::make_shared<context_data>(ctx_());
-        ctx->values.merge(f);
+        ctx->values.update(f);
         json_logger child = *this;
         child.context_ = std::move(ctx);
         return child;

@@ -1010,7 +1010,7 @@ TEST_CASE("formatter: a static field with a key of the line throws", "[formatter
     {
         INFO(key);
         opts.static_fields.clear();
-        opts.static_fields.insert(key, 1);
+        opts.static_fields.set(key, 1);
         CHECK_THROWS_AS(jspdlog::json_formatter(opts), std::invalid_argument);
     }
     // Keys that are off, and the members of the call site object and of an exception object, are free.

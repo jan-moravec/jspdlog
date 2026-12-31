@@ -87,5 +87,5 @@ TEST_CASE("boost_json: a deeply nested value fails instead of overflowing the st
         deep = std::move(outer);
     }
     jspdlog::fields f;
-    CHECK_THROWS_AS(f.insert("v", deep), std::length_error);
+    CHECK_THROWS_AS(f.set("v", deep), std::length_error);
 }

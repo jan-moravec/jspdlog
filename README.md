@@ -265,7 +265,7 @@ logger.info({"user_id", 42, "admin", false, "ratio", 0.25, "name", "ada"}, "logi
 // ...,"user_id":42,"admin":false,"ratio":0.25,"name":"ada","message":"login"}
 
 jspdlog::fields order{"order_id", 17, "currency", "EUR"};
-order.insert("total", 12.5);
+order.set("total", 12.5);
 logger.info(order, "paid");
 ```
 
@@ -1338,7 +1338,7 @@ truncated field and closing brace already exceed the limit. The limit excludes t
 
 **Nesting.** One value can open at most 256 objects and arrays inside each other (`json_writer::MAX_DEPTH`). This stops a
 deeply nested value, for example one parsed from untrusted input, from overflowing the stack. A deeper value fails like
-a serializer that throws. In a braced list it becomes a placeholder, and `fields::insert` and `with()` throw
+a serializer that throws. In a braced list it becomes a placeholder, and `fields::set` and `with()` throw
 `std::length_error`. The limit does not look inside `raw_json` or values written by `jspdlog/glaze.h`, because glaze
 writes them itself.
 
