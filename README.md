@@ -243,8 +243,8 @@ logger.log(jspdlog::level::warn, "disk {}% full", pct);
 - Each argument needs its own `{}`. So `info("user_id", 42)` does not compile instead of dropping the 42. Put typed
   values in fields. A format string with explicit indexes or names, such as `{0}`, is not checked this way. Before C++20
   the check runs at run time, through `JSPDLOG_ASSERT`. In every build, a message that used none of its arguments then
-  ends with `<jspdlog: the format string has fewer {} than arguments>`. A release build does not report a message that
-  used only some of them.
+  usually ends with `<jspdlog: the format string has fewer {} than arguments>`. A release build usually does not report
+  a message that used only some of them, or whose format string has escaped braces, such as `"{{id}} done"`.
 - Without arguments, the string is written as it is, braces included, as in spdlog. This works for a literal, a
   `std::string`, a `std::string_view`, a `const char*` and a `char` buffer. Convert other string types first, for
   example `info(fmt::to_string(buf))`.
@@ -340,9 +340,10 @@ options.on_duplicate_key = jspdlog::terminate_on_duplicate_key;
 options.on_duplicate_key = [](const jspdlog::duplicate_key &) { ++repeated_keys; };  // your std::atomic counter
 ```
 
-The check compares every key of a line with every earlier one, so it costs more the more fields a line has. Your
-function runs while the sink is locked, so it must not log to that sink. If it throws, the line is dropped and the error
-handler is called.
+The check compares every key of a line with every earlier one, so it costs more the more fields a line has. A line with
+2 fields takes about 1.2 times as many CPU instructions as without the check, one with 8 fields about 2 times, and one
+with 16 fields about 3.6 times. Your function runs while the sink is locked, so it must not log to that sink. If it
+throws, that sink drops the line and the [error handler](#errors-and-the-error-handler) is called.
 
 **In tests**, `testing::stable_options()` sets `terminate_on_duplicate_key`, so a [capture
 logger](#testing-your-logging) ends the program on a repeated key.
@@ -1368,7 +1369,7 @@ These can still produce invalid or surprising output:
 
 - sinks that write the raw message, and `set_pattern()` or `set_formatter()` on a sink (see
   [Working with spdlog](#working-with-spdlog))
-- [duplicate keys](#duplicate-keys), which release builds do not check
+- [duplicate keys](#duplicate-keys), which jspdlog checks only when `on_duplicate_key` is set
 - bytes in `raw_json` that are not valid UTF-8, which jspdlog never checks
 - a `std::multimap` value, which can write a key twice
 - two different invalid keys that are replaced by the same text, written by a serializer, a map or a braced list

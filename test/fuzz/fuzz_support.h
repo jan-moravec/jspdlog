@@ -61,11 +61,6 @@ namespace fuzz
     fail("no duplicate key", __FILE__, __LINE__);
 }
 
-} // namespace fuzz
-
-namespace fuzz
-{
-
 /** Views the fuzzer's input bytes as text. */
 inline std::string_view as_text(const std::uint8_t *data, std::size_t size)
 {

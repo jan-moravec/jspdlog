@@ -3586,7 +3586,12 @@ struct duplicate_key
     std::string_view key;
     /** @brief The name of the logger that wrote the line. */
     std::string_view logger;
-    /** @brief The place of the logging call. */
+    /**
+     * @brief The place of the logging call.
+     *
+     * For a line without one, such as an error report, the file and the function are empty and the line is 0. Neither
+     * is ever null, so a function can make strings of them.
+     */
     call_site where;
 };
 
@@ -3703,8 +3708,8 @@ struct json_options
      *
      * The check compares every key with every earlier one, so its time grows with the square of the number of fields.
      * The function runs while the sink is locked, on the worker thread of an async logger. So it must not log to that
-     * sink. If it throws, the line is dropped and the error handler of the logger gets the exception. Each sink of a
-     * logger has a copy of it.
+     * sink. If it throws, that sink drops the line, and the error handler of the logger gets the exception. If an
+     * spdlog v2 async_sink writes to the sink, its own handler gets it instead. Each sink of a logger has a copy of it.
      */
     std::function<void(const duplicate_key &)> on_duplicate_key;
 };
@@ -4049,9 +4054,12 @@ private:
         const std::string_view key = detail::find_duplicate_key(parsed.fields, reserved_, exception_key);
         if (!key.empty())
         {
-            opts_.on_duplicate_key(
-                {key.substr(1, key.size() - 2), detail::view(msg.logger_name), call_site::of(msg.source)}
-            );
+            const call_site where = call_site::of(msg.source);
+            const bool known = where.file() != nullptr && where.line() > 0;
+            const bool named = known && where.function() != nullptr;
+            const call_site shown =
+                call_site::of(known ? where.file() : "", known ? where.line() : 0, named ? where.function() : "");
+            opts_.on_duplicate_key({key.substr(1, key.size() - 2), detail::view(msg.logger_name), shown});
         }
     }
 
@@ -5075,10 +5083,10 @@ private:
  * fmt::runtime(text), which is checked at run time. A compile-time format string needs a replacement field for each
  * argument, unless it uses explicit argument indexes or names, so info("user_id", 42) does not compile instead of
  * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT, and a
- * message that used none of its arguments ends with a note that says so. A message that used only some of them usually
- * has no note. Without arguments, a string literal, std::string, std::string_view, C string or char array is written as
- * it is, not as a format string, so braces stay as they are. This matches spdlog. A char array ends at its first null
- * character.
+ * message that used none of its arguments usually ends with a note that says so. A message whose format string has
+ * escaped braces, or that used only some of its arguments, usually has no note. Without arguments, a string literal,
+ * std::string, std::string_view, C string or char array is written as it is, not as a format string, so braces stay as
+ * they are. This matches spdlog. A char array ends at its first null character.
  *
  * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
  */

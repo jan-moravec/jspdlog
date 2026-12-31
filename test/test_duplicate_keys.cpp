@@ -306,6 +306,22 @@ TEST_CASE("duplicate keys: a report has the key, the logger and the call site", 
     CHECK(reports == std::vector<std::string>{R"(q\"|orders|a.cpp|8|run)"});
 }
 
+TEST_CASE("duplicate keys: a report of a line without a call site has empty strings", "[duplicate_keys]")
+{
+    std::vector<std::string> places;
+    auto options = test_support::deterministic_options();
+    options.on_duplicate_key = [&places](const jspdlog::duplicate_key &found) {
+        std::string place = found.where.file();
+        place.append("|").append(std::to_string(found.where.line())).append("|").append(found.where.function());
+        places.push_back(place);
+    };
+    const auto [logger, sink] = jspdlog::testing::make_capture_logger("t", options);
+    logger.at(jspdlog::call_site::of(nullptr, 0, nullptr)).info({"a", 1, "a", 2});
+    logger.at(jspdlog::call_site::of("f.cpp", 0, "f")).info({"a", 1, "a", 2});
+    logger.at(jspdlog::call_site::of("f.cpp", 7, nullptr)).info({"a", 1, "a", 2});
+    CHECK(places == std::vector<std::string>{"|0|", "|0|", "f.cpp|7|"});
+}
+
 TEST_CASE("duplicate keys: a callback that throws drops the line and calls the error handler", "[duplicate_keys]")
 {
     auto opts = test_support::deterministic_options();

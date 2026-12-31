@@ -58,8 +58,9 @@ struct error_report_options
      * error_handler throws std::invalid_argument if this key is one of the reserved_keys of format, or if escaping
      * would change it. That keeps a report written to stream free of duplicate keys. error_handler cannot see the
      * options of a sink. If the key is reserved there, the report has the key twice, and the on_duplicate_key of those
-     * options is called for it. When max_line_size shortens a report, the message is kept before this field, so a long
-     * report can lose the number.
+     * options is called for it. So terminate_on_duplicate_key ends the program then, and with a function that throws,
+     * no later report with a number reaches the sink. When max_line_size shortens a report, the message is kept before
+     * this field, so a long report can lose the number.
      */
     std::string dropped_key = "dropped";
 };
