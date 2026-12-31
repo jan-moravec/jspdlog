@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -324,15 +325,19 @@ TEST_CASE("assert: a message that used no argument says so in the line", "[asser
 {
     const fixture f;
     const std::string head = R"({"logger":"t","level":"info",)";
-    const std::string note = " <jspdlog: the format string has fewer {} than arguments>";
+    const auto with_note = [&head](std::string_view start) {
+        std::string line = head;
+        line.append(start).append(R"( <jspdlog: the format string has fewer {} than arguments>"})");
+        return line;
+    };
 
     f.logger.info("user_id", 42);
-    CHECK(f.last() == head + R"("message":"user_id)" + note + R"("})");
+    CHECK(f.last() == with_note(R"("message":"user_id)"));
     f.logger.info({"k", 1}, "user_id", 42, "x");
-    CHECK(f.last() == head + R"("k":1,"message":"user_id)" + note + R"("})");
+    CHECK(f.last() == with_note(R"("k":1,"message":"user_id)"));
     // The value is as long as the two braces it replaces, so the lengths match while an argument is left over.
     f.logger.info("a {}", 42, 43);
-    CHECK(f.last() == head + R"("message":"a 42)" + note + R"("})");
+    CHECK(f.last() == with_note(R"("message":"a 42)"));
 
     // Lines without a note: every argument is used, also at equal length or through an explicit index.
     f.logger.info("a {}", 42);
