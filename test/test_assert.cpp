@@ -556,4 +556,42 @@ TEST_CASE("assert: an argument without a replacement field is reported where the
     REQUIRE(failures().size() == 1);
     CHECK(failures().front() == "jspdlog: the format string has fewer {} than arguments; put typed values in fields");
 }
+
+TEST_CASE("assert: a message that used no argument says so in the line", "[assert]")
+{
+    const fixture f;
+    const std::string head = R"({"logger":"t","level":"info",)";
+    const std::string note = " <jspdlog: the format string has fewer {} than arguments>";
+
+    f.logger.info("user_id", 42);
+    CHECK(f.last() == head + R"("message":"user_id)" + note + R"("})");
+    f.logger.info({"k", 1}, "user_id", 42, "x");
+    CHECK(f.last() == head + R"("k":1,"message":"user_id)" + note + R"("})");
+    // The value is as long as the two braces it replaces, so the lengths match while an argument is left over.
+    f.logger.info("a {}", 42, 43);
+    CHECK(f.last() == head + R"("message":"a 42)" + note + R"("})");
+
+    // Lines without a note: every argument is used, also at equal length or through an explicit index.
+    f.logger.info("a {}", 42);
+    CHECK(f.last() == head + R"("message":"a 42"})");
+    f.logger.info("a {1}", 42, 100);
+    CHECK(f.last() == head + R"("message":"a 100"})");
+    // Not found: some arguments are used, and the length differs.
+    f.logger.info("a {} b", 1, 2);
+    CHECK(f.last() == head + R"("message":"a 1 b"})");
+    f.logger.info("{{}}", 1);
+    CHECK(f.last() == head + R"("message":"{}"})");
+    failures().clear();
+}
+#endif
+
+#if JSPDLOG_DETAIL_HAS_RUNTIME_FORMAT && !JSPDLOG_DETAIL_STD_FORMAT
+TEST_CASE("assert: a runtime format string may leave arguments out", "[assert]")
+{
+    failures().clear();
+    const fixture f;
+    f.logger.info(spdlog::fmt_lib::runtime("user_id"), 42);
+    CHECK(f.last() == R"({"logger":"t","level":"info","message":"user_id"})");
+    CHECK(failures().empty());
+}
 #endif

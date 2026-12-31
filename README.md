@@ -242,7 +242,9 @@ logger.log(jspdlog::level::warn, "disk {}% full", pct);
   `fmt::runtime(s)` for a format string known only at run time.
 - Each argument needs its own `{}`. So `info("user_id", 42)` does not compile instead of dropping the 42. Put typed
   values in fields. A format string with explicit indexes or names, such as `{0}`, is not checked this way. Before C++20
-  the check runs at run time, through `JSPDLOG_ASSERT`.
+  the check runs at run time, through `JSPDLOG_ASSERT`. In every build, a message that used none of its arguments then
+  ends with `<jspdlog: the format string has fewer {} than arguments>`. A release build does not report a message that
+  used only some of them.
 - Without arguments, the string is written as it is, braces included, as in spdlog. This works for a literal, a
   `std::string`, a `std::string_view`, a `const char*` and a `char` buffer. Convert other string types first, for
   example `info(fmt::to_string(buf))`.
@@ -1036,6 +1038,7 @@ If something fails inside a logging call, you get a placeholder in the line or a
 | A serializer or lazy value                                | The value is `"<jspdlog: serializer threw: what()>"`       |
 | Writing the exception of a call                           | Its type is `"<jspdlog: exception writer threw>"`          |
 | Formatting the message                                    | The message is `"<jspdlog: message format threw: what()>"` |
+| No `{}` for the arguments of a message, before C++20      | The message ends with a note                               |
 | A sink, a flush, the async queue                          | The error handler is called                                |
 | `std::bad_alloc` or a payload section too large to encode | The error handler is called, and the line is dropped       |
 

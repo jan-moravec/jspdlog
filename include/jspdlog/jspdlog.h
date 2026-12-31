@@ -4417,6 +4417,13 @@ std::string_view format_text(const F &f) noexcept
         return f.get();
     }
 }
+#else
+/** @brief The text of a format string. */
+template <typename F>
+spdlog::fmt_lib::string_view format_text(const F &f) noexcept
+{
+    return f;
+}
 #endif
 
 /**
@@ -4882,7 +4889,8 @@ public:
     JSPDLOG_DETAIL_FORMAT_CONSTEVAL basic_message(const S &s, call_site where = call_site()) noexcept
         : fmt_(s), where_(where)
     {
-// Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it.
+// Without consteval the check runs at each call, so it is left out where JSPDLOG_ASSERT would not report it. The line
+// itself says when no argument was used, which log_message_ finds out at a lower cost.
 #if JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL || !defined(NDEBUG) || !defined(JSPDLOG_DETAIL_DEFAULT_ASSERT)
         const spdlog::fmt_lib::string_view text = s;
         if (!detail::uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
@@ -4906,13 +4914,15 @@ public:
     // Implicit on purpose, so that a message converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
     basic_message(detail::runtime_format_string r, call_site where = call_site()) noexcept
-        : fmt_(r), where_(where)
+        : fmt_(r), is_runtime_(true), where_(where)
     {
     }
 #endif
 
     /** @brief Whether the message is written as it is. Then plain returns it, and otherwise format does. */
     [[nodiscard]] bool is_plain() const noexcept { return is_plain_; }
+    /** @brief Whether the format string comes from fmt::runtime, which may leave arguments out on purpose. */
+    [[nodiscard]] bool is_runtime() const noexcept { return is_runtime_; }
     /** @brief The text of a plain message, viewed in the caller's string. */
     [[nodiscard]] std::string_view plain() const noexcept { return plain_; }
     /** @brief The format string, which is empty for a plain message. */
@@ -4937,6 +4947,8 @@ private:
     std::string_view plain_;
     /** @brief Whether the message is plain_ and not fmt_. */
     bool is_plain_ = false;
+    /** @brief Whether fmt_ comes from fmt::runtime. */
+    bool is_runtime_ = false;
     /** @brief The call site. */
     call_site where_;
 };
@@ -4953,9 +4965,11 @@ private:
  * time where {fmt} or std::format can check it, any other compile-time format string they accept, or
  * fmt::runtime(text), which is checked at run time. A compile-time format string needs a replacement field for each
  * argument, unless it uses explicit argument indexes or names, so info("user_id", 42) does not compile instead of
- * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT. Without
- * arguments, a string literal, std::string, std::string_view, C string or char array is written as it is, not as a
- * format string, so braces stay as they are. This matches spdlog. A char array ends at its first null character.
+ * dropping 42. Typed values belong in fields. Before C++20 the check runs at run time through JSPDLOG_ASSERT, and a
+ * message that used none of its arguments ends with a note that says so. A message that used only some of them usually
+ * has no note. Without arguments, a string literal, std::string, std::string_view, C string or char array is written as
+ * it is, not as a format string, so braces stay as they are. This matches spdlog. A char array ends at its first null
+ * character.
  *
  * Logging functions take it by value, so the call site is captured by default arguments and no macro is needed.
  */
@@ -5151,6 +5165,16 @@ private:
                 write_placeholder(out, out.size(), "message format threw", nullptr);
                 return;
             }
+#if !JSPDLOG_DETAIL_FORMAT_IS_CONSTEVAL
+            // A message that used no argument is as long as its format string, unless that has escaped braces. Reading
+            // the format string only then makes the check free for the other lines.
+            const auto text = format_text(m.format());
+            if (!m.is_runtime() && msg.size() == text.size() &&
+                !uses_all_arguments(text.data(), text.size(), sizeof...(Args)))
+            {
+                append(msg, " <jspdlog: the format string has fewer {} than arguments>");
+            }
+#endif
             append_json_quoted(out, std::string_view{msg.data(), msg.size()});
         });
     }
