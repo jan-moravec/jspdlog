@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `jspdlog::call_fields` is the type of the fields parameter of the logging calls. A wrapper that takes a
+  `const call_fields &` forwards a braced list without serializing it when the level is off.
+
 - `json_options::on_duplicate_key` is called when a line has a key twice, with the key, the logger name and the call
   site. It is empty by default. `terminate_on_duplicate_key` prints them and ends the program.
 

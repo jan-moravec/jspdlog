@@ -923,6 +923,22 @@ void audit(const jspdlog::json_logger &log, jspdlog::message_t<Args...> message,
 audit(logger, "{} items removed", n);
 ```
 
+A helper that takes fields should use `const jspdlog::call_fields &` as the parameter. A braced list then stays lazy, as
+in a direct call: its values are serialized only when the line is written. With `const jspdlog::fields &`, they are
+serialized at every call, also when the level is off.
+
+```cpp
+void audit(const jspdlog::json_logger &log, const jspdlog::call_fields &f, jspdlog::call_site where = {})
+{
+    log.at(where).info(f, "audit");  // records the line of audit's caller
+}
+
+audit(logger, {"user", user, "removed", n});
+```
+
+Use `call_fields` only as a parameter. It refers to the values and does not copy them, so a variable of this type would
+refer to temporaries that are gone. Clang warns about that. To keep fields, use a `fields` object.
+
 Example: [08_source_location.cpp](example/08_source_location.cpp).
 
 ## Trace context
@@ -1416,6 +1432,7 @@ in namespace `jspdlog`.
 | `JSPDLOG_ASSERT`                                                                                                                     | `jspdlog.h`       | Report misuse your own way                                         | [Your own assert](#your-own-assert)                 |
 | `reserved_keys`, `duplicate_key`, `terminate_on_duplicate_key`                                                                       | `jspdlog.h`       | Find keys a line writes twice                                      | [Duplicate keys](#duplicate-keys)                   |
 | `call_site`, `located_logger`                                                                                                        | `jspdlog.h`       | Log for your caller                                                | [Call sites](#call-sites)                           |
+| `call_fields`                                                                                                                        | `jspdlog.h`       | The fields parameter of a wrapper that forwards a braced list      | [Call sites](#call-sites)                           |
 | `message_t`                                                                                                                          | `jspdlog.h`       | The message parameter of a wrapper that forwards a format string   | [Call sites](#call-sites)                           |
 | `JSPDLOG_TRACE` ... `JSPDLOG_CRITICAL`, `JSPDLOG_LOG`, `JSPDLOG_ACTIVE_LEVEL`                                                        | `macros.h`        | Level macros                                                       | [Skipping work](#skipping-work-when-a-level-is-off) |
 | `error_handler`, `error_report_options`                                                                                              | `error_handler.h` | Report logging errors as JSON                                      | [Errors](#errors-and-the-error-handler)             |

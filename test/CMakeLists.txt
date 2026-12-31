@@ -174,6 +174,10 @@ set(JSPDLOG_COMPILE_FAIL_EXTRA)
 if(JSPDLOG_TEST_HAS_CONSTEVAL)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args unused_argument unused_second_argument)
 endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # Only Clang has the attribute that finds it.
+    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA call_fields_variable)
+endif()
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA nlohmann_without_header)
 endif()
@@ -199,6 +203,7 @@ set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_second_argument "format_string_has_fewer_
 set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string "deleted")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string_with_message "deleted")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_exception_single_string "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_call_fields_variable "will be destroyed at the end of the full-expression")
 # Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
 set(JSPDLOG_COMPILE_FAIL_EXPECT_no_exceptions "jspdlog needs C\\+\\+ exceptions")
 
@@ -262,6 +267,9 @@ if(MSVC)
     target_compile_options(compile_fail_no_exceptions PRIVATE /EHs-c-)
 else()
     target_compile_options(compile_fail_no_exceptions PRIVATE -fno-exceptions)
+endif()
+if(TARGET compile_fail_call_fields_variable)
+    target_compile_options(compile_fail_call_fields_variable PRIVATE -Werror=dangling)
 endif()
 
 if(JSPDLOG_TEST_WITH_NLOHMANN)

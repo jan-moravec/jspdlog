@@ -192,6 +192,16 @@
 #define JSPDLOG_DETAIL_COLD
 #endif
 
+// Marks a constructor parameter that the object refers to, so that Clang warns about an object that outlives it.
+#ifdef __clang__
+#if __has_cpp_attribute(clang::lifetimebound)
+#define JSPDLOG_DETAIL_LIFETIMEBOUND [[clang::lifetimebound]]
+#endif
+#endif
+#ifndef JSPDLOG_DETAIL_LIFETIMEBOUND
+#define JSPDLOG_DETAIL_LIFETIMEBOUND
+#endif
+
 #ifdef __cpp_consteval
 // consteval where the compiler has it, else constexpr. That is a compile-time check in C++20, and a run-time one in
 // C++17.
@@ -4693,8 +4703,8 @@ write_placeholder(spdlog::memory_buf_t &out, std::size_t size, std::string_view 
  *
  * A braced list is kept as references to its keys and values, which live until the end of the full expression that
  * contains the call, and is serialized only when the line is written. So a call at a disabled level serializes nothing.
- * A fields object is referenced whole, because it is already serialized. It is not copyable, and user code never names
- * it.
+ * A fields object is referenced whole, because it is already serialized. It is not copyable. User code names it as
+ * jspdlog::call_fields.
  */
 class call_fields
 {
@@ -4708,7 +4718,7 @@ public:
     /** @brief Refers to a fields object, which must outlive the call. */
     // Implicit on purpose, so that a fields object can be passed to a logging call as it is.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    call_fields(const fields &f) noexcept
+    call_fields(const fields &f JSPDLOG_DETAIL_LIFETIMEBOUND) noexcept
         : named_(&f)
     {
     }
@@ -4721,7 +4731,11 @@ public:
     template <typename K, typename V, typename... Rest>
     // Implicit on purpose, so that a braced list converts at the call.
     // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,google-explicit-constructor,misc-explicit-constructor)
-    call_fields(const K &key, const V &value, const Rest &...rest) noexcept
+    call_fields(
+        const K &key JSPDLOG_DETAIL_LIFETIMEBOUND,
+        const V &value JSPDLOG_DETAIL_LIFETIMEBOUND,
+        const Rest &...rest JSPDLOG_DETAIL_LIFETIMEBOUND
+    ) noexcept
     {
         static_assert(sizeof...(Rest) % 2 == 0, "fields: expected key/value pairs");
         static_assert(
@@ -4735,11 +4749,8 @@ public:
     call_fields &operator=(const call_fields &) = delete;
     ~call_fields() = default;
 
-    /** @brief The fields object this refers to, or null for a braced list. */
-    [[nodiscard]] const fields *named() const noexcept { return named_; }
-
-    /** @brief The number of key and value references of a braced list. */
-    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+private:
+    friend class jspdlog::json_logger;
 
     /**
      * @brief One key and value of a braced list.
@@ -4753,20 +4764,28 @@ public:
         std::string_view key;
         /** @brief The value, which the braced list owns. */
         const void *value;
-        /** @brief Writes the whole field with write_item, which restores the type of the value. */
+        /** @brief Writes the whole field with write_item_, which restores the type of the value. */
         void (*write)(spdlog::memory_buf_t &, const ref &);
     };
 
-    /** @brief The reference at index i. */
-    [[nodiscard]] const ref &at(std::size_t i) const noexcept { return refs_[i]; }
-
     /**
-     * @brief Appends a reference as a field, which is a comma, the key and the serialized value.
+     * @brief Appends the fields, each as a comma, the key and the serialized value.
      *
-     * This runs the serializer of the value. If it throws, a placeholder is written as the value, and only
+     * This runs the serializers of a braced list. If one throws, a placeholder is written as the value, and only
      * std::bad_alloc is passed on.
      */
-    static void append_ref(spdlog::memory_buf_t &out, const ref &r) { r.write(out, r); }
+    void append_to_(spdlog::memory_buf_t &out) const
+    {
+        if (named_ != nullptr)
+        {
+            append(out, writer_access::text(*named_));
+            return;
+        }
+        for (std::size_t i = 0; i < size_; ++i)
+        {
+            refs_[i].write(out, refs_[i]);
+        }
+    }
 
 #ifdef _MSC_VER
 // A lazy value that always throws makes the code after the call unreachable in these functions, which C4702 reports.
@@ -4775,7 +4794,7 @@ public:
 #endif
     /** @brief The function a reference stores to write its field. Value writes the value from its pointer. */
     template <void (*Value)(json_writer &, const void *)>
-    static void write_item(spdlog::memory_buf_t &out, const ref &r)
+    static void write_item_(spdlog::memory_buf_t &out, const ref &r)
     {
         out.push_back(',');
         append_json_quoted(out, r.key);
@@ -4806,7 +4825,6 @@ public:
         );
     }
 
-private:
     /**
      * @brief Serializes the value behind a pointer of type V. A lazy value is run first, and its result is written.
      */
@@ -4843,7 +4861,7 @@ private:
         refs_[size_++] = ref{
             key_view(key),
             static_cast<const void *>(std::addressof(value)),
-            &write_item<&write_ref_<V>>,
+            &write_item_<&write_ref_<V>>,
         };
         if constexpr (sizeof...(Rest) > 0)
         {
@@ -5060,6 +5078,27 @@ private:
  */
 template <typename... Args>
 using message_t = detail::basic_message<typename detail::type_identity<Args>::type...>;
+
+/**
+ * @brief The fields parameter of a logging function, which takes a braced list or a fields object.
+ *
+ * Use it as the parameter type of your own wrapper, always as a const reference. A braced list then stays lazy, so its
+ * values are serialized only when the line is written. A const fields & parameter would serialize them at every call,
+ * also when the level is off, and it does not take a lazy value.
+ *
+ * @code
+ * void audit(const jspdlog::json_logger &log, const jspdlog::call_fields &f, jspdlog::call_site where = {})
+ * {
+ *     log.at(where).info(f, "audit"); // the line of audit's caller
+ * }
+ *
+ * audit(logger, {"user", user, "plan", [&] { return explain(q); }});
+ * @endcode
+ *
+ * Never make a variable, a member or a queued value of this type. It refers to the keys and values, which are often
+ * temporaries that end with the call. Clang warns about such a variable. To keep fields, use a fields object.
+ */
+using detail::call_fields;
 
 namespace detail
 {
@@ -5731,15 +5770,7 @@ private:
     void append_props_(spdlog::memory_buf_t &out, const detail::call_fields &props) const
     {
         detail::append(out, ctx_().values.text_);
-        if (const fields *named = props.named())
-        {
-            detail::append(out, named->text_);
-            return;
-        }
-        for (std::size_t i = 0; i < props.size(); ++i)
-        {
-            detail::call_fields::append_ref(out, props.at(i));
-        }
+        props.append_to_(out);
     }
 
     /** @brief Appends the payload of one line to a buffer. emit_ runs it and hands spdlog what it throws. */

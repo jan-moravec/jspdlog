@@ -62,7 +62,7 @@ each sink's json_formatter       {"timestamp":...,"logger":"app","level":"info",
 
 1. **The call.** Every call form ends in `json_logger::dispatch_`. It first calls `processes_(level)`, which is
    `should_log`, plus on spdlog v1 a check whether the backtrace would store the call. If the answer is no, the call
-   returns. A braced list of fields is a `detail::call_fields`. That is an array of up to 16 references. Each reference
+   returns. A braced list of fields is a `call_fields`. That is an array of up to 16 references. Each reference
    holds a view of the key, a pointer to the value, and a function pointer that knows the value's type. Nothing is
    copied or serialized yet. That is why a disabled call costs almost nothing, and why the list has a fixed size.
 1. **Into spdlog.** `emit_` serializes the fields, the exception and the message into one buffer and passes it to
@@ -206,7 +206,7 @@ silently break.
 
 Logging calls are `noexcept`, and a failure should lose as little as possible.
 
-- If a serializer or a lazy value throws, `call_fields::write_item` catches the exception. It cuts the buffer back to
+- If a serializer or a lazy value throws, `call_fields::write_item_` catches the exception. It cuts the buffer back to
   where the value began, and writes a placeholder string with up to 256 bytes of `what()`. The exception of a call and
   the message are handled the same way.
 - `std::bad_alloc` is passed on, because writing a placeholder would need memory too. The same goes for
