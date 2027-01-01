@@ -266,6 +266,6 @@ optional header next to it.
 | `boost_json.h`    | It needs Boost.JSON, which the user provides.                            |
 | `glaze.h`         | It needs glaze and C++23, which the user provides.                       |
 
-The code follows spdlog's naming, and every public declaration has a Doxygen comment. [AGENTS.md](AGENTS.md) holds the
+The code follows spdlog's naming, and every public type and function has a docstring. [AGENTS.md](AGENTS.md) holds the
 comment and style rules. [CONTRIBUTING.md](CONTRIBUTING.md) describes the tests, fuzzers, sanitizers and benchmarks
 that check all of the above.

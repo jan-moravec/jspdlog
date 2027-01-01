@@ -1,28 +1,16 @@
 /**
  * @file
- * @brief Functions that create a json_logger with a stdout, stderr, file, rotating file, daily file or async sink.
+ * @brief Functions that create a json_logger with a console, file or async sink.
  *
- * Each factory creates what the logger needs and returns an ordinary json_logger. Nothing is registered with spdlog,
- * and no default logger or global thread pool is used, so everything lives exactly as long as the logger and its
- * copies. Each factory takes the json_options right after the arguments of its sink, and its factory_options last, or
- * async_options for make_async_logger. Unless factory_options::error_handler names another handler, the logger reports
- * its errors as JSON lines on standard error, with the keys of its json_options.
+ * Each one returns an ordinary json_logger that owns everything it needs. Nothing is registered with spdlog, and no
+ * default logger or global thread pool is used. Errors go to standard error as JSON lines, unless
+ * factory_options::error_handler names another handler.
  *
- * make_async_logger gives its logger its own worker thread. With spdlog v1 that is a thread pool of one thread, and
- * with spdlog v2 an async_sink. The last copy of the logger writes what is queued and stops the thread.
+ * Every factory throws std::invalid_argument if its json_options would write a key twice, or contain a key that
+ * escaping would change.
  *
- * Like the json_logger constructors, every factory throws std::invalid_argument if its json_options would write a key
- * twice, or contain a key that escaping would change.
- *
- * The file factories take a std::filesystem::path, so a string, a wide string or a path all work. With spdlog v1 on
- * Windows, names are narrow unless spdlog is built with SPDLOG_WCHAR_FILENAMES, and then a name that the ANSI code page
- * cannot represent makes the factory throw spdlog::spdlog_ex. The macro must come from the build of spdlog itself, as
- * its CMake option or in tweakme.h. Defining it only in your own project does not match a prebuilt spdlog. Use
- * to_filename to give a path to a file sink that you create yourself.
- *
- * spdlog's file sinks are safe for several threads, but not for several processes. When one process rotates the file,
- * the others do not know about it. Let one process write each file, or give each process its own file name, for example
- * with the process id in it.
+ * Let only one process write to a file. spdlog's file sinks are safe for several threads, but when one process rotates
+ * the file, the others do not know about it. See docs/configuration.md, also for file names on Windows.
  *
  * @code
  * #include <jspdlog/factories.h>
@@ -196,9 +184,10 @@ make_sync_logger(std::string name, spdlog::sink_ptr sink, const json_options &op
 /**
  * @brief Returns the path in the form that spdlog's file sinks take, for a sink that you create yourself.
  *
- * With spdlog v2 that is the path. With spdlog v1 it is the native name when spdlog's filename_t is the native string
- * type, which is every POSIX system and Windows with SPDLOG_WCHAR_FILENAMES, so the name stays exact. Otherwise it is a
- * narrow name in the ANSI code page. Throws spdlog::spdlog_ex if that code page cannot represent the name.
+ * On Windows, spdlog v1 takes a narrow name in the ANSI code page, unless it was built with SPDLOG_WCHAR_FILENAMES. In
+ * all other cases the name stays exact.
+ *
+ * @throws spdlog::spdlog_ex if the code page cannot represent the name.
  *
  * @code
  * auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(jspdlog::to_filename(path), false);
@@ -234,9 +223,10 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
 /**
  * @brief Returns a logger that writes JSON lines to one file, which grows without limit.
  *
- * Use it for a short-lived program, or for a file that logrotate or a log shipper rotates. The sink is spdlog's
- * thread-safe basic_file_sink_mt. It creates missing directories, and appends to an existing file unless file.truncate
- * empties it first. Like spdlog's sink, it throws spdlog::spdlog_ex if the file cannot be opened.
+ * Use it for a short-lived program, or for a file that logrotate or a log shipper rotates. It creates missing
+ * directories, and appends to an existing file unless file.truncate empties it first.
+ *
+ * @throws spdlog::spdlog_ex if the file cannot be opened.
  *
  * @code
  * const auto logger = jspdlog::make_file_logger("app", "logs/app.log");
@@ -258,9 +248,10 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
  * @brief Returns a logger that writes JSON lines to a file, which is rotated when it would grow past rotation.max_size
  * bytes.
  *
- * The sink is spdlog's thread-safe rotating_file_sink_mt, and it keeps rotation.max_files old files besides the current
- * one. It creates missing directories, and appends to an existing file unless rotation.rotate_on_open rotates it first.
- * Like spdlog's sink, it throws spdlog::spdlog_ex if the file cannot be opened or max_size is 0.
+ * It keeps rotation.max_files old files besides the current one. It creates missing directories, and appends to an
+ * existing file unless rotation.rotate_on_open rotates it first.
+ *
+ * @throws spdlog::spdlog_ex if the file cannot be opened or max_size is 0.
  *
  * @code
  * const auto logger = jspdlog::make_rotating_file_logger("app", "app.log"); // 10 MiB files, 5 old ones kept
@@ -282,12 +273,13 @@ make_stderr_logger(std::string name, const json_options &options = {}, const fac
 }
 
 /**
- * @brief Returns a logger that writes JSON lines to one file per day, with the date in the file name.
+ * @brief Returns a logger that writes JSON lines to one file per day, with the date in the file name, such as
+ * app_2026-11-23.log.
  *
- * For example, app.log gives app_2026-11-23.log. The sink is spdlog's thread-safe daily_file_sink_mt. A new file begins
- * at the rotation time in daily, in local time. Its name has the date of the line that opens it, so a line logged
- * before the rotation time can go into the file of the previous day. It creates missing directories. Like spdlog's
- * sink, it throws spdlog::spdlog_ex if the file cannot be opened or the rotation time is not a valid time of day.
+ * A new file begins at the rotation time in daily, in local time. Its name has the date of the line that opens it, so a
+ * line logged before the rotation time can go into the file of the previous day. It creates missing directories.
+ *
+ * @throws spdlog::spdlog_ex if the file cannot be opened or the rotation time is not a valid time of day.
  *
  * @code
  * const auto logger = jspdlog::make_daily_file_logger("app", "logs/app.log", {2, 30}); // a new file at 02:30
@@ -389,16 +381,15 @@ struct owned_async_logger
 /**
  * @brief Returns a logger whose lines are written to the sinks by its own worker thread.
  *
- * The worker and its queue live as long as the last copy of the logger, including its children and the pointers that
- * spdlog_logger returns. When the last one is destroyed, the queued lines are written to the sinks and the thread is
- * joined. So that destructor can take as long as the sinks need, and it should run before main returns.
- * json_logger::clone keeps the worker alive too, but with spdlog v1, spdlog::logger::clone does not. No global thread
- * pool or registry is used, so spdlog::shutdown does not affect the logger.
+ * The worker lives as long as the last copy of the logger, including its children, its clones and the pointers that
+ * spdlog_logger returns. When the last one is destroyed, the queued lines are written and the thread is joined. That
+ * can take as long as the sinks need, and should happen before main returns. With spdlog v1, a logger from
+ * spdlog::logger::clone does not keep the worker alive.
  *
- * Values and format arguments are serialized on the calling thread, so nothing captured by reference reaches the
- * worker. flush queues a request behind the waiting lines; it does not wait for the sinks to flush. Throws
- * std::invalid_argument if a sink is null, if queue_size is 0 or above the limit of spdlog v2, or if the overflow
- * policy is not available.
+ * Fields and message are serialized on the calling thread. flush queues a request and does not wait for the sinks.
+ *
+ * @throws std::invalid_argument if a sink is null, if queue_size is 0 or above the limit of spdlog v2, or if this
+ * spdlog does not have the overflow policy.
  *
  * @code
  * auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(

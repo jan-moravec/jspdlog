@@ -1,12 +1,9 @@
 /**
  * @file
- * @brief An spdlog error handler that reports logging errors as JSON lines.
+ * @brief An spdlog error handler that reports logging errors as JSON lines and counts them.
  *
- * error_handler writes each error as one JSON line to a stream or a sink, and counts the errors. error_report_options
- * sets where and how it writes, and error_count returns the count. It never logs through spdlog, so a failing sink
- * cannot make it call itself again. It does not throw, and it skips reports that come too close together. Install it on
- * any spdlog::logger with set_error_handler, or pass it to a factory of jspdlog/factories.h. The factories install one
- * by default.
+ * Install an error_handler on any spdlog::logger with set_error_handler, or pass it to a factory of
+ * jspdlog/factories.h, which installs one by default. See docs/errors-and-limits.md.
  *
  * @copyright Copyright (c) 2026 Jan Moravec. Distributed under the MIT License, see LICENSE.
  */
@@ -52,15 +49,11 @@ struct error_report_options
     /** @brief Reports closer together than this are counted and skipped, as in spdlog's default handler. */
     std::chrono::milliseconds min_interval = std::chrono::seconds{1};
     /**
-     * @brief The key of the number of skipped reports, which the next written report carries. It applies to a stream
-     * and a sink alike.
+     * @brief The key of the number of skipped reports, which the next written report carries.
      *
-     * error_handler throws std::invalid_argument if this key is one of the reserved_keys of format, or if escaping
-     * would change it. That keeps a report written to stream free of duplicate keys. error_handler cannot see the
-     * options of a sink. If the key is reserved there, the report has the key twice, and the on_duplicate_key of those
-     * options is called for it. So terminate_on_duplicate_key ends the program then, and with a function that throws,
-     * no later report with a number reaches the sink. When max_line_size shortens a report, the message is kept before
-     * this field, so a long report can lose the number.
+     * It must not be one of the reserved_keys of format. error_handler cannot check the options of sink, where a
+     * reserved key makes a report have the key twice, and calls their on_duplicate_key. When max_line_size shortens a
+     * report, the message is kept before this field, so a long report can lose the number.
      */
     std::string dropped_key = "dropped";
 };
@@ -184,19 +177,14 @@ private:
  * @brief An spdlog error handler that writes each error as one JSON line and counts the errors.
  *
  * It never logs through spdlog, so a failing sink cannot make it call itself again or deadlock. It does not throw. If
- * writing a report fails, it writes a short plain-text line to stderr instead. It converts to spdlog::err_handler
- * implicitly. Pass it to a factory in factory_options::error_handler, install it with
- * spdlog::logger::set_error_handler, or set it in the config of an spdlog v2 async_sink. Its report sink must not be a
- * sink of the logger it serves.
+ * writing a report fails, it writes a short plain-text line to stderr instead.
  *
- * A report is a payload with the token of the module that creates the handler. So the report sink must belong to that
- * module, as json_logger describes.
+ * Reports closer together than min_interval are skipped, and the next one carries their number. Copies share this state
+ * and the count, so the copy you keep agrees with the one that spdlog holds. One handler can serve several loggers and
+ * threads. Its reports then carry the name it was created with. A moved-from handler reports nothing and counts 0.
  *
- * Reports closer together than min_interval are not written, and the next written report carries their number under
- * error_report_options::dropped_key. Copies share this state and the count, so the copy that spdlog holds and the copy
- * you keep agree, without any global state. A thread-pool worker or an async_sink thread may call the handler, and its
- * own mutex serializes the reports. One handler can serve several loggers. It then keeps one total, and its reports
- * carry the name it was created with. A moved-from handler reports nothing and counts 0.
+ * The report sink, if there is one, must belong to the module that creates the handler, and must not be a sink of a
+ * logger it serves.
  *
  * @code
  * const jspdlog::error_handler errors(logger.name());
@@ -211,7 +199,7 @@ public:
     /**
      * @brief Creates a handler whose reports carry logger_name.
      *
-     * Throws std::invalid_argument if the report options would write a key twice, or contain a key that escaping would
+     * @throws std::invalid_argument if the report options would write a key twice, or contain a key that escaping would
      * change, including the dropped key.
      */
     explicit error_handler(std::string logger_name, error_report_options options = {})
@@ -239,15 +227,12 @@ public:
     }
 
     /**
-     * @brief The number of times the handler was called.
+     * @brief The number of times the handler was called, including reports that were skipped or written nowhere.
      *
-     * This includes reports skipped because of min_interval, and reports discarded because sink and stream are both
-     * null or because the level of the sink filters them out. So a null stream turns the handler into a silent counter.
-     * It does not count lines that an async overflow policy drops, which spdlog counts itself, or the placeholders
-     * written for a value, exception or message that failed. So 0 does not mean that nothing was lost. For a formatted
-     * call made directly on the spdlog::logger, spdlog v1 calls the handler twice when a sink throws something other
-     * than a std::exception, or when a handler throws while it handles a sink error. A json_logger line counts once,
-     * unless the spdlog v1 backtrace is enabled, which makes it such a formatted call.
+     * It does not count lines that an async overflow policy drops, or the placeholders written for a value, exception
+     * or message that failed. So 0 does not mean that nothing was lost. For a formatted call made directly on the
+     * spdlog::logger, spdlog v1 can call the handler twice, for example when a sink throws something other than a
+     * std::exception.
      */
     [[nodiscard]] std::uint64_t error_count() const noexcept { return state_ ? state_->error_count() : 0; }
 

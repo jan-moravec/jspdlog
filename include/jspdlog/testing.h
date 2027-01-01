@@ -1,16 +1,13 @@
 /**
  * @file
- * @brief A sink that keeps lines in memory, so that tests can check what code logs.
+ * @brief A logger that keeps its lines in memory, so that tests can check what code logs.
  *
  * Give the code under test a logger from jspdlog::testing::make_capture_logger, then compare the lines of its
  * capture_sink with what you expect. The default options leave out the header fields that change from run to run, so
- * you can compare whole lines. The header needs nothing beyond spdlog.
+ * you can compare whole lines.
  *
- * To look at single values it has a small reader for the top-level keys of one line: value_of, string_of, keys_of and
- * duplicate_keys, and capture_sink::lines_with to find lines by their message. string_of decodes a string value; the
- * others return raw text, as the line has it. They look at top-level keys only, but value_of gives the text of a nested
- * object, which they read again. A test that wants other typed values parses the line with a JSON library. They throw
- * std::invalid_argument for text that is not one JSON object, such as a line of a sink with another formatter.
+ * To look at single values without a JSON library, value_of, string_of, keys_of and duplicate_keys read the top-level
+ * keys of one line. They throw std::invalid_argument for text that is not one JSON object.
  *
  * @code
  * #include <jspdlog/testing.h>
@@ -42,7 +39,6 @@
 #include <utility>
 #include <vector>
 
-/** @brief Helpers for tests of code that logs. */
 namespace jspdlog::testing
 {
 
@@ -256,11 +252,12 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
 } // namespace detail
 
 /**
- * @brief The JSON text of the value of a top-level key of a line, or an empty optional if the line has no such key.
+ * @brief The JSON text of a top-level value, or an empty optional if the line has no such key.
  *
- * The key is compared as the line has it, with its escapes. The value is raw JSON text, so a number is 42 and a string
- * keeps its quotes and escapes. A repeated key gives its first value. Throws std::invalid_argument if the line is not a
- * JSON object.
+ * A number is 42, and a string keeps its quotes and escapes. The key is compared as the line has it, with its escapes.
+ * A repeated key gives its first value.
+ *
+ * @throws std::invalid_argument if the line is not a JSON object.
  *
  * @code
  * CHECK(jspdlog::testing::value_of(sink->last(), "port") == "8080");
@@ -291,13 +288,13 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
 }
 
 /**
- * @brief The decoded text of a top-level string value of a line, or an empty optional if the line has no such key.
+ * @brief The text of a top-level string value, without quotes and with its escapes decoded, or an empty optional if the
+ * line has no such key.
  *
- * Use it to check a string with ==, starts_with or find, without its quotes and escapes. Every JSON escape is decoded,
- * and a \\u escape, a surrogate pair included, is written as UTF-8. The key is compared and a repeated key is read as
- * value_of does. Throws std::invalid_argument if the line is not a JSON object, or if the value is not a valid JSON
- * string, such as a number, null or an object, so that a test that expects a string fails at the call. For a nested
- * string, read the object with value_of first:
+ * Keys are looked up as in value_of. For a nested string, read the object with value_of first.
+ *
+ * @throws std::invalid_argument if the line is not a JSON object, or if the value is not a valid JSON string, such as a
+ * number or null. So a test that expects a string fails at the call.
  *
  * @code
  * CHECK(jspdlog::testing::string_of(sink->last(), "path") == "C:\\logs\\app.log");
@@ -330,7 +327,7 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
  * @brief The top-level keys of a line in order, as the line has them, without quotes. A repeated key is listed each
  * time.
  *
- * Throws std::invalid_argument if the line is not a JSON object.
+ * @throws std::invalid_argument if the line is not a JSON object.
  */
 [[nodiscard]] inline std::vector<std::string> keys_of(std::string_view line)
 {
@@ -344,8 +341,9 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
 /**
  * @brief The top-level keys that a line has more than once, each listed once, in the order of its first repeat.
  *
- * stable_options ends the program on a repeated key, so this is for options without its on_duplicate_key. Throws
- * std::invalid_argument if the line is not a JSON object.
+ * stable_options ends the program on a repeated key, so this is for options without its on_duplicate_key.
+ *
+ * @throws std::invalid_argument if the line is not a JSON object.
  */
 [[nodiscard]] inline std::vector<std::string> duplicate_keys(std::string_view line)
 {
@@ -372,9 +370,8 @@ inline std::optional<std::string> decode_json_string(std::string_view quoted)
 /**
  * @brief A sink that keeps every formatted line in memory, without the line ending.
  *
- * It keeps what its formatter writes. make_capture_logger gives it a json_formatter. For a sink that you create
- * yourself, install one with install_json_formatter, or let a json_logger constructor install it. Carriage returns and
- * line feeds at the end of a line are removed. Every member can be called while other threads log.
+ * make_capture_logger gives it a json_formatter. A sink that you create yourself gets one from a json_logger
+ * constructor or from install_json_formatter. Every member can be called while other threads log.
  */
 class capture_sink : public spdlog::sinks::base_sink<std::mutex>
 {
@@ -396,9 +393,9 @@ public:
     /**
      * @brief A copy of the lines whose message is exactly the given text, oldest first.
      *
-     * The message is the value of message_key at the top level of the line. A field or a nested key with the same text
-     * does not match. Pass the key of the preset in use, such as body for otel. Throws std::invalid_argument if a
-     * line is not a JSON object.
+     * Pass the message key of the preset in use, such as body for otel. Only the top level of a line is searched.
+     *
+     * @throws std::invalid_argument if a line is not a JSON object.
      */
     [[nodiscard]] std::vector<std::string>
     lines_with(std::string_view message, std::string_view message_key = "message") const
@@ -449,8 +446,8 @@ private:
 };
 
 /**
- * @brief The default json_options without the fields that change from run to run, which are the timestamp, process and
- * thread, and with terminate_on_duplicate_key as on_duplicate_key.
+ * @brief The default json_options without the timestamp, process and thread, which change from run to run, and with
+ * terminate_on_duplicate_key.
  *
  * So a test ends when the code under test writes a line with a key twice. Clear on_duplicate_key to allow such lines.
  */
@@ -467,16 +464,14 @@ private:
 /** @brief A logger and the sink that keeps its lines, as make_capture_logger returns them. */
 struct capture
 {
-    /** @brief The logger to hand to the code under test. */
     json_logger logger;
-    /** @brief The sink of the logger. */
     std::shared_ptr<capture_sink> sink;
 };
 
 /**
  * @brief Returns a logger at level trace, so that it writes every call, together with a new capture_sink.
  *
- * Throws std::invalid_argument if the options would write a key twice, or contain a key that escaping would change.
+ * @throws std::invalid_argument if the options would write a key twice, or contain a key that escaping would change.
  */
 [[nodiscard]] inline capture
 make_capture_logger(std::string name = "test", const json_options &options = stable_options())
