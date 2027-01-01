@@ -16,8 +16,8 @@ Facts may appear in two places. An explanation has one home, and everything else
 | Why a line of code looks odd                              | a `//` comment    |
 | How to build, test and release                            | `CONTRIBUTING.md` |
 
-Docstrings state the contract. Guides explain usage. `DESIGN.md` explains why. When a behavior changes, one or two places
-should need an edit. If you find a third, turn it into a link.
+Docstrings state the contract. Guides explain usage. `DESIGN.md` explains why. When a behavior changes, one or two
+places should need an edit. If you find a third, turn it into a link.
 
 Packages install the headers without `docs/`, so a docstring states the rule itself, and a pointer such as
 `See docs/shared-libraries.md.` only leads to more.

@@ -3,8 +3,8 @@
 [![CI](https://github.com/jan-moravec/jspdlog/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jan-moravec/jspdlog/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/jan-moravec/jspdlog/branch/main/graph/badge.svg)](https://codecov.io/gh/jan-moravec/jspdlog)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)
-![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue)
-[![License: MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue) [![License:
+MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
 jspdlog adds structured JSON logging to [spdlog](https://github.com/gabime/spdlog). Every log call writes one JSON
 object on its own line, with typed fields that Elasticsearch, Datadog or `jq` can filter without a parser. Sinks, levels
@@ -41,11 +41,11 @@ when someone rewords the message. A JSON line needs no parser. Numbers stay numb
 `status >= 500` or chart a duration, and a field such as `request_id` joins the lines of one request across functions,
 threads and services.
 
-spdlog itself has no JSON output. You can set a pattern that looks like JSON, such as `{"message":"%v"}`, but spdlog does
-not escape the message, so the first quote or line break in it breaks the line. Quill, another C++ logger, does write
-JSON. It takes the field names from placeholders in the message and keeps context in thread-local storage. In jspdlog
-the context belongs to a logger object that you pass on, so it is not lost when work moves to another thread or a
-coroutine.
+spdlog itself has no JSON output. You can set a pattern that looks like JSON, such as `{"message":"%v"}`, but spdlog
+does not escape the message, so the first quote or line break in it breaks the line. Quill, another C++ logger, does
+write JSON. It takes the field names from placeholders in the message and keeps context in thread-local storage. In
+jspdlog the context belongs to a logger object that you pass on, so it is not lost when work moves to another thread or
+a coroutine.
 
 jspdlog does not bring its own sinks, and it does not pretty-print.
 
@@ -89,9 +89,9 @@ int main()
 You need C++17 with exceptions enabled, and spdlog 1.12 or newer, or spdlog v2. If your project has no spdlog, CMake
 fetches one. CI tests GCC 11 to 14, Clang 15 to 23, AppleClang and MSVC.
 
-Besides FetchContent, you can use `add_subdirectory`, `find_package` after `cmake --install`, the vcpkg port or the Conan
-recipe in this repository, or copy [include/jspdlog](include/jspdlog) into your project.
-[Installing jspdlog](docs/install.md) has the details.
+Besides FetchContent, you can use `add_subdirectory`, `find_package` after `cmake --install`, the vcpkg port or the
+Conan recipe in this repository, or copy [include/jspdlog](include/jspdlog) into your project. [Installing
+jspdlog](docs/install.md) has the details.
 
 The library is one header, [jspdlog.h](include/jspdlog/jspdlog.h). What needs more than spdlog's core, or is not for
 everyone, is in an optional header next to it:
@@ -167,8 +167,8 @@ logger.info("ready");
 
 A `json_logger` holds an `spdlog::logger` and the bound fields. A call serializes its fields and the message into one
 string, which spdlog passes to the sinks as an ordinary message. On each sink, a `json_formatter` recognizes that string
-and writes the line around it, with the keys that the options of the sink ask for. Text from code that logs through plain
-spdlog is escaped into the message field, so those lines are valid JSON too.
+and writes the line around it, with the keys that the options of the sink ask for. Text from code that logs through
+plain spdlog is escaped into the message field, so those lines are valid JSON too.
 
 ```text
 logger.info({"k", 1}, "hi")

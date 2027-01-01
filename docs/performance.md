@@ -1,10 +1,10 @@
 # Performance
 
-Logging 10,000 lines per second with jspdlog takes about 0.1 percent of one CPU core more than plain spdlog text. That
-is about 75 to 115 nanoseconds per line, with the default settings of both.
+With the default settings of both libraries, a line of jspdlog takes about 75 to 115 nanoseconds more than a line of
+plain spdlog text. If you log 10,000 lines per second, that is about 0.1 percent of one CPU core.
 
-The table shows the time for one log call on one thread, with a sink that formats each line and throws it away. The
-message is `lost the connection to db1.example.com, trying again in 5 seconds (attempt 2 of 10)`.
+The table shows one log call on one thread. The sink formats the line and throws it away. The message is
+`lost the connection to db1.example.com, trying again in 5 seconds (attempt 2 of 10)`.
 
 | One log call                              | Linux, Clang 21 | Linux, GCC 13 | Windows, MSVC |
 | ----------------------------------------- | --------------: | ------------: | ------------: |
@@ -15,18 +15,19 @@ message is `lost the connection to db1.example.com, trying again in 5 seconds (a
 | spdlog text                               |          255 ns |        235 ns |        230 ns |
 | jspdlog (default options)                 |          190 ns |        190 ns |        280 ns |
 
-- **The process id is slow in spdlog on Linux.** spdlog asks the system for it on every line, and jspdlog remembers it.
-  That is a large part of the difference in the last two rows.
-- **Short messages show the overhead more**, because most of it is a fixed cost per line. With the default options,
-  `request 42 handled in 7 ms` takes about twice as long as with spdlog's default pattern.
-- **Writing to a file takes about 1.7 times as long** as with spdlog's default pattern, because a JSON line has more
-  bytes.
-- **A field costs about 20 to 30 ns.** Bound fields are serialized once, when you call `with`, and then only copied.
-- **A level that is off costs a few nanoseconds.** See
-  [Skipping work when a level is off](guide.md#skipping-work-when-a-level-is-off).
-- **A spdlog pattern that only looks like JSON is not a safe shortcut.** It is slower than jspdlog on Linux and about as
-  fast on Windows, and a quote in a message breaks the line.
+The last two rows look odd, since jspdlog writes more and is faster on Linux. spdlog asks the system for the process ID
+on every line there, and jspdlog remembers it.
 
-The numbers come from one machine, with Linux running in WSL 2, as the best of 15 runs, and are rounded. They are for
-the main branch and version 0.10.0. Version 0.9.0 is slower. To measure on your own machine, run `jspdlog_overhead` as
-described in [CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks).
+Most of the overhead is a fixed cost for each line, so a short message shows it more. With the default options, `request 42 handled in 7 ms` takes about twice as long as with the default pattern of spdlog. Writing to a file takes about 1.7
+times as long, because a JSON line has more bytes.
+
+A field of the call costs about 20 to 30 ns. Bound fields are cheaper, because `with()` serializes them once, and each
+line only copies the result. A call at a level that is off costs a few nanoseconds, if you [keep its arguments
+cheap](guide.md#skipping-work-when-a-level-is-off).
+
+A spdlog pattern that looks like JSON is no shortcut. It is slower than jspdlog on Linux and about as fast on Windows,
+and it does not escape the message.
+
+The numbers are for version 0.10.0 and the main branch. They come from one machine, with Linux in WSL 2, as the best of
+15 runs, and they are rounded. [CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks) describes how to run `jspdlog_overhead`
+on your own machine.

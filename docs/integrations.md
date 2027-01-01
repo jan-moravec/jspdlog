@@ -1,47 +1,83 @@
 # Integrations
 
-How jspdlog works with the rest of spdlog, with tracing and with JSON libraries.
+How jspdlog works together with the rest of spdlog, with tracing and with JSON libraries.
+
+<!-- mdformat-toc start --slug=github --no-anchors --maxlevel=3 --minlevel=2 -->
+
+- [Working with spdlog](#working-with-spdlog)
+  - [Using your own sinks](#using-your-own-sinks)
+  - [Other spdlog loggers](#other-spdlog-loggers)
+  - [Options belong to sinks](#options-belong-to-sinks)
+  - [Sinks that write the raw message](#sinks-that-write-the-raw-message)
+  - [Async logging](#async-logging)
+  - [Registry](#registry)
+  - [Compile-time settings](#compile-time-settings)
+  - [spdlog v1 and v2](#spdlog-v1-and-v2)
+- [Trace context](#trace-context)
+- [JSON libraries](#json-libraries)
+
+<!-- mdformat-toc end -->
 
 ## Working with spdlog
 
-jspdlog is a thin layer over spdlog. The `json_logger` constructors install a `json_formatter` on each sink. For an
-existing `spdlog::logger`, use `json_logger::wrap`. With options it does the same, and with `jspdlog::keep_formatters`
-it leaves the existing formatters alone. The formatter writes the whole line. Almost everything in spdlog still works:
+jspdlog replaces one part of spdlog, the formatter. Each sink of a `json_logger` gets a `json_formatter`, which writes
+the whole line. The rest of spdlog works as you know it: its sinks, levels, `flush_on()`, error handlers, and on v1 the
+registry, `dup_filter_sink` and `enable_backtrace()`. What breaks the output is anything that takes the formatter away:
 
-| Safe                                                                       | Needs care                                               | Breaks the JSON output                             |
-| -------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
-| any sink that formats lines: console, files, custom sinks from `base_sink` | sinks that write the raw message                         | `set_pattern()` or `set_formatter()` on the logger |
-| levels, `flush_on()`, `flush()`, the error handler                         | sinks added later, and sinks shared with a plain logger  | the same globally on a registered logger (v1)      |
-| async through `async_sink` (v2) or `wrap()` (v1)                           | `keep_formatters` on a sink that has no `json_formatter` |                                                    |
-| logging through `spdlog_logger()` and spdlog's macros: the text is escaped | the lifetime of spdlog v1's async thread pool            |                                                    |
-| v1 `enable_backtrace()`, `dup_filter_sink`, the v1 registry and `get()`    | `SPDLOG_LEVEL_NAMES`, which changes the `level` values   |                                                    |
+- `set_pattern()` and `set_formatter()` on the logger or a sink, and on v1 also the global functions of that name for a
+  registered logger
+- a sink that was added later and has no `json_formatter`
+- a sink that writes the raw message instead of the formatted line
 
-[DESIGN.md](../DESIGN.md) explains how jspdlog works inside spdlog, and why.
+In these cases the output shows the text that jspdlog passes through spdlog internally, which is not JSON.
+
+### Using your own sinks
+
+Pass a sink, a list of sinks or a range of them to the constructor:
+
+```cpp
+auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+    jspdlog::to_filename("app.log"), 10 * 1024 * 1024, 5);
+jspdlog::json_logger logger("app", {console, file});
+```
+
+If you add a sink afterwards, with `sinks().push_back(...)` or `dist_sink::add_sink`, call
+`jspdlog::install_json_formatter(*sink, options)` on it.
+
+Examples: [02_rotating_file.cpp](../example/02_rotating_file.cpp), [04_custom_sink.cpp](../example/04_custom_sink.cpp).
 
 ### Other spdlog loggers
 
-Loggers that jspdlog does not wrap can write JSON lines too. An example is spdlog's default logger, which third-party
-libraries often use. Install a `json_formatter` on their sinks:
+Third-party libraries often log through spdlog's default logger. Install a formatter on it, and their lines are JSON
+too:
 
 ```cpp
 jspdlog::install_json_formatter(*spdlog::default_logger());   // spdlog v1
 jspdlog::install_json_formatter(*spdlog::global_logger());    // spdlog v2
 ```
 
-Their message is escaped into the message field, so the line is valid JSON whatever they log. Do not call
-`set_pattern()` on a sink of a `json_logger`, because it replaces the formatter. Example:
-[07_third_party.cpp](../example/07_third_party.cpp).
+Whatever they log is escaped into the message field. The same happens if you log through `logger.spdlog_logger()` or
+with the macros of spdlog, so you can mix them.
+
+To add fields to a `spdlog::logger` that you already have, use `json_logger::wrap(logger, options)`. It installs a
+formatter like the constructors do, and keeps the level and the error handler.
+
+Example: [07_third_party.cpp](../example/07_third_party.cpp).
 
 ### Options belong to sinks
 
-Each sink has one `json_formatter`, and only the formatter applies `json_options`. So all lines of a sink follow the
-same options, whoever logged them. The `json_logger` constructors take options only to install them on the logger's
-sinks, and they replace the formatter that was there before. If you create two loggers on one sink, both write with the
-options of the logger you created last, also when you gave it none. For a second logger with the same options, use
-`logger.clone("name")`, which leaves the sinks alone.
+A sink has one formatter, and the formatter has the options. All lines of a sink therefore look alike, whoever wrote
+them, which is what a log pipeline needs. The consequence is easy to miss: a second `json_logger` on the same sink
+replaces the options of the first, even if you give it none. So create the second logger with `clone()`, which leaves
+the sinks alone:
 
-To give each sink its own schema, set up the sinks once with `install_json_formatter`. Then wrap the loggers with
-`keep_formatters`, which installs nothing:
+```cpp
+const auto db = logger.clone("db");
+```
+
+If each sink should have a schema of its own, set up the sinks first. Then wrap a logger with `keep_formatters`, which
+installs nothing:
 
 ```cpp
 #include <jspdlog/presets.h>
@@ -54,63 +90,39 @@ jspdlog::install_json_formatter(*console, jspdlog::presets::gcp());
 auto db = jspdlog::json_logger::wrap(
     std::make_shared<spdlog::logger>("db", spdlog::sinks_init_list{file, console}), jspdlog::keep_formatters);
 auto http = db.clone("http");
-// Each sink writes its own schema for both loggers, exceptions included.
 ```
 
-With `keep_formatters`, a sink that has no `json_formatter` writes jspdlog's internal format, which is not JSON. `wrap`
-has no default for its second argument, so you always choose.
+### Sinks that write the raw message
 
-### Sinks
+Most sinks write what the formatter gives them. These need attention:
 
-Pass one sink, a list of sinks, or an iterator range. Sinks that write raw messages need special handling, described
-below:
+| Sink                          | What to do                                       |
+| ----------------------------- | ------------------------------------------------ |
+| `syslog_sink`, `systemd_sink` | create them with `enable_formatting = true`      |
+| `android_sink`                | keep the default `use_raw_msg = false`           |
+| `ringbuffer_sink`             | use `last_formatted()`, not `last_raw()`         |
+| `callback_sink`               | format in the callback, see below                |
+| `mongo_sink`, `kafka_sink`    | not supported, they always store the raw message |
+
+Your own sink should write what its `formatter_` returns, and not `msg.payload`. In a callback, use a `json_formatter`
+that belongs to this sink alone, because it relies on the lock of the sink:
 
 ```cpp
-auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-    jspdlog::to_filename("app.log"), 10 * 1024 * 1024, 5);
-jspdlog::json_logger logger("app", {console, file});
+auto formatter = std::make_shared<jspdlog::json_formatter>(options);
+auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>([formatter](const spdlog::details::log_msg &msg) {
+    spdlog::memory_buf_t line;
+    formatter->format(msg, line);
+    send(std::string_view{line.data(), line.size()});
+});
 ```
 
-- **Shared sinks.** Two json_loggers can share a sink. Each line carries the name of the logger that wrote it. The sink
-  has only one formatter, so `clone()` the first logger, or [wrap](#options-belong-to-sinks) the loggers with
-  `keep_formatters`.
-
-- **Sinks shared with a plain spdlog logger, and sinks added later.** If you add a sink through
-  `sinks().push_back(...)` or `dist_sink::add_sink`, call `install_json_formatter(*sink, options)` on it.
-
-- **Custom sinks** should write the line that `formatter_` produces. `msg.payload` holds jspdlog's internal format, not
-  JSON. Examples: [02_rotating_file.cpp](../example/02_rotating_file.cpp),
-  [04_custom_sink.cpp](../example/04_custom_sink.cpp).
-
-- **Sinks that write the raw message** instead of the formatted line show jspdlog's internal format:
-
-  | Sink                          | What to do                                                        |
-  | ----------------------------- | ----------------------------------------------------------------- |
-  | `syslog_sink`, `systemd_sink` | Create them with `enable_formatting = true`.                      |
-  | `android_sink`                | Keep the default `use_raw_msg = false`.                           |
-  | `ringbuffer_sink`             | Use `last_formatted()`, not `last_raw()`.                         |
-  | `callback_sink`               | Format in the callback with your own `json_formatter`, see below. |
-  | `qt_sinks`                    | Safe; they call the formatter.                                    |
-  | `mongo_sink`, `kafka_sink`    | Not supported; they always store the raw payload.                 |
-
-  ```cpp
-  auto formatter = std::make_shared<jspdlog::json_formatter>(options);
-  auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>([formatter](const spdlog::details::log_msg &msg) {
-      spdlog::memory_buf_t line;
-      formatter->format(msg, line);  // callback_sink_mt calls this under its mutex
-      send(std::string_view{line.data(), line.size()});
-  });
-  ```
-
-  Do not share one `json_formatter` between sinks, because it relies on the sink's mutex. Do not send the raw payload
-  where untrusted parties can read it. It contains the token that tells jspdlog's lines apart from other text.
+Do not send the raw message to anyone you do not trust. It contains the token by which jspdlog tells its own lines from
+other text.
 
 ### Async logging
 
-[`make_async_logger`](configuration.md#async-loggers) is the easy way. To build an async logger yourself, note that the two spdlog
-versions differ. In spdlog v2, async is a sink. In spdlog v1, async is a logger type, so you `wrap` the logger, which
-installs the formatter.
+[`make_async_logger`](configuration.md#async-loggers) works the same on both versions of spdlog. If you build an async
+logger yourself, they differ. In v2, async is a sink. In v1, it is a kind of logger, which you wrap:
 
 ```cpp
 // spdlog v2
@@ -123,57 +135,54 @@ auto async = spdlog::create_async<spdlog::sinks::stdout_color_sink_mt>("app");
 auto logger = jspdlog::json_logger::wrap(async, {}); // {}: the default options
 ```
 
-An spdlog v1 async logger holds only a weak reference to its thread pool. Keep the pool alive until you stop logging.
+An async logger of v1 does not keep its thread pool alive, so the pool has to outlive your logging.
+
 Example: [05_async.cpp](../example/05_async.cpp).
 
-### Threads
+### Registry
 
-Several threads can log through the same `json_logger`, its copies and its children. As in spdlog, use the `_mt` sinks.
-
-### Registry and default logger
-
-jspdlog never registers its loggers and never changes spdlog's global state. You can still register a json_logger's
-`spdlog::logger` in the spdlog v1 registry. It is then safe with `get`, `drop`, `set_level`, `flush_on`, `flush_every`,
-`cfg::load_env_levels` and `set_error_handler`. But `set_pattern`, `set_formatter` and `initialize_logger` replace the
-formatter on its sinks. After `create_async`, call `wrap` with your options last. spdlog v2 has no registry, only a
-global logger.
+jspdlog registers nothing and changes no global state. With spdlog v1 you can register the `spdlog_logger()` of a
+`json_logger` yourself, and then `get`, `drop`, `set_level`, `flush_on`, `flush_every`, `cfg::load_env_levels` and
+`set_error_handler` work. `set_pattern`, `set_formatter` and `initialize_logger` replace the formatter. spdlog v2 has no
+registry, only a global logger.
 
 ### Compile-time settings
 
 | Setting                 | Effect on jspdlog                                                                  |
 | ----------------------- | ---------------------------------------------------------------------------------- |
 | `SPDLOG_LEVEL_NAMES`    | Changes the `level` values. The defaults are `trace` ... `warning` ... `critical`. |
-| `SPDLOG_ACTIVE_LEVEL`   | No effect on jspdlog's calls and macros; it only strips spdlog's macros.           |
-| `JSPDLOG_ACTIVE_LEVEL`  | jspdlog's own: removes the `JSPDLOG_*` macros below a level. Default: trace.       |
+| `SPDLOG_ACTIVE_LEVEL`   | None. It only removes the macros of spdlog.                                        |
+| `JSPDLOG_ACTIVE_LEVEL`  | Removes the [level macros](guide.md#level-macros) below a level. Default: trace.   |
 | `SPDLOG_NO_THREAD_ID`   | `thread` is always 0.                                                              |
-| `SPDLOG_EOL`            | No effect on jspdlog's lines; set `json_options::eol`.                             |
+| `SPDLOG_EOL`            | None. Set `json_options::eol`.                                                     |
 | `SPDLOG_USE_STD_FORMAT` | Supported with spdlog v1 and C++20. `fmt::runtime` is not available then.          |
-| `SPDLOG_NO_EXCEPTIONS`  | Not supported: the header stops with an `#error`. jspdlog needs C++ exceptions.    |
+| `SPDLOG_NO_EXCEPTIONS`  | Not supported. The header stops with an `#error`.                                  |
 
-With `SPDLOG_USE_STD_FORMAT`, use `std::runtime_format` instead of `fmt::runtime`. It works only where the standard
-library reports `__cpp_lib_format` 202311L or newer.
+With `SPDLOG_USE_STD_FORMAT`, `std::runtime_format` takes the place of `fmt::runtime`, if the standard library reports
+`__cpp_lib_format` 202311L or newer.
 
-spdlog's MDC, the `%&` flag, is global thread-local state, and jspdlog does not write it. Use `with()` instead.
+The MDC of spdlog, its `%&` flag, is not written. Use [`with()`](guide.md#fields-and-child-loggers).
 
 ### spdlog v1 and v2
 
-One header supports both versions. These differences affect your code:
+The same header supports both. `jspdlog::level` is the level type of either version, so `jspdlog::level::info` always
+works. Where your own code touches spdlog, these differences matter:
 
-| Area                | v1.x (1.12 or newer)                    | v2.x                       | With jspdlog                                         |
-| ------------------- | --------------------------------------- | -------------------------- | ---------------------------------------------------- |
-| Level type          | `spdlog::level::level_enum`             | `enum class spdlog::level` | `jspdlog::level::info` works for both                |
-| Async               | `async_logger` and a thread pool        | `async_sink`               | `make_async_logger`, or your own with `wrap()` on v1 |
-| Async `discard_new` | not in 1.12                             | yes                        | `make_async_logger` throws where it is missing       |
-| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `std::filesystem::path`               |
-| Default logger      | `spdlog::default_logger()`              | `spdlog::global_logger()`  | `install_json_formatter` on either                   |
-| Registry            | `register_logger`, `get`, `set_pattern` | removed                    | see [Registry](#registry-and-default-logger)         |
-| Async worker errors | the logger's error handler              | `async_sink`'s own handler | `make_async_logger` installs both                    |
-| `std::format` mode  | `SPDLOG_USE_STD_FORMAT` with C++20      | none                       | supported                                            |
+| Area                | v1.x (1.12 or newer)                    | v2.x                       | With jspdlog                                   |
+| ------------------- | --------------------------------------- | -------------------------- | ---------------------------------------------- |
+| Level type          | `spdlog::level::level_enum`             | `enum class spdlog::level` | `jspdlog::level`                               |
+| Async               | `async_logger` and a thread pool        | `async_sink`               | `make_async_logger`, or your own               |
+| Async `discard_new` | not in 1.12                             | yes                        | `make_async_logger` throws where it is missing |
+| File paths          | `std::string` (or `std::wstring`)       | `std::filesystem::path`    | factories take `std::filesystem::path`         |
+| Default logger      | `spdlog::default_logger()`              | `spdlog::global_logger()`  | `install_json_formatter` on either             |
+| Registry            | `register_logger`, `get`, `set_pattern` | removed                    | see [Registry](#registry)                      |
+| Async worker errors | the logger's error handler              | `async_sink`'s own handler | `make_async_logger` installs both              |
+| `std::format` mode  | `SPDLOG_USE_STD_FORMAT` with C++20      | none                       | supported                                      |
 
 ## Trace context
 
-`jspdlog/trace.h` connects your logs to distributed traces. Bind the trace and span IDs of a request to a child logger,
-and you can find every line of the request from its trace. jspdlog reads the W3C
+If your services use distributed tracing, bind the IDs of the trace to the logger of the request. You can then go from a
+trace to its log lines. `jspdlog/trace.h` reads the W3C
 [`traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header) header itself and needs no tracing library:
 
 ```cpp
@@ -187,21 +196,18 @@ void handle(const jspdlog::json_logger &logger, const request &req)
 }
 ```
 
-- `parse_traceparent` accepts version `00` exactly as the standard defines it. For a header of a later version, it
-  reads the parts that version `00` defines, as the standard requires.
-- A `trace_context` is a plain struct with `trace_id`, `span_id` and `trace_flags` as bytes. You can fill it from any
-  tracing library.
-- Each schema has its own function. All IDs are written as lowercase hex. A context that is not `valid()` adds no
-  fields.
+The names follow OpenTelemetry. To rename them, pass `trace_keys` as the second argument. The
+[presets](configuration.md#schema-presets) have functions of their own:
 
 | Function                                  | Fields                                                                                                               |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `trace_fields(ctx, keys)` (OpenTelemetry) | `trace_id`, `span_id`, `trace_flags`; `trace_keys` renames them                                                      |
+| `trace_fields(ctx, keys)`                 | `trace_id`, `span_id`, `trace_flags`                                                                                 |
 | `presets::ecs_trace_fields(ctx)`          | `trace.id`, `span.id`                                                                                                |
 | `presets::gcp_trace_fields(ctx, project)` | `logging.googleapis.com/trace` (the bare id, or `projects/<project>/traces/<id>`), `.../spanId`, `.../trace_sampled` |
 | `presets::datadog_trace_fields(ctx)`      | `trace_id`, `span_id`, the full 128-bit id in hex                                                                    |
 
-With the OpenTelemetry C++ SDK, convert its span context. jspdlog needs no OpenTelemetry header for this:
+A `trace_context` is a plain struct of bytes, so you can fill it from any tracing library. For the OpenTelemetry C++
+SDK:
 
 ```cpp
 jspdlog::trace_context from_otel(const opentelemetry::trace::SpanContext &sc)
@@ -220,19 +226,15 @@ Example: [13_trace_context.cpp](../example/13_trace_context.cpp).
 
 ## JSON libraries
 
-The core header does not depend on a JSON library. If you already have JSON text, pass it as `raw_json`. jspdlog does
-not check it, neither as JSON nor as UTF-8.
+jspdlog needs no JSON library. If you use one, include its header, and its values become field values, also inside
+containers and bound fields:
 
-```cpp
-logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded {} items", items.size());
-```
-
-Each line break in the text becomes a space, so indented JSON such as `items.dump(2)` stays on one line.
-
-**nlohmann/json.** With [`jspdlog/nlohmann.h`](../include/jspdlog/nlohmann.h), any `nlohmann::basic_json` works as a value,
-also inside containers and bound fields. Include the header in every source file that logs such values. The header
-writes the value part by part, as jspdlog writes its own values. Invalid UTF-8 in its strings is replaced, and a
-discarded value is written as `null`.
+| Header                                                    | Values                                                                                    |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`jspdlog/nlohmann.h`](../include/jspdlog/nlohmann.h)     | any `nlohmann::basic_json`                                                                |
+| [`jspdlog/rapidjson.h`](../include/jspdlog/rapidjson.h)   | `rapidjson::Value`, `rapidjson::Document`, and what `GetObject()` and `GetArray()` return |
+| [`jspdlog/boost_json.h`](../include/jspdlog/boost_json.h) | `boost::json::value`, `object`, `array` and `string`                                      |
+| [`jspdlog/glaze.h`](../include/jspdlog/glaze.h)           | `glz::generic`, and types that glaze reflects or that have `glz::meta`                    |
 
 ```cpp
 #include <jspdlog/nlohmann.h>
@@ -241,40 +243,11 @@ logger.info({"items", items}, "loaded {} items", items.size());
 // ...,"items":["alpha","beta"],"message":"loaded 2 items"}
 ```
 
-Example: [06_nlohmann_raw_json.cpp](../example/06_nlohmann_raw_json.cpp).
+Include the header in every source file that logs such values. RapidJSON values must be UTF-8.
 
-**RapidJSON.** With [`jspdlog/rapidjson.h`](../include/jspdlog/rapidjson.h), a `rapidjson::Value`, a `rapidjson::Document`
-and the views that `GetObject()` and `GetArray()` return work as values. Only the UTF-8 encoding is supported. Members
-keep their order, also when a name repeats.
-
-```cpp
-#include <jspdlog/rapidjson.h>
-
-rapidjson::Document config;
-config.Parse(text);
-logger.info({"config", config}, "loaded");
-```
-
-**Boost.JSON.** With [`jspdlog/boost_json.h`](../include/jspdlog/boost_json.h), `boost::json::value`, `object`, `array` and
-`string` work as values. The header needs only the headers of Boost.JSON 1.75 or newer.
-
-```cpp
-#include <jspdlog/boost_json.h>
-
-const boost::json::value config = boost::json::parse(text);
-logger.info({"config", config}, "loaded");
-```
-
-Both headers write the value part by part through `json_writer`. So the strings are escaped and checked as jspdlog's own
-are, integers stay integers, and NaN and infinity are written as `null`.
-
-**glaze.** With [`jspdlog/glaze.h`](../include/jspdlog/glaze.h), every type that glaze can reflect or that has `glz::meta`
-works as a value, and so does `glz::generic`. The header needs C++23, as glaze does, and is tested with glaze 9.1. It
-writes the value with `glz::write`, so it looks as glaze writes it, escapes control characters as `\u00XX` and
-replaces invalid UTF-8 in that text. Types that jspdlog already writes, such as standard containers, enums or types
-with a `jspdlog_serialize` function, keep jspdlog's form. An enum with `glz::meta` is still written by glaze when it
-is a member of a type that glaze writes. A reflected aggregate that can be called without arguments stays a
-[lazy value](guide.md#skipping-work-when-a-level-is-off), as it is without glaze.h.
+The first three write the value piece by piece as jspdlog writes its own, so strings are escaped and checked. glaze
+writes its text itself, and jspdlog only replaces invalid UTF-8 in it. Types that jspdlog already knows, such as
+containers, enums and those with a `jspdlog_serialize`, keep jspdlog's form, except inside a type that glaze writes:
 
 ```cpp
 #include <jspdlog/glaze.h>
@@ -289,4 +262,13 @@ logger.info({"limits", limits{}}, "loaded");
 // ...,"limits":{"soft":10,"hard":100},"message":"loaded"}
 ```
 
-Include each of these headers in every source file that logs the values of its library.
+For any other library, or for JSON text that you already have, use `raw_json`:
+
+```cpp
+logger.info({"items", jspdlog::raw_json{items.dump()}}, "loaded {} items", items.size());
+```
+
+jspdlog does not check this text, so it has to be valid JSON in UTF-8. Line breaks in it become spaces, so that indented
+JSON stays on one line.
+
+Example: [06_nlohmann_raw_json.cpp](../example/06_nlohmann_raw_json.cpp).

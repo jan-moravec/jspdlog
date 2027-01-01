@@ -1,23 +1,34 @@
 # Configuration
 
-How to choose what a line looks like, and where it goes.
+How to choose what a line looks like, and how to create loggers that write to the console, to files or through a worker
+thread.
+
+<!-- mdformat-toc start --slug=github --no-anchors --maxlevel=3 --minlevel=2 -->
+
+- [Configuring the output](#configuring-the-output)
+  - [Static fields](#static-fields)
+  - [Schema presets](#schema-presets)
+  - [Long lines](#long-lines)
+- [Factories](#factories)
+  - [Async loggers](#async-loggers)
+
+<!-- mdformat-toc end -->
 
 ## Configuring the output
 
-`jspdlog::json_options` controls what a line looks like. You can rename or remove the header fields, add fields to
-every line, and set the clock and the line ending:
+`jspdlog::json_options` describes the line. Change what you need and pass it to a factory or a constructor:
 
 ```cpp
 jspdlog::json_options opts;
 opts.timestamp.key = "ts";                                  // rename
-opts.process_key = std::nullopt;                            // remove
+opts.process_key = std::nullopt;                            // leave out
 opts.timestamp.time_type = spdlog::pattern_time_type::utc;  // timestamps end in Z
 const auto logger = jspdlog::make_stdout_logger("app", opts);
 // {"ts":"2026-05-13T07:00:00.000Z","logger":"app","level":"info","thread":5678,"message":"hi"}
 ```
 
-Options belong to a sink, not to a logger. If several loggers share a sink, see
-[Options belong to sinks](integrations.md#options-belong-to-sinks).
+The options belong to the sink, not to the logger, which matters once
+[two loggers share a sink](integrations.md#options-belong-to-sinks).
 
 | Option                           | Default             | Meaning                                                   |
 | -------------------------------- | ------------------- | --------------------------------------------------------- |
@@ -25,17 +36,19 @@ Options belong to a sink, not to a logger. If several loggers share a sink, see
 | `logger_key`, `level_key`        | `logger`, `level`   | header keys; `std::nullopt` leaves one out                |
 | `severity_key`                   | off                 | a numeric severity after the level                        |
 | `process_key`, `thread_key`      | `process`, `thread` | header keys; `std::nullopt` leaves one out                |
-| `source`                         | off                 | the [call site](guide.md#call-sites), below               |
+| `source`                         | off                 | the [call site](guide.md#call-sites), see below           |
 | `message_key`                    | `message`           | the message                                               |
 | `exception`                      | see below           | the exception of an [exception call](guide.md#exceptions) |
-| `level_names`                    | spdlog's            | the seven level names, trace to off                       |
+| `level_names`                    | spdlog's            | a `level_name_table` with the seven names, trace to off   |
 | `severity_numbers`               | OpenTelemetry's     | trace 1, debug 5, info 9, warn 13, error 17, critical 21  |
 | `eol`                            | `"\n"`              | the line ending, the same on every platform               |
-| `static_fields`                  | none                | fields written in every line, below                       |
+| `static_fields`                  | none                | [fields of every line](#static-fields)                    |
 | `max_line_size`, `truncated_key` | off, `truncated`    | see [Long lines](#long-lines)                             |
 | `on_duplicate_key`               | none                | see [Duplicate keys](guide.md#duplicate-keys)             |
 
-`timestamp` is a `timestamp_options`:
+The header fields come in the order timestamp, logger, level, severity, process, thread and source.
+
+Three of the options are groups. `timestamp` is a `timestamp_options`:
 
 | Member      | Default          | Meaning                                                                                     |
 | ----------- | ---------------- | ------------------------------------------------------------------------------------------- |
@@ -43,8 +56,8 @@ Options belong to a sink, not to a logger. If several loggers share a sink, see
 | `format`    | `rfc3339_millis` | a `timestamp_format`: `rfc3339_millis`, `rfc3339_micros`, `rfc3339_nanos` or `epoch_millis` |
 | `time_type` | local            | local time with its offset, or UTC ending in `Z`                                            |
 
-`rfc3339_millis` writes a string such as `"2026-11-23T08:00:00.123+01:00"`. `epoch_millis` writes a number such as
-`1795417200123`, and ignores `time_type`.
+The RFC 3339 formats write a string such as `"2026-11-23T08:00:00.123+01:00"`. `epoch_millis` writes a number such as
+`1795417200123`, for which the time zone does not matter.
 
 `source` is a `source_options`:
 
@@ -55,23 +68,21 @@ Options belong to a sink, not to a logger. If several loggers share a sink, see
 | `key`                      | `source`                   | the key of the object; not used when `flat`                |
 | `file`, `line`, `function` | `file`, `line`, `function` | the names of those three                                   |
 
-`exception` is an `exception_options`:
+And `exception` is an `exception_options`:
 
-| Member                     | Default                    | Meaning                              |
-| -------------------------- | -------------------------- | ------------------------------------ |
-| `key`                      | `error`                    | the key of the exception's object    |
-| `type`, `message`, `cause` | `type`, `message`, `cause` | the members of that exception object |
+| Member                                         | Default                                        | Meaning                           |
+| ---------------------------------------------- | ---------------------------------------------- | --------------------------------- |
+| `key`                                          | `error`                                        | the key of the exception's object |
+| `type`, `message`, `cause`, `code`, `category` | `type`, `message`, `cause`, `code`, `category` | the members of that object        |
 
-The header fields always come in the order timestamp, logger, level, severity, process, thread and source.
-
-The constructors, the factories and `install_json_formatter` check the options. They throw `std::invalid_argument` if a
-key contains a quote, a backslash, a control character or invalid UTF-8, or if two keys in one object are the same.
+The options are checked when a logger or a formatter is created with them. If two keys in one object are the same, or a
+key has a quote, a backslash, a control character or invalid UTF-8, you get a `std::invalid_argument`.
 
 ### Static fields
 
-`static_fields` are written in every line formatted with those options, including lines from loggers that jspdlog does
-not wrap. Error reports include them when the report uses those options. Use them for facts about the deployment, such
-as `service.name` or `ecs.version`. For request context, use [`with()`](guide.md#fields-and-child-loggers) instead.
+`static_fields` are in every line that the sink writes, also in lines from loggers that jspdlog does not wrap. They are
+for facts about the deployment, such as the service and its version. What belongs to one request goes into
+[`with()`](guide.md#fields-and-child-loggers).
 
 ```cpp
 #include <jspdlog/presets.h>
@@ -84,45 +95,40 @@ const auto logger = jspdlog::make_stdout_logger("app", options);
 
 ### Schema presets
 
-Presets are in `jspdlog/presets.h`. A preset is a function that returns a filled `json_options`, which you can change
-afterwards. Every preset leaves the call site off. Set `source.enabled` to write it.
+Log systems expect certain names. A preset from `jspdlog/presets.h` is a function that returns a filled `json_options`,
+which you can still change.
 
 | Preset               | Header fields                                                                                                                 | Call site                                                                   | Exception                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------ |
 | `presets::ecs()`     | `@timestamp` (UTC, ms), `log.logger`, `log.level`, `process.pid`, `process.thread.id`                                         | flat: `log.origin.file.name`, `log.origin.file.line`, `log.origin.function` | `error`: `type`, `message`     |
-| `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `logger`, `process`, `thread`                 | an object under `logging.googleapis.com/sourceLocation`, if you set it      | `error`: `type`, `message`     |
+| `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `logger`, `process`, `thread`                 | an object under `logging.googleapis.com/sourceLocation`                     | `error`: `type`, `message`     |
 | `presets::datadog()` | `timestamp` (epoch ms), `logger.name`, `status`                                                                               | an object under the `source.key` you choose                                 | `error`: `kind`, `message`     |
 | `presets::otel()`    | `timestamp` (UTC, ns), `logger`, `severity_text` (`TRACE` ... `FATAL`), `severity_number`, `process.pid`, `thread.id`, `body` | flat: `code.file.path`, `code.line.number`, `code.function.name`            | `exception`: `type`, `message` |
 
-- **ECS** keys are flat and dotted, as ECS spells them. ECS requires `ecs.version`, which the preset cannot know. Set it
-  in `static_fields`.
-- **Google Cloud** has no `WARN` severity, so warnings are written as `WARNING`.
-- **Datadog** expects a thread name in `logger.thread_name`, but jspdlog only has the numeric thread ID. So the preset
-  leaves the thread out. To write the ID anyway, set `thread_key` to a key of your choice.
-- **OpenTelemetry** names follow the log data model, in snake case. Configure the collector's `json_parser` to move
-  `timestamp` and `severity_text` into place.
+No preset writes the call site until you set `source.enabled`. The names were checked against the documentation of each
+vendor on 2026-11-25.
 
-The field names were checked against each vendor's documentation on 2026-11-25. Example:
-[11_presets.cpp](../example/11_presets.cpp).
+Elastic's ECS requires the field `ecs.version`, which the preset cannot know, so set it in `static_fields` as above. For
+OpenTelemetry, configure the `json_parser` of the collector to move `timestamp` and `severity_text` into place. The
+Datadog preset leaves the thread out, because Datadog expects a thread name and jspdlog only has the number. If you want
+the number anyway, set `thread_key`.
+
+Example: [11_presets.cpp](../example/11_presets.cpp).
 
 ### Long lines
 
-Log pipelines split or reject long lines. Docker splits lines longer than 16 KiB, and journald splits at 48 KiB by
-default. Cloud Logging rejects entries over 256 KB, and CloudWatch rejects entries over 1 MB. A split line is no longer
-valid JSON. To avoid this, set `max_line_size` below your pipeline's limit. It counts bytes, without the line ending.
+Log pipelines split or reject long lines, and a split line is no longer valid JSON. Docker splits lines at 16 KiB, and
+journald at 48 KiB by default. Google Cloud Logging rejects entries over 256 KB, and CloudWatch over 1 MB. Set
+`max_line_size` below the limit of your pipeline. It counts bytes without the line ending.
 
 ```cpp
 auto options = jspdlog::presets::gcp();
 options.max_line_size = 16 * 1024 - 1;  // Docker: 16 KiB including the line feed
 ```
 
-A line that is too long keeps its header and static fields, and gets a `truncated` field with the size it would have
-had. If these fields and the closing brace alone exceed the limit, the result exceeds it too. Otherwise, jspdlog adds
-as much of the rest as fits, in this order:
-
-1. the message, shortened at a character boundary if needed,
-1. the exception, whole or not at all,
-1. each field in turn, whole or not at all.
+A line that is too long is shortened, and stays valid. It keeps the header and the static fields, and gets a `truncated`
+field with the size it would have had. What space is left goes to the message first, which can be cut, then to the
+exception, and then to the fields one by one, which are written whole or not at all:
 
 ```cpp
 // a logger named app, with max_line_size = 80 and no timestamp, process or thread
@@ -130,15 +136,13 @@ logger.info({"a", 1, "big", std::string(200, 'x')}, "m");
 // {"logger":"app","level":"info","truncated":260,"a":1,"message":"m"}
 ```
 
-## Line endings
-
-By default, `\n` on every platform, even where spdlog's own lines end in
-`\r\n`. To get CR LF, set `opts.eol = "\r\n"`.
+Only the header, the static fields and the `truncated` field are never shortened, so a limit below their size is not
+kept.
 
 ## Factories
 
-[`jspdlog/factories.h`](../include/jspdlog/factories.h) creates the most common loggers. You do not need to include any
-spdlog sink header.
+[`jspdlog/factories.h`](../include/jspdlog/factories.h) creates the common loggers in one call, and you do not need to
+include a sink header of spdlog:
 
 ```cpp
 #include <jspdlog/factories.h>
@@ -150,46 +154,40 @@ const auto rotating = jspdlog::make_rotating_file_logger("app", "app.log");  // 
 const auto daily = jspdlog::make_daily_file_logger("app", "app.log", {2, 30});  // app_<date>.log, a new one at 02:30
 ```
 
-Each factory takes the logger name, the arguments of its sink, then `json_options`, then its own settings. It returns
-an ordinary `json_logger`. The sinks are spdlog's thread-safe sinks, without colors. Nothing is registered with spdlog.
+The arguments are the name of the logger, the file and its settings, the `json_options`, and a `factory_options`. The
+result is an ordinary `json_logger`. The sinks are the thread-safe ones of spdlog, without colors, and nothing is
+registered with spdlog. Errors go to an [`error_handler`](errors-and-limits.md#the-json-error-handler) that writes to
+stderr, unless you set another one in `factory_options::error_handler`.
 
-| `factory_options` | Default | Meaning                                                                                                                           |
-| ----------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `error_handler`   | empty   | Receives the logger's errors. Empty is an [`error_handler`](errors-and-limits.md#errors-and-the-error-handler) writing to stderr. |
+The file factories have settings of their own:
 
-| `file_options` | Default | Meaning                                                                 |
-| -------------- | ------- | ----------------------------------------------------------------------- |
-| `truncate`     | `false` | Empty a file that exists when it is opened, instead of appending to it. |
+| Struct             | Member            | Default | Meaning                                                     |
+| ------------------ | ----------------- | ------- | ----------------------------------------------------------- |
+| `file_options`     | `truncate`        | `false` | empty a file that exists, instead of appending to it        |
+| `rotating_options` | `max_size`        | 10 MiB  | size in bytes at which the file is rotated; 0 is an error   |
+|                    | `max_files`       | 5       | old files kept besides the current one                      |
+|                    | `rotate_on_open`  | `false` | rotate a file that exists when the logger is created        |
+| `daily_options`    | `rotation_hour`   | 0       | hour of the local time, 0 to 23, at which a new file begins |
+|                    | `rotation_minute` | 0       | minute of that hour                                         |
+|                    | `truncate`        | `false` | empty a file that exists, instead of appending to it        |
+|                    | `max_files`       | 0       | files kept, with the current one; 0 keeps all               |
 
-| `rotating_options` | Default | Meaning                                                                    |
-| ------------------ | ------- | -------------------------------------------------------------------------- |
-| `max_size`         | 10 MiB  | Bytes past which the file is rotated. spdlog throws for 0.                 |
-| `max_files`        | 5       | Old files kept besides the current one.                                    |
-| `rotate_on_open`   | `false` | Rotate a file that exists when the logger is made, so each run starts one. |
+Only one process should write to a file. The file sinks of spdlog are safe for several threads, but when one process
+rotates the file, the others do not know about it. Give each process its own file name, for example with the process ID
+in it.
 
-| `daily_options`   | Default | Meaning                                                                 |
-| ----------------- | ------- | ----------------------------------------------------------------------- |
-| `rotation_hour`   | 0       | Hour of the local time, 0 to 23, at which a new file begins.            |
-| `rotation_minute` | 0       | Minute of that hour, 0 to 59.                                           |
-| `truncate`        | `false` | Empty a file that exists when it is opened, instead of appending to it. |
-| `max_files`       | 0       | Files kept, the current one included; 0 keeps all.                      |
-
-The file factories take a `std::filesystem::path`, so a string, a wide string or a path all work. For a file sink that you
-create yourself, `jspdlog::to_filename(path)` gives the form that your spdlog expects. On Windows with spdlog v1, names
-are narrow unless spdlog is built with `SPDLOG_WCHAR_FILENAMES`. A name that the ANSI code page cannot represent then
-makes the factory throw `spdlog::spdlog_ex`. Set the macro through spdlog's own CMake option or in its `tweakme.h`.
-Defining it only in your own project does not match a prebuilt spdlog.
-
-spdlog's file sinks are safe for several threads, but not for several processes. When one process rotates the file, the
-others do not know about it. Let one process write each file, or give each process its own file name, for example with
-the process id in it.
+File names are `std::filesystem::path`, so strings and wide strings work too. If you create a file sink yourself,
+`jspdlog::to_filename(path)` gives the form that your version of spdlog expects. On Windows, spdlog v1 uses narrow names
+unless it was built with `SPDLOG_WCHAR_FILENAMES`, and a name that the ANSI code page cannot represent makes the factory
+throw a `spdlog::spdlog_ex`. Set that macro through spdlog's CMake option or its `tweakme.h`. Defining it in your
+project alone does not match a prebuilt spdlog.
 
 Example: [12_factories.cpp](../example/12_factories.cpp).
 
 ### Async loggers
 
-`make_async_logger` takes a list of sinks and gives the logger its own worker thread. It works with both spdlog
-versions. It does not use spdlog's global thread pool, and `spdlog::shutdown()` does not affect it.
+`make_async_logger` gives a logger its own worker thread, which writes to the sinks you pass. The call only puts the
+line into a queue.
 
 ```cpp
 auto sink =
@@ -200,19 +198,18 @@ async.overflow = jspdlog::overflow_policy::overrun_oldest;
 const auto logger = jspdlog::make_async_logger("app", {sink}, {}, async);
 ```
 
-| `async_options` | Default | Meaning                                                                              |
-| --------------- | ------- | ------------------------------------------------------------------------------------ |
-| `queue_size`    | 8192    | Lines the queue holds, at least 1. spdlog v2 accepts at most 250000.                 |
-| `overflow`      | `block` | What a call does when the queue is full: `block`, `overrun_oldest` or `discard_new`. |
-| `error_handler` | empty   | As in `factory_options`, which `async_options` extends.                              |
+| `async_options` | Default | Meaning                                                                           |
+| --------------- | ------- | --------------------------------------------------------------------------------- |
+| `queue_size`    | 8192    | lines the queue holds, at least 1; spdlog v2 accepts at most 250000               |
+| `overflow`      | `block` | what a call does when the queue is full: `block`, `overrun_oldest`, `discard_new` |
+| `error_handler` | empty   | as in `factory_options`                                                           |
 
-- The worker thread lives as long as the last copy of the logger, including children, clones and pointers returned by
-  `spdlog_logger()`. When the last owner is destroyed, the remaining queued lines are processed and the thread is
-  joined. Make sure this happens before `main` returns. An overflow policy can drop lines before shutdown.
-- `flush()` enqueues a flush request rather than waiting for the sinks to flush. It may wait for queue space, and an
-  overflow policy may drop the request.
-- Fields are serialized on the calling thread. So references captured by a lazy value cannot dangle on the worker
-  thread.
-- spdlog 1.12 has no `discard_new`. There, `make_async_logger` throws if you ask for it.
+The worker lives as long as the last copy of the logger, counting its children, its clones and any pointer from
+`spdlog_logger()`. When the last one goes away, the worker writes the lines that are still queued and stops. Let that
+happen before `main` returns. With `overrun_oldest` or `discard_new`, lines can be lost while the queue is full.
 
-To build an async logger yourself, see [Async logging](integrations.md#async-logging). Example: [05_async.cpp](../example/05_async.cpp).
+`flush()` only queues a request and does not wait until the sinks have flushed. The worker is not part of spdlog's
+global thread pool, so `spdlog::shutdown()` does not touch it. spdlog 1.12 has no `discard_new`, and `make_async_logger`
+throws if you ask for it there.
+
+You can also [build an async logger yourself](integrations.md#async-logging) from spdlog's parts.
