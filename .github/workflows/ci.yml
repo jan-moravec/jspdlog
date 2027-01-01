@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # spdlog v2 has no release. The build-and-test rows with "spdlog: v2" use this commit of its v2.x branch, which the
+  # spdlog v2 has no release. The build-and-test rows with "spdlog: v2" use this commit of its v2.x branch, which
   # docs/install.md names too; the spdlog-v2-head workflow tests the head of the branch.
   SPDLOG_V2_COMMIT: d24088deaa441a79267df8ae3dbc567fbe2a5e03
 

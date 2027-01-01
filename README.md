@@ -6,9 +6,12 @@
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 [![License: MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
-Structured JSON logging for C++17, built on [spdlog](https://github.com/gabime/spdlog). Each logged event is a JSON
-object on its own line, with typed fields that log tools can search and filter. You keep spdlog's sinks, levels and
-async logging.
+jspdlog adds structured JSON logging to [spdlog](https://github.com/gabime/spdlog). Every log call writes one JSON
+object on its own line, with typed fields that Elasticsearch, Datadog or `jq` can filter without a parser. Sinks, levels
+and async logging still come from spdlog.
+
+[Guide](docs/guide.md) | [Good logging](docs/best-practices.md) | [Configuration](docs/configuration.md) |
+[Examples](example) | [Changelog](CHANGELOG.md)
 
 ```cpp
 logger.info({"user_id", 42}, "hello {}", "world");
@@ -18,9 +21,9 @@ logger.info({"user_id", 42}, "hello {}", "world");
 {"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"user_id":42,"message":"hello world"}
 ```
 
-The latest release is 0.10.0. This README follows the main branch. For a release, read the README at its tag, such as
-the [0.10.0 README](https://github.com/jan-moravec/jspdlog/tree/v0.10.0#readme). Until 1.0, a release may change the
-API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog follows [semantic versioning](#versioning).
+The latest release is 0.10.0. This page follows the main branch, so for a release read the README at its tag, such as
+[0.10.0](https://github.com/jan-moravec/jspdlog/tree/v0.10.0#readme). Until 1.0, a release may change the API, and
+[CHANGELOG.md](CHANGELOG.md) lists the breaking changes.
 
 > [!NOTE]
 > jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
@@ -28,55 +31,23 @@ API. [CHANGELOG.md](CHANGELOG.md) lists breaking changes. From 1.0, jspdlog foll
 
 ## Why jspdlog
 
-A plain text log line is written for people. To search it, a log tool needs a parser for each format, and the parser
-breaks when the text changes. A structured line is a JSON object with named fields, so tools read it as it is:
+I built jspdlog because I believe that structured logging, and JSON in particular, is the best way to log in a large
+application: you can filter the lines, and you can follow one request or one user through all of them. I did not find a
+C++ library that writes JSON and lets you add fields to a log call. I am also a fan of spdlog, so building on it was the
+natural choice, and I want to use the result in my own projects.
 
-- **Search by field.** Filter on `user_id = 42` or `status >= 500` instead of matching text.
-- **Typed values.** Numbers stay numbers, so you can sum, average and chart them.
-- **Correlation.** A shared field, such as a request ID or a trace ID, joins the lines of one request across functions,
-  threads and services.
-- **No parsing rules.** Elasticsearch, Google Cloud Logging, Datadog and CloudWatch read JSON lines directly.
+A plain text line is written for people. To search it, a log tool needs a parser for each format, and the parser breaks
+when someone rewords the message. A JSON line needs no parser. Numbers stay numbers, so you can filter on
+`status >= 500` or chart a duration, and a field such as `request_id` joins the lines of one request across functions,
+threads and services.
 
-With jspdlog you bind the context once. When you handle a request, bind the request ID to a child logger and pass that
-logger on. Every line written through it, in any function and on any thread, carries the request ID:
+spdlog itself has no JSON output. You can set a pattern that looks like JSON, such as `{"message":"%v"}`, but spdlog does
+not escape the message, so the first quote or line break in it breaks the line. Quill, another C++ logger, does write
+JSON. It takes the field names from placeholders in the message and keeps context in thread-local storage. In jspdlog
+the context belongs to a logger object that you pass on, so it is not lost when work moves to another thread or a
+coroutine.
 
-```cpp
-void handle(const jspdlog::json_logger &logger, const request &req)
-{
-    const auto log = logger.with({"request_id", req.id, "user_id", req.user});
-    log.info("request started");
-    load_cart(log, req.cart_id);  // lines in load_cart carry request_id and user_id too
-}
-```
-
-To find everything that happened to one request, filter on `request_id`.
-
-### Why not plain spdlog
-
-spdlog writes text lines and has no JSON output. You can set a pattern that looks like JSON, such as
-`{"message":"%v"}`, but spdlog does not escape the message. A double quote or a line break in a message breaks the
-line, and every value ends up as text inside the message.
-
-jspdlog writes real JSON on top of spdlog, and context belongs to a logger object that you pass on. Other C++ loggers
-handle context differently. Quill writes JSON, but it takes field names from placeholders in the message and keeps
-context in thread-local storage. Boost.Log attaches context as attributes of a scope or a thread. Thread-local context
-gets lost when work moves to another thread or a coroutine. A logger that you pass along keeps it.
-
-### What else you get
-
-- **JSON and UTF-8 output.** The formatter escapes messages from both jspdlog and other code using the same sinks.
-  Custom serializers and raw JSON must also produce valid output; see [Guarantees and limits](docs/errors-and-limits.md#guarantees-and-limits).
-- **Fields keep their type.** Numbers stay numbers and booleans stay booleans. Optionals, enums, durations, time points,
-  containers and your own types have a JSON form too.
-- **No macros and no globals.** Loggers are plain objects, and the call site is recorded without a macro. Optional
-  macros can skip evaluating the arguments when a level is off.
-- **Ready for log pipelines.** One function call sets the field names of Elastic ECS, OpenTelemetry, Google Cloud
-  Logging or Datadog. Long lines can be shortened to fit a size limit, subject to a minimum for required fields.
-- **Logging never throws.** Logging calls are `noexcept`, so you can log in destructors and `catch` blocks.
-- **Low overhead.** A line costs about a tenth of a microsecond more than plain spdlog text. See
-  [Performance](docs/performance.md).
-- **One header.** The core needs only spdlog, v1.x (1.12 or newer) or v2.x. Small optional headers add factories,
-  presets, macros, trace context, test helpers and support for nlohmann/json, RapidJSON, Boost.JSON and glaze.
+jspdlog does not bring its own sinks, and it does not pretty-print.
 
 ## Quick start
 
@@ -89,10 +60,7 @@ FetchContent_MakeAvailable(jspdlog)
 target_link_libraries(my_app PRIVATE jspdlog::jspdlog)
 ```
 
-This pins the latest release. To use changes that are not released yet, add a checkout of the main branch instead, for
-example with `add_subdirectory`.
-
-Create a logger and log:
+Create a logger and use it:
 
 ```cpp
 #include <jspdlog/factories.h>
@@ -105,7 +73,7 @@ int main()
     logger.warn({"queue_depth", 42, "ok", true}, "slow path hit");
 
     // A child logger with bound fields. The parent does not change.
-    auto request = logger.with({"request_id", "abc-123"});
+    const auto request = logger.with({"request_id", "abc-123"});
     request.info("request started");
 }
 ```
@@ -116,76 +84,130 @@ int main()
 {"timestamp":"...","logger":"app","level":"info","process":...,"thread":...,"request_id":"abc-123","message":"request started"}
 ```
 
-The [example/](example) directory has 17 small programs, one per topic. They are built when jspdlog is the top-level
-project.
-
-## Requirements
-
-- C++17 or newer, with exceptions enabled.
-- spdlog v1.x (1.12 or newer) or v2.x, and the {fmt} library it uses. If your project has no spdlog, CMake fetches
-  spdlog v1.17.0.
-- CMake 3.16 or newer, if you build with CMake.
-- On MSVC, the `/utf-8` compiler option, which {fmt} needs. The CMake target adds it for you.
-
-CI builds and tests jspdlog with GCC 11, 13 and 14, Clang 15, 18 and 23, AppleClang and MSVC for x64 and x86. It uses
-C++17 and C++20 on Linux, macOS and Windows, and C++23 on Linux.
-
 ## Install
 
-The library is one header, [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h). Each optional header next to it adds
-one feature:
+You need C++17 with exceptions enabled, and spdlog 1.12 or newer, or spdlog v2. If your project has no spdlog, CMake
+fetches one. CI tests GCC 11 to 14, Clang 15 to 23, AppleClang and MSVC.
 
-| Header                                                       | Adds                                                                                      | Needs besides the core header                  |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| [`jspdlog/factories.h`](include/jspdlog/factories.h)         | [Factories](docs/configuration.md#factories) for console, file and async loggers          | spdlog's stdout, file and async parts          |
-| [`jspdlog/macros.h`](include/jspdlog/macros.h)               | [Level macros](docs/guide.md#skipping-work-when-a-level-is-off)                           | nothing                                        |
-| [`jspdlog/presets.h`](include/jspdlog/presets.h)             | [Schema presets](docs/configuration.md#schema-presets)                                    | nothing                                        |
-| [`jspdlog/error_handler.h`](include/jspdlog/error_handler.h) | An [error handler](docs/errors-and-limits.md#errors-and-the-error-handler) that logs JSON | nothing                                        |
-| [`jspdlog/testing.h`](include/jspdlog/testing.h)             | A sink that [keeps lines for tests](docs/guide.md#testing-your-logging)                   | spdlog's `base_sink`                           |
-| [`jspdlog/trace.h`](include/jspdlog/trace.h)                 | W3C [trace context](docs/integrations.md#trace-context) as fields                         | nothing                                        |
-| [`jspdlog/nlohmann.h`](include/jspdlog/nlohmann.h)           | `nlohmann::json` as a [field value](docs/integrations.md#json-libraries)                  | nlohmann/json 3.10 or newer, which you provide |
-| [`jspdlog/rapidjson.h`](include/jspdlog/rapidjson.h)         | `rapidjson::Value` as a [field value](docs/integrations.md#json-libraries)                | RapidJSON, which you provide                   |
-| [`jspdlog/boost_json.h`](include/jspdlog/boost_json.h)       | `boost::json::value` as a [field value](docs/integrations.md#json-libraries)              | Boost.JSON 1.75 or newer                       |
-| [`jspdlog/glaze.h`](include/jspdlog/glaze.h)                 | Types that glaze writes as [field values](docs/integrations.md#json-libraries)            | glaze and C++23, which you provide             |
+Besides FetchContent, you can use `add_subdirectory`, `find_package` after `cmake --install`, the vcpkg port or the Conan
+recipe in this repository, or copy [include/jspdlog](include/jspdlog) into your project.
+[Installing jspdlog](docs/install.md) has the details.
 
-Choose one way to add jspdlog to your project:
+The library is one header, [jspdlog.h](include/jspdlog/jspdlog.h). What needs more than spdlog's core, or is not for
+everyone, is in an optional header next to it:
 
-- **CMake FetchContent**, as in the [Quick start](#quick-start).
-- **add_subdirectory(extern/jspdlog)**, then link `jspdlog::jspdlog`.
-- **find_package(jspdlog CONFIG REQUIRED)** after `cmake --install`.
-- **vcpkg or Conan**, from a checkout of this repository. See below.
-- **Copy the directory** [include/jspdlog](include/jspdlog) into your project. On MSVC, compile with `/utf-8`.
+| Header                                                                                                                                                                         | Adds                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| [`factories.h`](include/jspdlog/factories.h)                                                                                                                                   | [Loggers for the console, files and async logging](docs/configuration.md#factories)                     |
+| [`presets.h`](include/jspdlog/presets.h)                                                                                                                                       | [The field names of ECS, Google Cloud, Datadog and OpenTelemetry](docs/configuration.md#schema-presets) |
+| [`macros.h`](include/jspdlog/macros.h)                                                                                                                                         | [Level macros that skip their arguments](docs/guide.md#skipping-work-when-a-level-is-off)               |
+| [`error_handler.h`](include/jspdlog/error_handler.h)                                                                                                                           | [Logging errors as JSON](docs/errors-and-limits.md#the-json-error-handler)                              |
+| [`testing.h`](include/jspdlog/testing.h)                                                                                                                                       | [A logger that keeps its lines for tests](docs/guide.md#testing-your-logging)                           |
+| [`trace.h`](include/jspdlog/trace.h)                                                                                                                                           | [W3C trace context as fields](docs/integrations.md#trace-context)                                       |
+| [`nlohmann.h`](include/jspdlog/nlohmann.h), [`rapidjson.h`](include/jspdlog/rapidjson.h), [`boost_json.h`](include/jspdlog/boost_json.h), [`glaze.h`](include/jspdlog/glaze.h) | [Values of these JSON libraries](docs/integrations.md#json-libraries)                                   |
 
-See [docs/install.md](docs/install.md) for the details.
+## A short tour
+
+Fields keep their type. A value can be a number, a boolean, a string, a container, a duration, an optional, a nested
+object or [your own type](docs/guide.md#your-own-types).
+
+```cpp
+logger.info({"user_id", 42, "admin", false, "ratio", 0.25}, "login");
+// {...,"user_id":42,"admin":false,"ratio":0.25,"message":"login"}
+```
+
+`with()` returns a child logger that adds its fields to every line. Bind the request ID once and pass the child on, and
+you can find everything that happened to that request with one filter:
+
+```cpp
+void handle(const jspdlog::json_logger &logger, const request &req)
+{
+    const auto log = logger.with({"request_id", req.id, "user_id", req.user});
+    log.info("request started");
+    load_cart(log, req.cart_id); // its lines carry request_id and user_id too
+}
+```
+
+An exception goes first in the call. Its type, its message and its nested causes become an object:
+
+```cpp
+try
+{
+    db.connect();
+}
+catch (const std::exception &ex)
+{
+    logger.error(ex, {"host", db.host}, "connect failed");
+}
+// {...,"level":"error","host":"db1",
+//  "error":{"type":"std::runtime_error","message":"db1 refused the connection"},"message":"connect failed"}
+```
+
+If your log system expects certain field names, start from a preset:
+
+```cpp
+auto options = jspdlog::presets::ecs();
+options.static_fields = {"ecs.version", "8.11.0", "service.name", "checkout"};
+const auto logger = jspdlog::make_stdout_logger("app", options);
+logger.info("ready");
+// {"@timestamp":"...","log.logger":"app","log.level":"info",...,"service.name":"checkout","message":"ready"}
+```
+
+## Good to know
+
+- Do not call `set_pattern()` on a logger or sink that jspdlog uses. It replaces the JSON formatter.
+- Options belong to a sink, not to a logger. Two loggers on one sink
+  [share its options](docs/integrations.md#options-belong-to-sinks).
+- A field that repeats a key of the line is written twice, unless you
+  [ask jspdlog to report it](docs/guide.md#duplicate-keys).
+- Logging calls never throw, but C++ evaluates their arguments first, and [those can](docs/errors-and-limits.md).
+- If your program has DLLs or shared libraries that log, read [the rule for modules](docs/shared-libraries.md) first.
+
+## How it works
+
+A `json_logger` holds an `spdlog::logger` and the bound fields. A call serializes its fields and the message into one
+string, which spdlog passes to the sinks as an ordinary message. On each sink, a `json_formatter` recognizes that string
+and writes the line around it, with the keys that the options of the sink ask for. Text from code that logs through plain
+spdlog is escaped into the message field, so those lines are valid JSON too.
+
+```text
+logger.info({"k", 1}, "hi")
+  ▼
+spdlog::logger            levels, async queue, error handling
+  ▼
+json_formatter of a sink  {"timestamp":...,"logger":"app","level":"info",...,"k":1,"message":"hi"}
+```
+
+[DESIGN.md](DESIGN.md) explains the design and the reasons for it.
+
+## Performance
+
+With its default settings, a line takes about 75 to 115 nanoseconds more than spdlog's default text. At 10,000 lines per
+second, that is about 0.1 percent of one CPU core. [Performance](docs/performance.md) has the full table.
+
+## Reading the logs
+
+`jq` is enough for a quick look. For more, I also write
+[structured_log_viewer](https://github.com/jan-moravec/structured_log_viewer), a desktop application that opens JSON
+Lines files, follows a file while it grows, and filters by field. It uses jspdlog for its own logs.
 
 ## Documentation
 
-- [Guide](docs/guide.md)
-- [Configuration](docs/configuration.md)
-- [Installing](docs/install.md)
-- [Integrations](docs/integrations.md)
-- [Errors, guarantees and limits](docs/errors-and-limits.md)
-- [Libraries and shared modules](docs/shared-libraries.md)
-- [Performance](docs/performance.md)
+| Page                                           | Read it when                                                      |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| [Guide](docs/guide.md)                         | you write log calls                                               |
+| [Good logging](docs/best-practices.md)         | you wonder what to log, and how                                   |
+| [Configuration](docs/configuration.md)         | you choose the field names, the files or an async logger          |
+| [Installing](docs/install.md)                  | you need a CMake option, a certain spdlog, vcpkg or Conan         |
+| [Integrations](docs/integrations.md)           | you use other spdlog loggers and sinks, tracing or a JSON library |
+| [Errors and limits](docs/errors-and-limits.md) | you ask what happens when something fails                         |
+| [Shared libraries](docs/shared-libraries.md)   | your program has DLLs or shared libraries that log                |
+| [Performance](docs/performance.md)             | you want the numbers                                              |
 
-## Versioning
+The comments in the headers are the API reference, and [example/](example) has a small program for each topic.
 
-From 1.0, [semantic versioning](https://semver.org/) covers:
+Questions and bug reports are welcome in the [issues](https://github.com/jan-moravec/jspdlog/issues).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and change jspdlog, and [SECURITY.md](SECURITY.md) how to
+report a vulnerability. From 1.0, releases follow [semantic versioning](docs/errors-and-limits.md#versioning).
 
-- the C++ API in namespace `jspdlog` outside `detail`, including [lazy values](docs/guide.md#skipping-work-when-a-level-is-off) in a
-  braced list
-- the public macros `JSPDLOG_VERSION*`, `JSPDLOG_SPDLOG_V2`, `JSPDLOG_ASSERT` and those of `jspdlog/macros.h`
-- the JSON of a line written with default options, meaning its key names and their order
-
-It does not cover `detail`, the `JSPDLOG_DETAIL_*` macros, or the internal format that `json_logger` passes to
-`json_formatter`. The names of the [preset](docs/configuration.md#schema-presets) functions are stable. The keys they write follow the
-current version of each schema. A change of keys is a minor release with a CHANGELOG entry.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for building, testing, code style and releases. [DESIGN.md](DESIGN.md) explains
-how jspdlog works inside and why. To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
-## License
-
-[MIT](LICENSE)
+jspdlog is available under the [MIT license](LICENSE).

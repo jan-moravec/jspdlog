@@ -3,9 +3,10 @@
 Headers: every header under include/ starts with a /** */ file comment that has an @brief, placed above #pragma once.
 Comments have no backticks and use /** */ or //, not the triple-slash form. A docs/ page that a comment names exists.
 
-Markdown: relative links point to files that exist, and anchors to headings that exist.
+Markdown: relative links point to files that exist, and anchors to headings that exist. Each C++ block of the README is
+part of a program in example/, so that it compiles.
 
-A docstring that gets too long is a warning, which does not fail the check.
+A README or a docstring that gets too long is a warning, which does not fail the check.
 
 Invoked from pre-commit.
 """
@@ -15,6 +16,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +24,9 @@ COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 DOCS_PAGE_RE = re.compile(r"docs/[\w./-]+\.md")
 FENCE_RE = re.compile(r"^( *)```(\w*)\n(.*?)^\1```$", re.M | re.S)
 LINK_RE = re.compile(r"\]\(([^()\s]+)\)")
+# Table rows, badges, comments and the targets of links.
+NOT_PROSE_RE = re.compile(r"^\|[^\n]*$|^\[?!\[[^\n]*$|<!--.*?-->|\]\([^)]*\)", re.M | re.S)
+MAX_README_WORDS = 1500
 MAX_DOCSTRING_LINES = 30
 
 
@@ -86,6 +91,25 @@ def check_links(path: Path, text: str) -> list[str]:
     return problems
 
 
+def unindented(code: str) -> str:
+    return textwrap.dedent(code).strip("\n") + "\n"
+
+
+def check_readme(text: str) -> tuple[list[str], list[str]]:
+    """Return the C++ blocks that no example has, at any indentation, and a warning if the prose is too long."""
+    examples = [path.read_text(encoding="utf-8") for path in sorted((ROOT / "example").glob("*.cpp"))]
+    problems = []
+    for match in FENCE_RE.finditer(text):
+        if match.group(2) != "cpp":
+            continue
+        block = unindented(match.group(3))
+        if not any(textwrap.indent(block, " " * indent) in example for example in examples for indent in (0, 4, 8)):
+            problems.append(f"{line_of(text, match.start())}: this C++ block is in no program of example/")
+    words = len(NOT_PROSE_RE.sub(" ", without_code(text)).split())
+    warnings = [f"1: {words} words of prose, more than {MAX_README_WORDS}"] if words > MAX_README_WORDS else []
+    return problems, warnings
+
+
 def tracked(pattern: str) -> list[Path]:
     """Return the files that git knows or would add, so that build directories stay out."""
     command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", pattern]
@@ -102,6 +126,9 @@ def main() -> int:
             problems, warnings = check_header(text)
         else:
             problems, warnings = check_links(path, text), []
+            if path == ROOT / "README.md":
+                more, warnings = check_readme(text)
+                problems += more
         name = path.relative_to(ROOT).as_posix()
         for problem in problems:
             print(f"{name}:{problem}")

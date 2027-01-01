@@ -138,7 +138,7 @@ gets lost when work moves to another thread or a coroutine. Pass a logger, or a 
 
 No. Each line is one JSON object, which is what log pipelines expect.
 
-## What the version number covers
+## Versioning
 
 From 1.0, [semantic versioning](https://semver.org/) covers:
 

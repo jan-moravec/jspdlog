@@ -368,8 +368,9 @@ jspdlog is header-only; a release is a tag and a GitHub Release.
 1. Update the version in [CMakeLists.txt](CMakeLists.txt) (`project(jspdlog VERSION X.Y.Z)`), the
    `JSPDLOG_VERSION_MAJOR/MINOR/PATCH` macros in [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h),
    `version-semver` in the port's [vcpkg.json](packaging/vcpkg/ports/jspdlog/vcpkg.json) and `version` in
-   [conanfile.py](conanfile.py). Set the `GIT_TAG` of the README's FetchContent example to `vX.Y.Z`, and remove the
-   "Unreleased" marks in its table of headers. `scripts/ci/check-version.py` checks all but the marks.
+   [conanfile.py](conanfile.py). In the README, set the `GIT_TAG` of the FetchContent example to `vX.Y.Z`, and
+   the version and the link of the line that names the latest release. `scripts/ci/check-version.py` checks all but that
+   line.
 1. Rename `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add a new empty
    `## [Unreleased]` above it, and update the comparison links at the bottom.
 1. Merge a "Release vX.Y.Z" PR.

@@ -14,6 +14,7 @@ endif()
 
 foreach(
     name
+    00_readme
     01_console
     02_rotating_file
     03_fields

@@ -25,7 +25,7 @@ message is `lost the connection to db1.example.com, trying again in 5 seconds (a
 - **A level that is off costs a few nanoseconds.** See
   [Skipping work when a level is off](guide.md#skipping-work-when-a-level-is-off).
 - **A spdlog pattern that only looks like JSON is not a safe shortcut.** It is slower than jspdlog on Linux and about as
-  fast on Windows, and a quote in a message breaks the line. See [Why not plain spdlog](../README.md#why-not-plain-spdlog).
+  fast on Windows, and a quote in a message breaks the line.
 
 The numbers come from one machine, with Linux running in WSL 2, as the best of 15 runs, and are rounded. They are for
 the main branch and version 0.10.0. Version 0.9.0 is slower. To measure on your own machine, run `jspdlog_overhead` as
