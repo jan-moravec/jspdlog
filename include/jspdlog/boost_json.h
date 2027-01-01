@@ -36,7 +36,6 @@
 template <>
 struct jspdlog::serializer<boost::json::string>
 {
-    /** @brief Writes the string as a JSON string. */
     static void write(json_writer &w, const boost::json::string &s) { w.value(std::string_view{s.data(), s.size()}); }
 };
 
@@ -44,7 +43,6 @@ struct jspdlog::serializer<boost::json::string>
 template <>
 struct jspdlog::serializer<boost::json::array>
 {
-    /** @brief Writes the elements in order. */
     // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::array &a)
     {
@@ -61,7 +59,6 @@ struct jspdlog::serializer<boost::json::array>
 template <>
 struct jspdlog::serializer<boost::json::object>
 {
-    /** @brief Writes the members in order. */
     // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::object &o)
     {

@@ -76,9 +76,7 @@ struct file_options
 /** @brief When make_rotating_file_logger starts a new file, and how many old ones it keeps. */
 struct rotating_options
 {
-    /** @brief The default of max_size, which is 10 MiB. */
     static constexpr std::size_t DEFAULT_MAX_SIZE = std::size_t{10} * 1024 * 1024;
-    /** @brief The default of max_files. */
     static constexpr std::size_t DEFAULT_MAX_FILES = 5;
 
     /** @brief The size in bytes past which the file is rotated. spdlog throws for 0. */
@@ -105,7 +103,6 @@ struct daily_options
     std::uint16_t max_files = 0;
 };
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 
@@ -310,10 +307,8 @@ enum class overflow_policy
     discard_new,
 };
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
-/** @brief The default queue size of async_options, the same as spdlog's own default. */
 inline constexpr std::size_t DEFAULT_QUEUE_SIZE = 8192;
 } // namespace detail
 
@@ -326,7 +321,6 @@ struct async_options : factory_options
     overflow_policy overflow = overflow_policy::block;
 };
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 
@@ -369,9 +363,7 @@ Policy to_spdlog_policy(overflow_policy policy)
  */
 struct owned_async_logger
 {
-    /** @brief The queue and its worker thread. */
     std::shared_ptr<spdlog::details::thread_pool> pool;
-    /** @brief The logger that queues into the pool. */
     std::shared_ptr<spdlog::async_logger> logger;
 };
 #endif

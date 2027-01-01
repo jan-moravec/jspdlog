@@ -58,14 +58,12 @@ struct error_report_options
     std::string dropped_key = "dropped";
 };
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 /** @brief The state and work of an error handler, shared by all copies of the handler and guarded by its own mutex. */
 class error_reporter
 {
 public:
-    /** @brief Creates the state for one handler. */
     error_reporter(std::string logger_name, error_report_options options)
         : formatter_(options.format), name_(std::move(logger_name)), options_(std::move(options))
     {
@@ -83,10 +81,8 @@ public:
         dropped_field_ = ",\"" + options_.dropped_key + "\":";
     }
 
-    /** @brief Counts one error. */
     void count() noexcept { errors_.fetch_add(1, std::memory_order_relaxed); }
 
-    /** @brief The errors counted. */
     [[nodiscard]] std::uint64_t error_count() const noexcept { return errors_.load(std::memory_order_relaxed); }
 
     /** @brief Writes one report, or counts it as skipped if the last report was too recent. */
@@ -154,19 +150,14 @@ public:
 private:
     /** @brief Serializes reports from several threads independently of spdlog's error-handler mutex. */
     std::mutex mutex_;
-    /** @brief Writes the line to a stream. */
     json_formatter formatter_;
-    /** @brief The logger name of the report. */
     std::string name_;
-    /** @brief The options the handler was made with. */
     error_report_options options_;
     /** @brief The start of the dropped field, which is a comma, the quoted key and a colon. */
     std::string dropped_field_;
-    /** @brief When the last report was written. */
     std::chrono::steady_clock::time_point last_;
     /** @brief Whether a report was written yet. The first report is never skipped. */
     bool reported_ = false;
-    /** @brief The number of reports skipped since the last written one. */
     std::size_t dropped_ = 0;
     /** @brief The errors counted. It is kept outside the mutex, so reading it never waits for a report. */
     std::atomic<std::uint64_t> errors_{0};

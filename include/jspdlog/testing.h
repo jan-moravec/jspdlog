@@ -42,7 +42,6 @@
 namespace jspdlog::testing
 {
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 
@@ -421,7 +420,6 @@ public:
     }
 
 protected:
-    /** @brief Formats and keeps one line. */
     void sink_it_(const spdlog::details::log_msg &msg) override
     {
         spdlog::memory_buf_t formatted;
@@ -435,13 +433,11 @@ protected:
         lines_.push_back(std::move(line));
     }
 
-    /** @brief Nothing to flush. */
     void flush_() override {}
 
 private:
     /** @brief Guards lines_. It is separate from the mutex of base_sink, which a const member cannot lock. */
     mutable std::mutex lines_mutex_;
-    /** @brief The lines, oldest first. */
     std::vector<std::string> lines_;
 };
 

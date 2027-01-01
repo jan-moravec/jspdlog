@@ -127,7 +127,6 @@ struct jspdlog::serializer<
     rapidjson::GenericObject<Const, Value>,
     std::enable_if_t<jspdlog::detail::is_rapidjson_utf8_value_v<Value>>>
 {
-    /** @brief Writes the members of the viewed object. */
     static void write(json_writer &w, const rapidjson::GenericObject<Const, Value> &o)
     {
         detail::write_rapidjson_members(w, o.MemberBegin(), o.MemberEnd());
@@ -140,7 +139,6 @@ struct jspdlog::serializer<
     rapidjson::GenericArray<Const, Value>,
     std::enable_if_t<jspdlog::detail::is_rapidjson_utf8_value_v<Value>>>
 {
-    /** @brief Writes the elements of the viewed array. */
     static void write(json_writer &w, const rapidjson::GenericArray<Const, Value> &a)
     {
         w.begin_array();

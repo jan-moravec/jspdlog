@@ -33,16 +33,13 @@
 namespace jspdlog
 {
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 
-/** @brief The number of bytes in a W3C trace ID. */
 inline constexpr std::size_t TRACE_ID_SIZE = 16;
 /** @brief The number of bytes in a W3C span ID, which traceparent calls parent-id. */
 inline constexpr std::size_t SPAN_ID_SIZE = 8;
 
-/** @brief Whether every byte is zero. */
 template <std::size_t N>
 bool all_zero(const std::array<std::uint8_t, N> &bytes) noexcept
 {

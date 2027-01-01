@@ -122,7 +122,6 @@ struct glaze_write_options : glz::opts
 template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<jspdlog::detail::is_glaze_value_v<T>>>
 {
-    /** @brief Writes the text from glz::write, or throws its error. */
     static void write(json_writer &w, const T &v)
     {
         auto text = glz::write<detail::glaze_write_options{}>(v);
