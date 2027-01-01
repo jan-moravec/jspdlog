@@ -37,7 +37,7 @@ endif()
 # v2.x are supported. In this order, jspdlog uses an spdlog::spdlog target that
 # the including project already has, an installed spdlog, or it fetches
 # JSPDLOG_SPDLOG_GIT_TAG. The default is the latest v1 release. spdlog v2 has
-# no release yet: the README names the v2.x commit that CI tests.
+# no release yet: docs/install.md names the v2.x commit that CI tests.
 set(JSPDLOG_SPDLOG_GIT_TAG "v1.17.0" CACHE STRING "spdlog tag/commit to fetch when the project has no spdlog")
 # A target of the including project, added with add_subdirectory or FetchContent, has no version here; the header
 # checks it at compile time.

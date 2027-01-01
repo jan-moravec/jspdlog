@@ -218,7 +218,7 @@ sink that does not format, one formatter call, the payload's string handling ste
 whole line written to a file. The `bench` preset builds it too. Run it with
 `build/bench/bench/jspdlog_overhead [iterations]`.
 
-The numbers in the README come from its end to end and file cases. Compare only cases that log the same message. A
+The numbers in [docs/performance.md](docs/performance.md) come from its end to end and file cases. Compare only cases that log the same message. A
 jspdlog line holds the process and thread ids by default and spdlog's default pattern does not, so both libraries have
 cases with the ids and without them. The program stops if its JSON-shaped spdlog pattern no longer writes the same line
 as jspdlog.
@@ -275,7 +275,8 @@ conan create . --test-folder packaging/conan/test_package --build=missing -s com
 ### spdlog v2
 
 spdlog v2 has no tagged release, so `JSPDLOG_SPDLOG_GIT_TAG` defaults to the latest v1 release, and CI tests v2 at one
-commit of its `v2.x` branch: `SPDLOG_V2_COMMIT` in [ci.yml](.github/workflows/ci.yml), which the README names too.
+commit of its `v2.x` branch: `SPDLOG_V2_COMMIT` in [ci.yml](.github/workflows/ci.yml), which
+[docs/install.md](docs/install.md) names too.
 Build against it locally with:
 
 ```sh
@@ -285,7 +286,7 @@ cmake --preset debug "-DJSPDLOG_SPDLOG_GIT_TAG=d24088deaa441a79267df8ae3dbc567fb
 The weekly [spdlog-v2-head workflow](.github/workflows/spdlog-v2-head.yml) builds and tests against the head of that
 branch and, on failure, opens an issue with the `spdlog-v2` label or comments on the open one. The next passing run on
 `main` closes that issue; runs on other branches only open or comment on it. To move to a newer commit, change it in
-ci.yml, the README and this file. When spdlog tags v2.0.0, decide whether the default in
+ci.yml, docs/install.md and this file. When spdlog tags v2.0.0, decide whether the default in
 [CMakeLists.txt](CMakeLists.txt) moves to it.
 
 ### Submitting the packages upstream
@@ -321,7 +322,7 @@ first and sign the contributor license agreement the pull request asks for.
 1. Copy [packaging/conan/test_package](packaging/conan/test_package) and test with
    `conan create recipes/jspdlog/all --version=<version> --build=missing`.
 
-Once a registry has merged the package, add its install instructions to the README.
+Once a registry has merged the package, add its install instructions to [docs/install.md](docs/install.md).
 
 ## Code style and pre-commit
 

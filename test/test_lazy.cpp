@@ -490,7 +490,7 @@ TEST_CASE("lazy: a lazy value runs once however many sinks the logger has", "[la
 TEST_CASE("lazy: a sink level above the logger level does not stop a lazy value", "[lazy]")
 {
     // spdlog formats a line before its sinks check their own levels, so a lazy value runs whenever the logger's level
-    // lets the call through. The README says so; this keeps the documentation and the behavior together.
+    // lets the call through. docs/guide.md says so; this keeps the documentation and the behavior together.
     const auto sink = std::make_shared<test_support::capture_sink>();
     sink->set_level(jspdlog::level::err);
     jspdlog::json_logger logger("t", sink, test_support::deterministic_options());
