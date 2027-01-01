@@ -328,8 +328,8 @@ Once a registry has merged the package, add its install instructions to the READ
 - **Naming follows spdlog.** Types, functions, members and locals are `snake_case`; template parameters are `CamelCase`;
   private members end with an underscore. [.clang-tidy](.clang-tidy) enforces this.
 - **Formatting** is [.clang-format](.clang-format) (Allman braces, 120 columns). Don't format by hand; let the hook do it.
-- **Comments** in `include/` follow the Doxygen rules in [AGENTS.md](AGENTS.md): a `@brief` file comment above
-  `#pragma once`, `/** */` on every public declaration, no backticks, no history. `scripts/check-docs.py` checks this.
+- **Comments and docs** follow [AGENTS.md](AGENTS.md), which says what belongs in the README, a guide, a docstring or
+  `DESIGN.md`, and how to write it. `scripts/check-docs.py` checks the form of the comments and the links.
 - **One JSON object per line.** `json_formatter` renders every line; a sink without it shows the payload protocol.
 - **No new runtime dependencies.** spdlog, and {fmt} through it, is the only one of the core header. What needs more
   goes into an optional header next to it: `jspdlog/nlohmann.h` includes nlohmann/json, which the build fetches only
@@ -344,8 +344,8 @@ pre-commit run --all-files
 ```
 
 The hooks are clang-format, gersemi (CMake), mdformat and markdownlint (Markdown), yamlfmt and yamllint (YAML), ruff
-(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), the comment checker and check-version. CI
-runs the same hooks at the same versions.
+(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), check-docs and check-version. CI runs the same
+hooks at the same versions.
 
 ## Pull requests
 
