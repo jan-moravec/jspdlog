@@ -6,12 +6,11 @@
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue) [![License:
 MIT](https://img.shields.io/github/license/jan-moravec/jspdlog.svg)](LICENSE)
 
-jspdlog adds structured JSON logging to [spdlog](https://github.com/gabime/spdlog). Every log call writes one JSON
-object on its own line, with typed fields that Elasticsearch, Datadog or `jq` can filter without a parser. Sinks, levels
-and async logging still come from spdlog.
+jspdlog adds structured JSON logging to [spdlog](https://github.com/gabime/spdlog). It writes one JSON object per
+line, with typed fields you can filter in Elasticsearch, Datadog or `jq` without parsing the message. It uses spdlog
+for sinks, levels and async logging.
 
-[Guide](docs/guide.md) | [Good logging](docs/best-practices.md) | [Configuration](docs/configuration.md) |
-[Examples](example) | [Changelog](CHANGELOG.md)
+[Guide](docs/guide.md) | [Examples](example) | [Documentation](#documentation)
 
 ```cpp
 logger.info({"user_id", 42}, "hello {}", "world");
@@ -21,37 +20,29 @@ logger.info({"user_id", 42}, "hello {}", "world");
 {"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"user_id":42,"message":"hello world"}
 ```
 
-The latest release is 0.10.0. This page follows the main branch, so for a release read the README at its tag, such as
-[0.10.0](https://github.com/jan-moravec/jspdlog/tree/v0.10.0#readme). Until 1.0, a release may change the API, and
-[CHANGELOG.md](CHANGELOG.md) lists the breaking changes.
-
 > [!NOTE]
 > jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
 > before it is merged.
 
 ## Why jspdlog
 
-I built jspdlog because I believe that structured logging, and JSON in particular, is the best way to log in a large
-application: you can filter the lines, and you can follow one request or one user through all of them. I did not find a
-C++ library that writes JSON and lets you add fields to a log call. I am also a fan of spdlog, so building on it was the
-natural choice, and I want to use the result in my own projects.
+I built jspdlog for my own projects because I wanted to keep spdlog's sinks and add typed fields to individual log
+calls. With a `request_id` field, I can find the logs for one request even if the work moves between threads. And I can
+filter on `status >= 500` without writing a regular expression that breaks when someone rewords a message.
 
-A plain text line is written for people. To search it, a log tool needs a parser for each format, and the parser breaks
-when someone rewords the message. A JSON line needs no parser. Numbers stay numbers, so you can filter on
-`status >= 500` or chart a duration, and a field such as `request_id` joins the lines of one request across functions,
-threads and services.
-
-spdlog itself has no JSON output. You can set a pattern that looks like JSON, such as `{"message":"%v"}`, but spdlog
-does not escape the message, so the first quote or line break in it breaks the line. Quill, another C++ logger, does
-write JSON. It takes the field names from placeholders in the message and keeps context in thread-local storage. In
-jspdlog the context belongs to a logger object that you pass on, so it is not lost when work moves to another thread or
-a coroutine.
+An spdlog pattern such as `{"message":"%v"}` looks like JSON, but it does not escape quotes or line breaks in the
+message. [Quill](https://quillcpp.readthedocs.io/en/latest/json_logging.html) also writes JSON, with fields from named
+placeholders or its `LOGJ_*` macros. In jspdlog, the message and fields are separate arguments. Request context lives
+on a child logger, so it goes with the logger you pass to another thread or coroutine.
 
 jspdlog does not bring its own sinks, and it does not pretty-print.
 
 ## Quick start
 
-Add jspdlog to a CMake project:
+This example installs the latest release, [v0.10.0](https://github.com/jan-moravec/jspdlog/tree/v0.10.0#readme).
+Documentation on `main` may describe newer changes; for a release, use the documentation at its tag.
+
+Add jspdlog to your CMake project. Replace `my_app` with the name of your existing target:
 
 ```cmake
 include(FetchContent)
@@ -78,23 +69,24 @@ int main()
 }
 ```
 
-```text
-{"timestamp":"...","logger":"app","level":"info","process":...,"thread":...,"message":"hello world"}
-{"timestamp":"...","logger":"app","level":"warning","process":...,"thread":...,"queue_depth":42,"ok":true,"message":"slow path hit"}
-{"timestamp":"...","logger":"app","level":"info","process":...,"thread":...,"request_id":"abc-123","message":"request started"}
+Each line is a JSON object. Your timestamps and IDs will differ:
+
+```json
+{"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"message":"hello world"}
+{"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"warning","process":1234,"thread":5678,"queue_depth":42,"ok":true,"message":"slow path hit"}
+{"timestamp":"2026-05-13T09:00:00.000+02:00","logger":"app","level":"info","process":1234,"thread":5678,"request_id":"abc-123","message":"request started"}
 ```
 
 ## Install
 
-You need C++17 with exceptions enabled, and spdlog 1.12 or newer, or spdlog v2. If your project has no spdlog, CMake
-fetches one. CI tests GCC 11 to 14, Clang 15 to 23, AppleClang and MSVC.
+You need C++17 or newer with exceptions enabled, plus spdlog 1.12 or newer in the v1 series, or spdlog v2. CMake
+fetches spdlog if your project doesn't already provide it.
 
 Besides FetchContent, you can use `add_subdirectory`, `find_package` after `cmake --install`, the vcpkg port or the
 Conan recipe in this repository, or copy [include/jspdlog](include/jspdlog) into your project. [Installing
 jspdlog](docs/install.md) has the details.
 
-The library is one header, [jspdlog.h](include/jspdlog/jspdlog.h). What needs more than spdlog's core, or is not for
-everyone, is in an optional header next to it:
+Include [jspdlog.h](include/jspdlog/jspdlog.h) for the core API. Add the optional headers you need:
 
 | Header                                                                                                                                                                         | Adds                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -158,8 +150,8 @@ logger.info("ready");
 - Do not call `set_pattern()` on a logger or sink that jspdlog uses. It replaces the JSON formatter.
 - Options belong to a sink, not to a logger. Two loggers on one sink
   [share its options](docs/integrations.md#options-belong-to-sinks).
-- A field that repeats a key of the line is written twice, unless you
-  [ask jspdlog to report it](docs/guide.md#duplicate-keys).
+- If a field repeats a key, the line can contain both values. You can
+  [enable duplicate-key reporting](docs/guide.md#duplicate-keys); it doesn't remove either value.
 - Logging calls never throw, but C++ evaluates their arguments first, and [those can](docs/errors-and-limits.md).
 - If your program has DLLs or shared libraries that log, read [the rule for modules](docs/shared-libraries.md) first.
 
@@ -182,14 +174,15 @@ json_formatter of a sink  {"timestamp":...,"logger":"app","level":"info",...,"k"
 
 ## Performance
 
-With its default settings, a line takes about 75 to 115 nanoseconds more than spdlog's default text. At 10,000 lines per
-second, that is about 0.1 percent of one CPU core. [Performance](docs/performance.md) has the full table.
+In our formatting benchmark, a line with default settings took about 75 to 115 nanoseconds more than spdlog's default
+text. At 10,000 lines per second, that's about 0.1 percent of one CPU core.
+[Performance](docs/performance.md) has the benchmark setup and results.
 
 ## Reading the logs
 
-`jq` is enough for a quick look. For more, I also write
-[structured_log_viewer](https://github.com/jan-moravec/structured_log_viewer), a desktop application that opens JSON
-Lines files, follows a file while it grows, and filters by field. It uses jspdlog for its own logs.
+Use `jq` to filter logs from the command line. If you prefer a desktop app, I also maintain
+[structured_log_viewer](https://github.com/jan-moravec/structured_log_viewer). It filters JSON Lines by field and
+follows files as they grow.
 
 ## Documentation
 

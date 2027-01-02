@@ -1973,7 +1973,7 @@ private:
  * A key is written exactly as it is given. So it must be valid UTF-8 without a quote, backslash or control character.
  *
  * The braced list of a logging call is not a fields object but a call_fields, which serializes its values only when the
- * line is written.
+ * logger accepts the call.
  */
 class fields
 {
@@ -3039,7 +3039,7 @@ inline constexpr bool has_json_form_v =
 
 /**
  * @brief Whether a value is lazy, which means a callable that takes no arguments and has no JSON form of its own. It is
- * run when the line is written, and its result is written as the value.
+ * run when the logger accepts the call, and its result is written as the value.
  */
 template <typename T>
 inline constexpr bool is_lazy_value_v = std::is_class_v<T> && std::is_invocable_v<const T &> && !has_json_form_v<T>;
@@ -4822,7 +4822,7 @@ private:
  * With arguments, the message is a format string, which needs a replacement field for each argument unless it uses
  * explicit indexes or names. From C++20 on, a literal is checked at compile time. Before, a debug build reports a
  * missing field through JSPDLOG_ASSERT, and a message that used none of its arguments usually ends with a note that
- * says so. fmt::runtime(text) is checked only when the line is written.
+ * says so. fmt::runtime(text) is checked only when the logger accepts the call.
  *
  * Without arguments, a string literal, std::string, std::string_view, C string or char array is written as it is,
  * braces included. A char array ends at its first null character.
@@ -4833,8 +4833,8 @@ using message_t = detail::basic_message<typename detail::type_identity<Args>::ty
 /**
  * @brief The fields parameter of a logging function, which takes a braced list or a fields object.
  *
- * Use it as the parameter type of your own wrapper, always as a const reference. A braced list then stays lazy, so its
- * values are serialized only when the line is written. A const fields & parameter would serialize them at every call.
+ * Use it as the parameter type of your own wrapper, always as a const reference. A braced list then stays lazy until
+ * the logger accepts the call. A const fields & parameter would serialize it before every call.
  *
  * Never make a variable, a member or a queued value of this type. It refers to keys and values that are often gone
  * after the call. To keep fields, use a fields object.
@@ -4867,10 +4867,9 @@ inline const call_fields &empty_call_fields() noexcept
  * Each takes a message with its format arguments, fields, or fields and a message. An exception can come before them,
  * or stand alone. That is a std::exception, a std::exception_ptr or a std::error_code.
  *
- * A braced list holds at most 16 pairs and is serialized only when the line is written. A value in it can be a callable
- * without arguments, whose result is then the value. It runs on the calling thread. A key of the call must not repeat a
- * bound key or another key of the line, because the line would then have it twice. json_options::on_duplicate_key finds
- * such lines.
+ * A braced list holds at most 16 pairs and is serialized when the logger accepts the call, even if the sinks later
+ * filter it out. A value can be a callable without arguments; it runs on the calling thread. A key of the call must
+ * not repeat a bound key or another key of the line. json_options::on_duplicate_key reports duplicates.
  *
  * A single argument of any other type, such as a number, does not compile. Neither does a braced list with a single
  * string, which is a key without a value.
@@ -5256,7 +5255,7 @@ public:
         }
     }
     /**
-     * @brief Whether a call at this level would be written. Use it to skip building expensive fields or arguments.
+     * @brief Whether this level passes the logger's level check, independently of the sinks' levels.
      *
      * With spdlog v1's backtrace enabled, a call at a level that should_log rejects is still stored for dump_backtrace.
      * So guard with should_log only what the backtrace may miss.

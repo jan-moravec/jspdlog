@@ -179,7 +179,7 @@ library categories come last. So a user type that is also a range can choose its
 priority over the forms for exceptions and strings.
 
 A value in a braced list is lazy if it is a class that can be called with no arguments and has no JSON form of its
-own. `call_fields` calls it when the line is written, and serializes the result.
+own. `call_fields` calls it when the logger accepts the call, and serializes the result.
 
 `json_writer` writes into spdlog's buffer and inserts the commas itself. To do that, it counts the open objects and
 arrays in every build. `JSPDLOG_ASSERT` uses that count to report a serializer that writes more or less than one

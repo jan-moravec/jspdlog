@@ -1,6 +1,6 @@
 # Integrations
 
-How jspdlog works together with the rest of spdlog, with tracing and with JSON libraries.
+Use jspdlog with existing spdlog sinks and loggers, add trace IDs, or log values from a JSON library.
 
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=3 --minlevel=2 -->
 
@@ -42,8 +42,9 @@ auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
 jspdlog::json_logger logger("app", {console, file});
 ```
 
-If you add a sink afterwards, with `sinks().push_back(...)` or `dist_sink::add_sink`, call
-`jspdlog::install_json_formatter(*sink, options)` on it.
+If you add a sink afterwards, for example with `sinks().push_back(...)` or `dist_sink::add_sink`, call
+`jspdlog::install_json_formatter(*sink, options)` on the new sink. Set up sinks and error handlers before other
+threads start logging.
 
 Examples: [02_rotating_file.cpp](../example/02_rotating_file.cpp), [04_custom_sink.cpp](../example/04_custom_sink.cpp).
 
@@ -67,10 +68,9 @@ Example: [07_third_party.cpp](../example/07_third_party.cpp).
 
 ### Options belong to sinks
 
-A sink has one formatter, and the formatter has the options. All lines of a sink therefore look alike, whoever wrote
-them, which is what a log pipeline needs. The consequence is easy to miss: a second `json_logger` on the same sink
-replaces the options of the first, even if you give it none. So create the second logger with `clone()`, which leaves
-the sinks alone:
+Each sink's formatter owns its options. If you construct a second `json_logger` on the same sink, it replaces the
+formatter for both loggers, even if you leave the second logger's options at their defaults. Use `clone()` for a
+second logger with the same sinks and output format:
 
 ```cpp
 const auto db = logger.clone("db");

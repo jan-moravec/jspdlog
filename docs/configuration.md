@@ -1,7 +1,6 @@
 # Configuration
 
-How to choose what a line looks like, and how to create loggers that write to the console, to files or through a worker
-thread.
+Set the fields and names in your JSON output, then choose a logger for the console, a file or a worker thread.
 
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=3 --minlevel=2 -->
 
@@ -101,12 +100,13 @@ which you can still change.
 | Preset               | Header fields                                                                                                                 | Call site                                                                   | Exception                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------ |
 | `presets::ecs()`     | `@timestamp` (UTC, ms), `log.logger`, `log.level`, `process.pid`, `process.thread.id`                                         | flat: `log.origin.file.name`, `log.origin.file.line`, `log.origin.function` | `error`: `type`, `message`     |
-| `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `logger`, `process`, `thread`                 | an object under `logging.googleapis.com/sourceLocation`                     | `error`: `type`, `message`     |
+| `presets::gcp()`     | `time` (UTC, ns), `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `logger`, `process`, `thread`                 | an object under `source` unless you change the key                          | `error`: `type`, `message`     |
 | `presets::datadog()` | `timestamp` (epoch ms), `logger.name`, `status`                                                                               | an object under the `source.key` you choose                                 | `error`: `kind`, `message`     |
 | `presets::otel()`    | `timestamp` (UTC, ns), `logger`, `severity_text` (`TRACE` ... `FATAL`), `severity_number`, `process.pid`, `thread.id`, `body` | flat: `code.file.path`, `code.line.number`, `code.function.name`            | `exception`: `type`, `message` |
 
-No preset writes the call site until you set `source.enabled`. The names were checked against the documentation of each
-vendor on 2026-11-25.
+To include the call site, set `source.enabled = true`. For Google Cloud Logging, also set `source.key` to
+[`"logging.googleapis.com/sourceLocation"`](https://docs.cloud.google.com/logging/docs/structured-logging) so the
+collector recognizes it.
 
 Elastic's ECS requires the field `ecs.version`, which the preset cannot know, so set it in `static_fields` as above. For
 OpenTelemetry, configure the `json_parser` of the collector to move `timestamp` and `severity_text` into place. The
@@ -117,18 +117,19 @@ Example: [11_presets.cpp](../example/11_presets.cpp).
 
 ### Long lines
 
-Log pipelines split or reject long lines, and a split line is no longer valid JSON. Docker splits lines at 16 KiB, and
-journald at 48 KiB by default. Google Cloud Logging rejects entries over 256 KB, and CloudWatch over 1 MB. Set
-`max_line_size` below the limit of your pipeline. It counts bytes without the line ending.
+Check how large a record your log pipeline accepts before it splits or rejects the line. Set `max_line_size` below
+that limit; jspdlog counts bytes without the line ending. For example, Docker's log copier has a
+[16 KiB default buffer](https://github.com/moby/moby/blob/master/daemon/logger/copier.go) that a logging driver can
+override. Leave room for the newline when sizing output for that default:
 
 ```cpp
 auto options = jspdlog::presets::gcp();
 options.max_line_size = 16 * 1024 - 1;  // Docker: 16 KiB including the line feed
 ```
 
-A line that is too long is shortened, and stays valid. It keeps the header and the static fields, and gets a `truncated`
-field with the size it would have had. What space is left goes to the message first, which can be cut, then to the
-exception, and then to the fields one by one, which are written whole or not at all:
+When a line is too long, jspdlog keeps the header and static fields and adds `truncated` with the original byte
+count. The remaining space goes to the message first, which is shortened if needed, then to the exception, the bound
+fields and the fields of the call, in this order. Exceptions and fields are kept whole or left out:
 
 ```cpp
 // a logger named app, with max_line_size = 80 and no timestamp, process or thread
@@ -136,8 +137,8 @@ logger.info({"a", 1, "big", std::string(200, 'x')}, "m");
 // {"logger":"app","level":"info","truncated":260,"a":1,"message":"m"}
 ```
 
-Only the header, the static fields and the `truncated` field are never shortened, so a limit below their size is not
-kept.
+This is not a hard cap: if the header, static fields and truncation marker alone exceed the limit, jspdlog still
+writes them.
 
 ## Factories
 
@@ -186,8 +187,8 @@ Example: [12_factories.cpp](../example/12_factories.cpp).
 
 ### Async loggers
 
-`make_async_logger` gives a logger its own worker thread, which writes to the sinks you pass. The call only puts the
-line into a queue.
+`make_async_logger` gives a logger its own worker thread. The logging call serializes the fields and message, then
+queues them. The worker formats the JSON line and writes it to the sinks.
 
 ```cpp
 auto sink =

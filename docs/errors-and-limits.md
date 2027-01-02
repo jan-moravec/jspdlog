@@ -77,9 +77,9 @@ Example: [17_error_handler.cpp](../example/17_error_handler.cpp).
 
 ## What a line guarantees
 
-A `json_formatter` writes one valid JSON object in UTF-8 for each message, whoever logged it. Invalid bytes in keys,
-values, messages and names are replaced by U+FFFD, and you cannot turn that off. If you need to keep bytes that are not
-text, write them with [`as_base64`](guide.md#bytes). U+2028 and U+2029 are written as they are, which JSON allows.
+A `json_formatter` writes a UTF-8 JSON object for each message it formats, including messages from plain spdlog. It
+replaces invalid UTF-8 in strings with U+FFFD. If you need to preserve the original bytes, use
+[`as_base64`](guide.md#bytes). U+2028 and U+2029 are valid in JSON strings and are left as they are.
 
 You can still get bad or surprising output in these cases:
 
@@ -121,16 +121,16 @@ count these two and not abort. Both messages start with `jspdlog: a payload`.
 
 ## What jspdlog leaves out
 
-There is no thread-local context like an MDC. Such context is hidden state, and it is lost when work moves to another
-thread or a coroutine. Pass a logger instead. There is no pretty-printing either, because log pipelines expect one
-object on each line.
+jspdlog doesn't use thread-local context (MDC). Use [`with()`](guide.md#fields-and-child-loggers) to bind fields to a
+logger you can pass to another thread or coroutine. There is no pretty-printing: log pipelines expect one object per
+line.
 
 ## Versioning
 
-Until 1.0, a minor version can change the API. From 1.0, [semantic versioning](https://semver.org/) covers the C++ API
-in namespace `jspdlog` outside `detail`, the public macros, which are `JSPDLOG_VERSION*`, `JSPDLOG_SPDLOG_V2`,
-`JSPDLOG_ASSERT` and those of `jspdlog/macros.h`, and the keys and their order in a line with the default options.
+Before 1.0, a minor release can change the API. From 1.0, [semantic versioning](https://semver.org/) applies to the
+`jspdlog` C++ API outside `detail`, the public macros (`JSPDLOG_VERSION*`, `JSPDLOG_SPDLOG_V2`, `JSPDLOG_ASSERT` and
+those in `jspdlog/macros.h`), and the keys and their order in a line with the default options.
 
-It does not cover `detail`, the `JSPDLOG_DETAIL_*` macros, or the text that a `json_logger` passes to the formatter. The
-names of the [presets](configuration.md#schema-presets) are stable, but the keys they write follow each schema. A change
-of those keys is a minor release with an entry in the [changelog](../CHANGELOG.md).
+It does not cover `detail`, `JSPDLOG_DETAIL_*` macros or the text passed from `json_logger` to the formatter.
+[Preset](configuration.md#schema-presets) names are stable, but their keys follow each schema. Changes to those keys
+are noted in the [changelog](../CHANGELOG.md) and released in a minor version.

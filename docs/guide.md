@@ -1,6 +1,6 @@
 # Guide
 
-How to write log calls with jspdlog, from a plain message to a test that checks the line.
+Start with messages and fields, then use child loggers to carry context or capture logs in a test.
 
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=2 --minlevel=2 -->
 
@@ -28,10 +28,10 @@ logger.info({"items", n}, "loaded");  // fields and a message
 logger.log(jspdlog::level::warn, "disk {}% full", pct);
 ```
 
-With arguments, the message is a format string, which the compiler checks as in spdlog. For a format string that you
-only have at run time, use `fmt::runtime(s)`. Without arguments, the string is written as it is, braces included. That
-can be a literal, a `std::string`, a `std::string_view`, a `const char *` or a `char` buffer. Convert other string types
-first, for example with `fmt::to_string(buf)`.
+With arguments, the message is a format string, checked at compile time when supported. Use `fmt::runtime(s)` for a
+format string you only have at run time. If spdlog is built with `SPDLOG_USE_STD_FORMAT`, see the
+[compile-time settings](integrations.md#compile-time-settings). Without arguments, the string is written as it is,
+braces included. Pass a literal, a `std::string`, a `std::string_view`, a C string or a `char` buffer.
 
 Some calls do not compile, because they would lose data or write something you did not mean:
 
@@ -60,10 +60,9 @@ order.set("total", 12.5);
 logger.info(order, "paid");
 ```
 
-The two differ in when the values are serialized. A braced list only refers to them, and they are serialized when the
-line is written, so a call at a level that is off costs almost nothing. It takes at most 16 pairs. A `fields` object has
-no such limit and serializes each value when you set it. `set` replaces the value of a key that exists, and `update`
-does that for all the fields of another object.
+A braced list holds up to 16 pairs and only borrows its values. The logger serializes them when it accepts the call.
+A `fields` object has no such limit and serializes each value when you set it. `set` replaces an existing value, and
+`update` applies the fields from another object the same way.
 
 `with()` returns a child logger that adds fields to every line it writes, and leaves the logger it came from as it was:
 
@@ -89,18 +88,17 @@ keep one as a member and assign the real logger later. `if (log)` tells them apa
 The fields of a line come in a fixed order: the header, the [static fields](configuration.md#static-fields), what was
 bound with `with()` from the outermost logger to the innermost, the fields of the call, the exception, and the message.
 
-Keys are written exactly as you give them. A `fields` object, and so `with()` too, throws `std::invalid_argument` for a
-key with a quote, a backslash, a control character or invalid UTF-8. A braced list escapes such a key, because a logging
-call must not throw. A key that comes from data belongs in a map value, where keys are always escaped, or better in [a
-value](best-practices.md#agree-on-names-and-types).
+`fields` and `with()` require keys that can be written without escaping. A quote, backslash, control character or
+invalid UTF-8 in a key causes `std::invalid_argument`. In a braced list passed to a logging call, jspdlog escapes
+keys and replaces invalid UTF-8 instead. If a field name comes from input data, consider logging it as
+[a value instead](best-practices.md#agree-on-names-and-types).
 
 Example: [03_fields.cpp](../example/03_fields.cpp).
 
 ### Duplicate keys
 
-A key that is bound twice appears once. The child's value replaces the parent's, in the place where the key was. The
-fields of a call are not compared with anything, because that would cost time on every line. So this writes `user`
-twice:
+A child logger can override a field from its parent. The new value replaces the old one without moving the key. But
+fields passed to a logging call don't override bound fields. This writes `user` twice:
 
 ```cpp
 const auto child = logger.with({"user", "ada"});
@@ -108,22 +106,22 @@ child.info({"user", "bob"}, "hi");
 // ...,"user":"ada","user":"bob","message":"hi"}
 ```
 
-The same happens if a call repeats its own key, or uses one that the line writes itself, such as `message`, `level` or a
-static field. Those are the reserved keys. Most JSON parsers keep one of the two values and say nothing, so it is worth
-finding such lines early.
+The same happens if a call repeats a key in its braced list, or uses a key reserved by the sink's options, such as
+`message`, `level` or a static field. A JSON parser may silently keep only one value.
 
-The easiest way is a test. A [capture logger](#testing-your-logging) ends the program when a line has a key twice. In a
-running program, set `on_duplicate_key` in the options of the sink. `terminate_on_duplicate_key` prints the key and the
-call site and ends the program, which suits development. In production, count the keys or record them:
+The default [capture logger](#testing-your-logging) stops the test process on a duplicate top-level key. To detect
+duplicates outside tests, set `on_duplicate_key` in the sink's options. Use `terminate_on_duplicate_key` to print the
+key and call site and stop the process during development. In production, you can count the reports instead:
 
 ```cpp
 jspdlog::json_options options;
 options.on_duplicate_key = [](const jspdlog::duplicate_key &) { ++repeated_keys; };  // your std::atomic counter
 ```
 
-The function gets the first repeated key of a line, the logger name and the call site. It runs while the sink is locked,
-so it must not log to that sink. The check compares each key with all the earlier ones: with 2 fields a line takes about
-1.2 times as many instructions, with 8 fields twice as many, and with 16 fields 3.6 times.
+The callback gets the first repeated key, the logger name and the call site, once per line per sink. It reports the
+duplicate without removing either value. It runs while the sink is locked, so don't log to that sink from the
+callback. The cost grows with the number of fields: with 2 fields a line takes about 1.2 times as many instructions,
+with 8 fields twice as many, and with 16 fields 3.6 times.
 
 If the keys come from elsewhere, compare them with `reserved_keys(options)` before you log:
 
@@ -144,7 +142,7 @@ A value keeps its JSON type, also when it is nested. You can log a
 
 | C++ type                                                             | JSON                                                             |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `std::string`, `std::string_view`, `const char *`, `char`            | string; a null pointer is `null`                                 |
+| `std::string`, `std::string_view`, `char *`, `const char *`, `char`  | string; a null character pointer is `null`                       |
 | `bool`, integers, `std::byte`                                        | `true` or `false`, number                                        |
 | `float`, `double`, `long double`                                     | number; `2.0` keeps its `.0`; NaN and infinity are `null`        |
 | `std::nullptr_t`, `std::nullopt_t`, `std::monostate`                 | `null`                                                           |
@@ -168,8 +166,8 @@ Durations need a closer look. They are always milliseconds, so put that into the
 floating-point duration becomes a number with a decimal point. So the JSON type depends on the C++ type, and not on the
 value.
 
-An enum gets its name from a `fmt::formatter` or a `format_as`, as for {fmt} itself. Time points of other clocks than
-`system_clock`, wide characters, and pointers other than `const char *` do not compile.
+An enum can use its `fmt::formatter` or `format_as`, just as it does with {fmt}. Time points of clocks other than
+`system_clock`, wide characters and pointers other than `char *` and `const char *` are not supported.
 
 Example: [09_value_types.cpp](../example/09_value_types.cpp).
 
@@ -252,10 +250,10 @@ catch (const std::exception &ex)
 // {...,"level":"error","host":"db1","error":{"type":"std::system_error","message":"connect: Connection refused","code":111,"category":"generic"},"message":"connect failed"}
 ```
 
-The line gets an object with the type and the message of the exception. The type is the real one, such as
-`std::system_error` or `shop::payment_error`, even if you catch a `std::exception`. It reads the same on every compiler,
-except for a few standard types such as `std::filesystem::filesystem_error`, where libstdc++ adds an inner namespace.
-Causes that were added with `std::throw_with_nested` are nested under `cause`, up to eight of them.
+The object contains the exception's dynamic type and message. For example, catching `std::exception` can still give
+you `shop::payment_error`. The spelling can vary by compiler and standard library: libstdc++ includes `__cxx11` in
+the name of `std::filesystem::filesystem_error`. Exceptions added with `std::throw_with_nested` appear under `cause`,
+up to eight levels deep.
 
 In a `catch (...)`, pass `std::current_exception()`. If what was thrown is not a `std::exception`, its type is `unknown`
 and there is no message. An empty pointer gives `"error":null`.
@@ -286,22 +284,23 @@ Examples: [14_exception_ptr.cpp](../example/14_exception_ptr.cpp), [11_presets.c
 
 ## Skipping work when a level is off
 
-At a level that is off, jspdlog serializes nothing. But C++ computes the arguments of a call before the call, so this
-runs `explain` every time:
+If the logger filters out a call by level, jspdlog skips serialization. But C++ evaluates the arguments before the
+logger can make that decision, so this runs `explain` every time:
 
 ```cpp
 logger.debug({"id", q.id, "plan", explain(q)}, "planned");
 ```
 
-Put the work into a lambda, and it runs only if the line is written:
+Put the work into a lambda to defer it until the logger accepts the call:
 
 ```cpp
 logger.debug({"id", q.id, "plan", [&] { return explain(q); }}, "planned");
 ```
 
-The lambda runs on the calling thread before the call returns, so it can capture by reference, also with an async
-logger. Only a braced list takes it, not a `fields` object or `with()`. If it returns `masked(...)`, `as_hex(...)` or
-`as_base64(...)`, give those a temporary or a variable from outside, because they refer to what you pass them:
+The lambda runs once on the calling thread, even with an async logger or several sinks. A sink's own level can still
+filter the line out afterward. You can capture by reference, but only pass the lambda in a braced list, not to a
+`fields` object or `with()`. If it returns `masked(...)`, `as_hex(...)` or `as_base64(...)`, pass the wrapper an owning
+temporary or refer to data outside the lambda. Don't return a wrapper that borrows a lambda-local variable:
 
 ```cpp
 logger.debug({"frame", [&] { return jspdlog::as_hex(read_frame()); }});  // correct, the bytes are moved in
@@ -313,8 +312,8 @@ If several statements only prepare something to log, put them behind `if (logger
 ### Level macros
 
 `jspdlog/macros.h` has `JSPDLOG_TRACE`, `JSPDLOG_DEBUG`, `JSPDLOG_INFO`, `JSPDLOG_WARN`, `JSPDLOG_ERROR`,
-`JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)`. They take the same arguments as the functions, and evaluate
-none of them when the level is off:
+`JSPDLOG_CRITICAL` and `JSPDLOG_LOG(logger, level, ...)`. Like the functions, they take fields and a message. They
+evaluate the logger and level, but skip the other arguments when the logger filters out the call:
 
 ```cpp
 JSPDLOG_DEBUG(logger, {"plan", explain(q)}, "planned {}", describe(q));
@@ -331,8 +330,8 @@ Only the macros read this setting, so source files with different values can be 
 `cppcoreguidelines-avoid-do-while` reports the macros unless you set its `IgnoreMacros` option. Before C++20, the logger
 argument cannot contain a lambda.
 
-One thing can surprise you. With `enable_backtrace()` of spdlog v1, calls below the level are stored for
-`dump_backtrace()`, so their arguments and lambdas run after all.
+With spdlog v1's `enable_backtrace()`, calls below the logger's level are saved for `dump_backtrace()`. The macros
+evaluate those calls' arguments, and lazy values run when the call is saved, not when the backtrace is dumped.
 
 Example: [10_lazy_values.cpp](../example/10_lazy_values.cpp).
 
@@ -344,8 +343,8 @@ Example: [10_lazy_values.cpp](../example/10_lazy_values.cpp).
 logger.set_level(jspdlog::level_from_env("APP_LOG_LEVEL").value_or(jspdlog::level::info));
 ```
 
-It knows the names `trace`, `debug`, `info`, `warn`, `warning`, `err`, `error`, `critical` and `off`, in upper or lower
-case. For anything else it returns an empty optional, so a typo keeps your default and does not turn logging off.
+It accepts `trace`, `debug`, `info`, `warn`, `warning`, `err`, `error`, `critical` and `off`, regardless of case.
+Anything else returns an empty optional, so a typo keeps the default you chose.
 `level_from_name` does the same for a string that you have from elsewhere, such as a configuration file.
 
 ## Call sites
@@ -364,8 +363,9 @@ void audit(const jspdlog::json_logger &log, std::string_view what, jspdlog::call
 ```
 
 `at()` returns a `located_logger`, which has all the call forms and also works with the level macros. If the place comes
-from another library, `call_site::of` makes one from a `spdlog::source_loc`, a `std::source_location`, or a file, a line
-and a function. The strings must live until the line is written.
+from another library, `call_site::of` accepts a `spdlog::source_loc`, a `std::source_location` (C++20), or an explicit
+file, line and function. It doesn't copy the file and function strings. With an async logger, keep them alive until
+the queued message has been processed.
 
 ### Wrappers that forward a message or fields
 

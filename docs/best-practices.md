@@ -1,9 +1,9 @@
 # Good logging
 
-This page is about what to log, and how to shape it so that you find it again. It assumes that you know how to call
-jspdlog. If you do not, start with the [guide](guide.md).
+This page shows how to choose fields for your logs and use them to look up payments, requests and failures. If
+you're new to jspdlog, start with the [guide](guide.md).
 
-Here is one event, logged as text and as fields:
+Here's the same failed payment logged as text and as fields. The service records amounts in euros:
 
 ```text
 2026-05-13 09:00:00 [warning] payment of 120.5 failed for user 42
@@ -13,16 +13,12 @@ Here is one event, logged as text and as fields:
 {"timestamp":"2026-05-13T09:00:00.000+02:00","level":"warning","user_id":42,"amount":120.5,"message":"payment failed"}
 ```
 
-Now somebody asks which users had failed payments over 100 euros. With the first line you write a regular expression
-that finds the amount, and you hope that nobody has worded the message differently elsewhere. With the second you write
-a filter:
+To find users whose payments of more than 100 euros failed, you'd have to extract the amount from the text message.
+In the JSON log, you can filter the numeric field:
 
 ```sh
 jq 'select(.message == "payment failed" and .amount > 100) | .user_id' app.log
 ```
-
-For one question and one file the difference is small. With many services and a few years of
-logs, the regular expression has to know every wording that anyone ever used.
 
 ## Keep the message constant
 
@@ -64,16 +60,15 @@ logger.info({"user_id", user_id, "score", score}, "round finished"); // two keys
 
 ## Bind the context once
 
-Nobody remembers to add the request ID to every call, and the line where it is missing is the one you need. Bind it
-where the request comes in, and pass the child logger on:
+Bind the request ID at the entry point and pass the child logger to the functions that do the work:
 
 ```cpp
 const auto log = logger.with({"request_id", req.id});
 ```
 
-From then on, one filter shows everything that happened to the request. If several services take part in it, bind the
-trace context as well. [`trace_fields`](integrations.md#trace-context) reads it from the `traceparent` header, and you
-can go from a trace to its logs and back.
+You can then filter logs from that child by `request_id`. If the request crosses services, use
+[`parse_traceparent`](integrations.md#trace-context) to read the incoming `traceparent` header and `trace_fields` to
+add its trace and span IDs to the logger.
 
 What is true for the whole process, such as the service and its version, goes into the options instead. Then every line
 has it, also those of libraries that log through plain spdlog, and you can tell whether an error came with the last
@@ -86,15 +81,14 @@ options.static_fields = {"service", "checkout", "version", "2.4.1"};
 
 ## Write one summary line for each request
 
-Of everything on this page, this helps the most. At the end of each request, job or message,
-write one line that holds everything worth knowing about it. Stripe calls it a
+At the end of a request, job or message, log the outcome and the fields you expect to query together. Stripe calls it a
 [canonical log line](https://stripe.com/blog/canonical-log-lines).
 
 Without it, the facts about a request are spread over many lines. One has the path, another one the user, a third one
 the status, and to ask "which paths are slow for which users" you first have to join them. With a summary line you
 filter and group by any of its fields, much as in a database table with one row for each request.
 
-Collect the fields while the work runs, and log them once:
+Collect fields while the work runs, then log them in the handler that owns the outcome:
 
 ```cpp
 void handle(const jspdlog::json_logger &logger, const request &req)
@@ -121,13 +115,15 @@ void handle(const jspdlog::json_logger &logger, const request &req)
 }
 ```
 
+Selected fields from the successful request:
+
 ```json
-{...,"level":"info","request_id":"r-1","method":"GET","path":"/cart","user_id":42,"items":3,"status":200,"duration_ms":7,"message":"request finished"}
+{"level":"info","request_id":"r-1","method":"GET","path":"/cart","user_id":42,"items":3,"status":200,"duration_ms":7,"message":"request finished"}
 ```
 
-Two details of this code matter. The failure writes a line too, with the fields that were known by then, because failed
-requests are the ones you will look for. And `request_id` is bound to the logger but not added to the summary, since the
-line [would have it twice](guide.md#duplicate-keys).
+The failure path logs the fields collected so far. It handles the exception at the request boundary; if your caller
+owns the failure response, let the exception reach that caller instead. The child logger already adds `request_id`, so
+don't put it in the summary too: the line [would have it twice](guide.md#duplicate-keys).
 
 The summary does not replace the other lines. They tell you what happened inside a request once the summary has told you
 which request to look at. But many of them can then move to the debug level.
@@ -161,23 +157,23 @@ catch (...)
 }
 ```
 
-The place that handles the exception logs it, and jspdlog writes the whole chain into that line:
+The handler logs the exception, and jspdlog includes the nested cause. Here are the relevant fields from a failure
+on Linux:
 
 ```json
-{...,"status":500,"error":{"type":"std::runtime_error","message":"cannot load the cart","cause":{"type":"std::system_error","message":"db1: Connection refused","code":111,"category":"generic"}},"message":"request failed"}
+{"status":500,"error":{"type":"std::runtime_error","message":"cannot load the cart","cause":{"type":"std::system_error","message":"db1: Connection refused","code":111,"category":"generic"}},"message":"request failed"}
 ```
 
 ## Keep secrets out
 
 Logs get copied to other systems, kept for months and read by people who have no access to the database. OWASP has [a
 list of what should not be in them](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), which
-includes passwords, access tokens, session IDs and card numbers. It is best not to pass such values to the logger at
-all. If the line should show that there was one, wrap it. `redacted(token)` writes `"[redacted]"` without reading the
-value, and `masked(card, 4)` leaves the last four characters. jspdlog does not look for secrets by the name of a key, so
-what you do not wrap is written.
+includes passwords, access tokens, session IDs and card numbers. Don't put them in fields or messages. If you only
+need to record that a value was present, `redacted(token)` writes `"[redacted]"` without reading it.
+`masked(value, 4)` can reveal the last four characters, so use it only when those characters are safe to log.
 
-User input is a smaller worry. jspdlog escapes line breaks and quotes, so a user cannot forge a second log line. The
-exception is `raw_json`, which is written without a check.
+Pass user input as a normal string field. jspdlog escapes quotes and line breaks in strings. Only use `raw_json`
+for values you already know are valid JSON; jspdlog does not validate them.
 
 ## Test the lines that matter
 
