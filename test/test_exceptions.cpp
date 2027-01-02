@@ -427,8 +427,7 @@ TEST_CASE("exceptions: a lazy value in an exception form runs only when the line
     CHECK(f.last().find(R"("lazy":1)") != std::string::npos);
 }
 
-// A field with the error key in a line with the exception of an exception call writes the key twice, which debug builds
-// report: see test_assert.cpp.
+// A field with the error key in such a line would write the key twice, which json_options::on_duplicate_key reports.
 TEST_CASE("exceptions: the exception comes after the fields of the line", "[exceptions]")
 {
     const fixture f;

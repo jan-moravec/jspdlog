@@ -90,11 +90,13 @@ repos:
   - repo: local
     hooks:
       - id: check-docs
-        name: Check header comments
+        name: Check header comments and Markdown links
         language: python
         entry: python scripts/check-docs.py
         pass_filenames: false
-        files: ^(include/.*\.h|scripts/check-docs\.py)$
+        # Shows the warnings, which do not fail the hook.
+        verbose: true
+        files: ^(include/.*\.h|example/.*\.cpp|docs/.*|.*\.md|scripts/check-docs\.py)$
       - id: check-version
         name: Check version numbers
         language: python

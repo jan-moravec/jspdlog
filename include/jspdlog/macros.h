@@ -18,10 +18,9 @@
  * @brief The lowest level that the JSPDLOG_* macros keep, as one of the SPDLOG_LEVEL_* values from trace (0) to off
  * (6).
  *
- * A macro below this level is removed at compile time. The compiler still checks its arguments, but they never run, and
- * an optimizing compiler emits no code for it. Define it before including jspdlog/macros.h, or on the command line, for
- * example for release builds. It is independent of SPDLOG_ACTIVE_LEVEL, which jspdlog does not read. Only the macros
- * read it, so translation units with different values can be linked together without breaking the one definition rule.
+ * A macro below this level is removed at compile time, though the compiler still checks its arguments. Define it on the
+ * command line or before including jspdlog/macros.h. Only the macros read it, so translation units with different
+ * values can be linked together. SPDLOG_ACTIVE_LEVEL has no effect here.
  */
 #define JSPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_TRACE
 #endif
@@ -102,13 +101,10 @@
  * off.
  *
  * The logger is a json_logger, or what json_logger::at returns. The arguments after the level are the same as for
- * json_logger::log, such as a format string with its arguments, a plain string, or a braced list of fields with or
- * without a message. None of them is evaluated when the level is below JSPDLOG_ACTIVE_LEVEL or below the logger's
- * level. The exception is spdlog v1 with backtrace enabled, which stores calls below the logger's level, so their
- * arguments are evaluated. Use the macro when arguments are costly to build.
+ * json_logger::log. Use the macro when they are costly to build. With the backtrace of spdlog v1 enabled, they are
+ * evaluated below the logger's level too, because spdlog stores those calls.
  *
- * The logger and the level are evaluated once, and the macro is a single statement. The recorded source line is the
- * line of the macro, or the call site given to at.
+ * The logger and the level are evaluated once, and the macro is a single statement.
  *
  * @code
  * JSPDLOG_LOG(logger, level, {"plan", explain(q)}, "planned {}", describe(q));

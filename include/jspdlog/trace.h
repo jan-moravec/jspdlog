@@ -2,11 +2,8 @@
  * @file
  * @brief Reads a W3C traceparent header, and binds the trace and span IDs to a logger.
  *
- * parse_traceparent reads the header of an incoming request into a trace_context. A tracing library can fill one from
- * its active span just as well, because the IDs are the same bytes. trace_fields turns the context into fields to bind
- * with json_logger::with, under the names that OpenTelemetry gives for log formats other than OTLP. The presets
- * namespace has the names for Elastic, Google Cloud and Datadog. A context that is not valid, such as the one a tracing
- * library returns when no span is active, gives no fields. The header needs nothing beyond jspdlog/jspdlog.h.
+ * It needs no tracing library, but you can also fill a trace_context from one. The presets namespace has the field
+ * names for Elastic, Google Cloud and Datadog.
  *
  * @code
  * #include <jspdlog/trace.h>
@@ -36,16 +33,13 @@
 namespace jspdlog
 {
 
-/** @brief Implementation details. Not part of the public API. */
 namespace detail
 {
 
-/** @brief The number of bytes in a W3C trace ID. */
 inline constexpr std::size_t TRACE_ID_SIZE = 16;
 /** @brief The number of bytes in a W3C span ID, which traceparent calls parent-id. */
 inline constexpr std::size_t SPAN_ID_SIZE = 8;
 
-/** @brief Whether every byte is zero. */
 template <std::size_t N>
 bool all_zero(const std::array<std::uint8_t, N> &bytes) noexcept
 {
@@ -121,13 +115,10 @@ inline bool trace_context::valid() const noexcept
 }
 
 /**
- * @brief Parses a W3C traceparent header, which has the form "<2 hex>-<32 hex>-<16 hex>-<2 hex>" for the version, the
- * trace ID, the span ID and the flags.
+ * @brief Parses a W3C traceparent header. An empty optional means that it is not valid.
  *
- * A header of version 00 must be exactly these 55 characters. A later version can append more parts, each after a dash.
- * From such a header, only the parts that version 00 defines are read, as W3C Trace Context requires of a receiver.
- * Every hex digit must be lowercase, the version must not be ff, and neither ID may be all zeros. Pass the value
- * without surrounding whitespace. Any other input gives an empty optional.
+ * Pass the value without surrounding whitespace. Of a header of a later version than 00, only the parts that version 00
+ * defines are read, as the standard requires. Hex digits must be lowercase, and neither ID may be all zeros.
  *
  * See https://www.w3.org/TR/trace-context/#traceparent-header
  */
@@ -171,28 +162,24 @@ inline bool trace_context::valid() const noexcept
  */
 struct trace_keys
 {
-    /** @brief The key of the trace ID. */
     std::string trace_id = "trace_id";
-    /** @brief The key of the span ID. */
     std::string span_id = "span_id";
     /** @brief The key of the trace flags. An empty optional leaves the flags out. */
     std::optional<std::string> trace_flags = std::string{"trace_flags"};
 };
 
 /**
- * @brief Returns the trace context as fields to bind with json_logger::with.
+ * @brief Returns the trace context as fields to bind with json_logger::with, named as OpenTelemetry does.
  *
- * The IDs are written in lowercase hex, and the flags as two hex digits, in this order. A context that is not valid,
- * such as the one a tracing library returns when no span is active, gives no fields. Like fields::set, it throws
- * std::invalid_argument for a key in keys that escaping would change.
+ * The IDs are written in lowercase hex, and the flags as two hex digits. A context that is not valid, such as the one a
+ * tracing library returns when no span is active, gives no fields.
+ *
+ * @throws std::invalid_argument for a key in keys that escaping would change.
  *
  * @code
- * if (const auto ctx = jspdlog::parse_traceparent(request.header("traceparent")))
- * {
- *     const auto log = logger.with(jspdlog::trace_fields(*ctx));
- *     log.info("handling request");
- *     // {...,"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","trace_flags":"01",...}
- * }
+ * const auto log = logger.with(jspdlog::trace_fields(ctx));
+ * log.info("handling request");
+ * // {...,"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","trace_flags":"01",...}
  * @endcode
  *
  * See https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/

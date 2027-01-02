@@ -2,18 +2,13 @@
  * @file
  * @brief Makes RapidJSON values and documents with UTF-8 encoding field values.
  *
- * Include it to log a rapidjson::Value, a rapidjson::Document or any other rapidjson::GenericValue with the UTF-8
- * encoding as it is, in a braced list, a fields object, a container or your own serializer. A rapidjson::GenericObject,
- * which GetObject returns, is written as an object too, and a rapidjson::GenericArray, which GetArray returns, as an
- * array. The header walks the value and writes each part through json_writer, so strings are escaped as jspdlog escapes
- * its own, invalid UTF-8 is replaced by U+FFFD, members keep their order and duplicate member names are kept.
+ * Any rapidjson::GenericValue works, and so does what GetObject and GetArray return. Include this header in every
+ * source file that logs such values. Without it, or with another encoding such as rapidjson::UTF16, the logging call
+ * does not compile.
  *
- * Integers are written as integers, a number that fits neither std::int64_t nor std::uint64_t as a floating-point
- * number, and NaN and infinity as null. Values with another encoding, such as rapidjson::UTF16, have no JSON form, and
- * the logging call does not compile.
- *
- * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
- * and the logging call does not compile.
+ * The value is written part by part as jspdlog writes its own values. So strings are escaped, invalid UTF-8 is replaced
+ * by U+FFFD, and NaN and infinity are null. Members keep their order, and duplicate names are kept. A number that fits
+ * neither std::int64_t nor std::uint64_t is a floating-point number.
  *
  * @code
  * #include <jspdlog/rapidjson.h>
@@ -132,7 +127,6 @@ struct jspdlog::serializer<
     rapidjson::GenericObject<Const, Value>,
     std::enable_if_t<jspdlog::detail::is_rapidjson_utf8_value_v<Value>>>
 {
-    /** @brief Writes the members of the viewed object. */
     static void write(json_writer &w, const rapidjson::GenericObject<Const, Value> &o)
     {
         detail::write_rapidjson_members(w, o.MemberBegin(), o.MemberEnd());
@@ -145,7 +139,6 @@ struct jspdlog::serializer<
     rapidjson::GenericArray<Const, Value>,
     std::enable_if_t<jspdlog::detail::is_rapidjson_utf8_value_v<Value>>>
 {
-    /** @brief Writes the elements of the viewed array. */
     static void write(json_writer &w, const rapidjson::GenericArray<Const, Value> &a)
     {
         w.begin_array();

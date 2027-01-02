@@ -14,6 +14,7 @@ endif()
 
 foreach(
     name
+    00_readme
     01_console
     02_rotating_file
     03_fields
@@ -31,6 +32,7 @@ foreach(
     15_testing
     16_libraries
     17_error_handler
+    18_best_practices
 )
     add_executable(example_${name} ${name}.cpp)
     target_link_libraries(example_${name} PRIVATE jspdlog::jspdlog)

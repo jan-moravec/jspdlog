@@ -1,8 +1,8 @@
 # jspdlog design
 
 This document explains how jspdlog works inside, and why it is built this way. It is for contributors, reviewers and
-users who want to know what happens behind a logging call. To use the library, read the [README](README.md). To build,
-test or change it, read [CONTRIBUTING.md](CONTRIBUTING.md).
+users who want to know what happens behind a logging call. To use the library, start with the [README](README.md), which
+links the guides. To build, test or change it, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Nothing in this document is part of the public API. The payload format and everything in namespace `detail` can change
 in any release.
@@ -126,8 +126,8 @@ version script. A formatter accepts fields only from payloads with its own token
 share a logger's token to exchange fields through a sink.
 
 For this reason the token travels with the logger. `json_logger` stores the token in its context, and the formatter
-that a `json_logger` constructor installs gets the same token. Copies, children and clones keep it. The README's rule
-for modules depends on this. The module that owns a sink creates the loggers for it, and other modules receive one.
+that a `json_logger` constructor installs gets the same token. Copies, children and clones keep it. The
+[rule for modules](docs/shared-libraries.md) depends on this. The module that owns a sink creates the loggers for it, and other modules receive one.
 Debug builds report a payload that has a different token but is otherwise valid, because it means that a module broke
 the rule.
 
@@ -179,7 +179,7 @@ library categories come last. So a user type that is also a range can choose its
 priority over the forms for exceptions and strings.
 
 A value in a braced list is lazy if it is a class that can be called with no arguments and has no JSON form of its
-own. `call_fields` calls it when the line is written, and serializes the result.
+own. `call_fields` calls it when the logger accepts the call, and serializes the result.
 
 `json_writer` writes into spdlog's buffer and inserts the commas itself. To do that, it counts the open objects and
 arrays in every build. `JSPDLOG_ASSERT` uses that count to report a serializer that writes more or less than one
@@ -266,6 +266,6 @@ optional header next to it.
 | `boost_json.h`    | It needs Boost.JSON, which the user provides.                            |
 | `glaze.h`         | It needs glaze and C++23, which the user provides.                       |
 
-The code follows spdlog's naming, and every public declaration has a Doxygen comment. [AGENTS.md](AGENTS.md) holds the
+The code follows spdlog's naming, and every public type and function has a docstring. [AGENTS.md](AGENTS.md) holds the
 comment and style rules. [CONTRIBUTING.md](CONTRIBUTING.md) describes the tests, fuzzers, sanitizers and benchmarks
 that check all of the above.

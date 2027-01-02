@@ -218,7 +218,7 @@ sink that does not format, one formatter call, the payload's string handling ste
 whole line written to a file. The `bench` preset builds it too. Run it with
 `build/bench/bench/jspdlog_overhead [iterations]`.
 
-The numbers in the README come from its end to end and file cases. Compare only cases that log the same message. A
+The numbers in [docs/performance.md](docs/performance.md) come from its end to end and file cases. Compare only cases that log the same message. A
 jspdlog line holds the process and thread ids by default and spdlog's default pattern does not, so both libraries have
 cases with the ids and without them. The program stops if its JSON-shaped spdlog pattern no longer writes the same line
 as jspdlog.
@@ -275,7 +275,8 @@ conan create . --test-folder packaging/conan/test_package --build=missing -s com
 ### spdlog v2
 
 spdlog v2 has no tagged release, so `JSPDLOG_SPDLOG_GIT_TAG` defaults to the latest v1 release, and CI tests v2 at one
-commit of its `v2.x` branch: `SPDLOG_V2_COMMIT` in [ci.yml](.github/workflows/ci.yml), which the README names too.
+commit of its `v2.x` branch: `SPDLOG_V2_COMMIT` in [ci.yml](.github/workflows/ci.yml), which
+[docs/install.md](docs/install.md) names too.
 Build against it locally with:
 
 ```sh
@@ -285,7 +286,7 @@ cmake --preset debug "-DJSPDLOG_SPDLOG_GIT_TAG=d24088deaa441a79267df8ae3dbc567fb
 The weekly [spdlog-v2-head workflow](.github/workflows/spdlog-v2-head.yml) builds and tests against the head of that
 branch and, on failure, opens an issue with the `spdlog-v2` label or comments on the open one. The next passing run on
 `main` closes that issue; runs on other branches only open or comment on it. To move to a newer commit, change it in
-ci.yml, the README and this file. When spdlog tags v2.0.0, decide whether the default in
+ci.yml, docs/install.md and this file. When spdlog tags v2.0.0, decide whether the default in
 [CMakeLists.txt](CMakeLists.txt) moves to it.
 
 ### Submitting the packages upstream
@@ -321,15 +322,15 @@ first and sign the contributor license agreement the pull request asks for.
 1. Copy [packaging/conan/test_package](packaging/conan/test_package) and test with
    `conan create recipes/jspdlog/all --version=<version> --build=missing`.
 
-Once a registry has merged the package, add its install instructions to the README.
+Once a registry has merged the package, add its install instructions to [docs/install.md](docs/install.md).
 
 ## Code style and pre-commit
 
 - **Naming follows spdlog.** Types, functions, members and locals are `snake_case`; template parameters are `CamelCase`;
   private members end with an underscore. [.clang-tidy](.clang-tidy) enforces this.
 - **Formatting** is [.clang-format](.clang-format) (Allman braces, 120 columns). Don't format by hand; let the hook do it.
-- **Comments** in `include/` follow the Doxygen rules in [AGENTS.md](AGENTS.md): a `@brief` file comment above
-  `#pragma once`, `/** */` on every public declaration, no backticks, no history. `scripts/check-docs.py` checks this.
+- **Comments and docs** follow [AGENTS.md](AGENTS.md), which says what belongs in the README, a guide, a docstring or
+  `DESIGN.md`, and how to write it. `scripts/check-docs.py` checks the form of the comments and the links.
 - **One JSON object per line.** `json_formatter` renders every line; a sink without it shows the payload protocol.
 - **No new runtime dependencies.** spdlog, and {fmt} through it, is the only one of the core header. What needs more
   goes into an optional header next to it: `jspdlog/nlohmann.h` includes nlohmann/json, which the build fetches only
@@ -344,8 +345,8 @@ pre-commit run --all-files
 ```
 
 The hooks are clang-format, gersemi (CMake), mdformat and markdownlint (Markdown), yamlfmt and yamllint (YAML), ruff
-(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), the comment checker and check-version. CI
-runs the same hooks at the same versions.
+(Python), codespell, shellcheck, actionlint and zizmor (GitHub Actions), check-docs and check-version. CI runs the same
+hooks at the same versions.
 
 ## Pull requests
 
@@ -367,8 +368,9 @@ jspdlog is header-only; a release is a tag and a GitHub Release.
 1. Update the version in [CMakeLists.txt](CMakeLists.txt) (`project(jspdlog VERSION X.Y.Z)`), the
    `JSPDLOG_VERSION_MAJOR/MINOR/PATCH` macros in [include/jspdlog/jspdlog.h](include/jspdlog/jspdlog.h),
    `version-semver` in the port's [vcpkg.json](packaging/vcpkg/ports/jspdlog/vcpkg.json) and `version` in
-   [conanfile.py](conanfile.py). Set the `GIT_TAG` of the README's FetchContent example to `vX.Y.Z`, and remove the
-   "Unreleased" marks in its table of headers. `scripts/ci/check-version.py` checks all but the marks.
+   [conanfile.py](conanfile.py). In the README, set the `GIT_TAG` of the FetchContent example to `vX.Y.Z`, and
+   the version and the link of the line that names the latest release. `scripts/ci/check-version.py` checks all but that
+   line.
 1. Rename `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add a new empty
    `## [Unreleased]` above it, and update the comparison links at the bottom.
 1. Merge a "Release vX.Y.Z" PR.

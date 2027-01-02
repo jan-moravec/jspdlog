@@ -1,5 +1,5 @@
 // How json_logger behaves next to the rest of spdlog: shared sinks, cloned loggers, the error handler and the
-// registry. README.md, section "Working with spdlog", documents these rules.
+// registry. docs/integrations.md documents these rules.
 
 #include <jspdlog/jspdlog.h>
 #include <jspdlog/macros.h>

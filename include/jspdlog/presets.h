@@ -1,8 +1,7 @@
 /**
  * @file
- * @brief Ready-made json_options for common log ingestion schemas.
+ * @brief Ready-made json_options for Elastic Common Schema, Google Cloud Logging, Datadog and OpenTelemetry.
  *
- * jspdlog::presets has one function each for Elastic Common Schema, Google Cloud Logging, Datadog and OpenTelemetry.
  * The function names are stable. The keys follow the current version of each schema, so a change in the keys that a
  * preset writes is a minor release with a CHANGELOG entry. The trace context functions for these schemas are in
  * jspdlog/trace.h.
@@ -17,12 +16,10 @@
 #include <optional>
 
 /**
- * @brief Ready-made json_options for the field names of common log ingestion schemas.
+ * @brief Ready-made json_options for the field names of common log schemas.
  *
  * A preset is a function that returns a filled json_options, so you can change any member afterwards. Every preset
- * leaves the call site off. Set source.enabled to write it, under the keys that each preset lists. The exception of an
- * exception call goes under the key that the schema uses, in an object with the schema's member names. Put schema
- * fields that do not change per call, such as ecs.version, into static_fields, which every preset leaves empty.
+ * leaves the call site off and static_fields empty.
  *
  * @code
  * auto options = jspdlog::presets::ecs();

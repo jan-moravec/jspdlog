@@ -3,24 +3,61 @@
 This file is the binding, agent-facing summary. Read it before changing code or running a build. Humans should use
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide.
 
+## Who owns what
+
+Facts may appear in two places. An explanation has one home, and everything else links to it.
+
+| Content                                                   | Home              |
+| --------------------------------------------------------- | ----------------- |
+| What jspdlog is, whether it fits, how to start            | `README.md`       |
+| How to do a task, and how features work together          | `docs/`           |
+| What a function does, its errors, lifetimes, thread rules | its docstring     |
+| Why jspdlog is built this way                             | `DESIGN.md`       |
+| Why a line of code looks odd                              | a `//` comment    |
+| How to build, test and release                            | `CONTRIBUTING.md` |
+
+Docstrings state the contract. Guides explain usage. `DESIGN.md` explains why. When a behavior changes, one or two
+places should need an edit. If you find a third, turn it into a link.
+
+Packages install the headers without `docs/`, so a docstring states the rule itself, and a pointer such as
+`See docs/shared-libraries.md.` only leads to more.
+
+## Writing
+
+These rules hold for the README, the guides in `docs/` and, where they fit, for comments.
+
+- Start with the common case and code. Exceptions to the rule come last.
+- Write paragraphs when the thoughts connect. Use a list for things you could count, and do not start each item with a
+  bold phrase.
+- Join short sentences that belong together. A row of short sentences of the same shape reads like a list of facts.
+- No slogans, and no closing line that sums up the paragraph. Say what happens, in plain words.
+- Do not give every section the same parts or the same length. Common things get room, rare things get a line.
+- Leave things out. What one reader in a thousand needs does not belong in the README.
+
+The README stays under about 1,500 words of prose, not counting code and tables. New details go to `docs/`.
+
 ## Comments and Doxygen
 
-Every comment in `include/` follows these rules. Match the example below.
+Before you add a comment, imagine it gone. If nobody would get anything wrong, leave it out.
 
-1. The header starts with a file comment, above `#pragma once`. It has `@file`, a one-sentence `@brief`, then a body
-   saying what the library does, how it works at a high level and what it guarantees.
-1. Every public declaration has a `/** */` comment with a `@brief`. Internal helpers in `detail` and private members get
-   one when the reason for them is not obvious.
+The comments in `include/` follow these rules as well. Match the example below.
+
+1. The header starts with a file comment, above `#pragma once`. It has `@file`, a one-sentence `@brief`, then what the
+   header is for and what it needs. How it works belongs in `DESIGN.md`.
+1. Every public type and function has a `/** */` comment with a `@brief` of one sentence. Members, `detail` and private
+   members get a comment only when the name and the type leave a question open, such as a unit, an owner or a reason.
 1. No backticks in comments. Write json_logger, not the name in backticks. Put longer code in `@code` / `@endcode`
-   blocks.
+   blocks, at most one short block per comment.
 1. Say why and how to use it. Do not restate the name: "Returns the size" on size() adds nothing.
 1. Describe current behavior only. No history, no "previously", "no longer", "legacy", issue or PR numbers.
-1. Keep it short. Use `@param` and `@return` only when they add information the name and type do not.
+1. Keep it short, about 20 lines for a class and 10 for a function. Use `@throws` for what a public function throws.
+   Use `@param` and `@return` only when they add information the name and type do not.
 1. Let clang-format wrap the text at 120 columns. Write each paragraph as one long line, then run clang-format.
 1. Every comment must be true. Check what the code does before writing about it.
 
-`scripts/check-docs.py` checks rules 1 (file comment), 3 (backticks) and that no `///` comments are used. pre-commit runs
-it.
+`scripts/check-docs.py` checks rules 1 (file comment), 3 (backticks) and that no `///` comments are used. It also checks
+the links between the Markdown files, and that each C++ block of the README is part of a program in `example/`. It warns
+about a README or a docstring that gets too long. pre-commit runs it.
 
 ```cpp
 /**
@@ -78,7 +115,8 @@ ctest --preset release -R json_options    # one Catch2 test case by name
 
 ## Validation by change type
 
-- Documentation only: no build. Check that documented commands and preset names exist.
+- Documentation only: no build. Check that documented commands and preset names exist. A change to a C++ block needs the
+  `release` workflow, because the README's blocks come from `example/`. Compile a changed block of a guide once.
 - Any header or CMake change: the `release` workflow.
 - Code that differs between spdlog versions: the default build uses spdlog v1.17.0. Also configure a build with the
   spdlog v2 commit that CONTRIBUTING.md names, and one with `-DJSPDLOG_SPDLOG_GIT_TAG=v1.12.0` (the oldest supported

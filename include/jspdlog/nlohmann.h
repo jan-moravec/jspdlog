@@ -2,16 +2,12 @@
  * @file
  * @brief Makes every nlohmann::basic_json, such as nlohmann::json and nlohmann::ordered_json, a field value.
  *
- * Include it to log a JSON value of nlohmann/json 3.10 or newer as it is, in a braced list, a fields object, a
- * container or your own serializer. The header walks the value and writes each part through json_writer, so strings are
- * escaped as jspdlog escapes its own, invalid UTF-8 is replaced by U+FFFD, and an nlohmann::ordered_json keeps its
- * order. Numbers are written as jspdlog writes numbers, so NaN and infinity are null. A binary value is an object with
- * its bytes and subtype, as nlohmann/json dumps it.
+ * It needs nlohmann/json 3.10 or newer. Include it in every source file that logs such values. Without it, the logging
+ * call does not compile.
  *
- * A discarded value, which a failed parse without exceptions returns, is written as null, also inside another value.
- *
- * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
- * and the logging call does not compile.
+ * The value is written part by part as jspdlog writes its own values. So strings are escaped, invalid UTF-8 is replaced
+ * by U+FFFD, and NaN and infinity are null. A binary value is an object with its bytes and subtype, as nlohmann/json
+ * dumps it. A discarded value, which a failed parse without exceptions returns, is null.
  *
  * @code
  * #include <jspdlog/nlohmann.h>

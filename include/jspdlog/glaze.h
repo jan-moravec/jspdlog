@@ -3,26 +3,17 @@
  * @brief Makes the types that glaze writes as JSON objects field values: reflected aggregates, types with glz::meta and
  * glz::generic.
  *
- * Include it to log such a value as it is, in a braced list, a fields object, a container or your own serializer. The
- * header writes the value with glz::write and glaze's default options, except that control characters are escaped as
- * \\u00XX, so the value looks as glaze writes it, and inserts the text into the line. Invalid UTF-8 in that text is
- * replaced by U+FFFD, as in every string jspdlog writes.
- * If glaze reports an error, the serializer throws std::runtime_error with glaze's error message. In a braced list the
- * value then becomes the placeholder of a serializer that threw, while fields::set, json_logger::with and
- * json_options::static_fields pass the exception on to the caller.
+ * It needs C++23, as glaze does, and is tested with glaze 9.1. Include it in every source file that logs such values.
+ * Without it, the logging call does not compile.
  *
- * The nesting limit of json_writer does not apply, because glaze writes the whole value. Check the depth of a
- * glz::generic parsed from untrusted input before logging it.
+ * The value looks as glaze writes it, except that control characters are escaped as \\u00XX and invalid UTF-8 is
+ * replaced by U+FFFD. If glaze reports an error, the serializer throws std::runtime_error with its message. The nesting
+ * limit of json_writer does not apply, so check the depth of a glz::generic parsed from untrusted input before you log
+ * it.
  *
- * glaze needs C++23, and so does this header. It is tested with glaze 9.1.
- *
- * Types that jspdlog already writes keep jspdlog's form: standard containers, strings, optionals, variants, tuples,
- * durations, time points, paths, exceptions, enums and your own types with a jspdlog_serialize function. An enum with
- * glz::meta is written by jspdlog on its own, and by glaze as a member of a type glaze writes. A type that has a
- * jspdlog::serializer specialization of its own must not also match this one, or the two are ambiguous.
- *
- * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
- * and the logging call does not compile.
+ * Types that jspdlog already writes, such as standard containers, enums and types with a jspdlog_serialize function,
+ * keep jspdlog's form, except as a member of a type that glaze writes. A type with its own jspdlog::serializer
+ * specialization must not also match this one, or the two are ambiguous.
  *
  * @code
  * #include <jspdlog/glaze.h>
@@ -131,7 +122,6 @@ struct glaze_write_options : glz::opts
 template <typename T>
 struct jspdlog::serializer<T, std::enable_if_t<jspdlog::detail::is_glaze_value_v<T>>>
 {
-    /** @brief Writes the text from glz::write, or throws its error. */
     static void write(json_writer &w, const T &v)
     {
         auto text = glz::write<detail::glaze_write_options{}>(v);

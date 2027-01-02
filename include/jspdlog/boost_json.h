@@ -2,16 +2,12 @@
  * @file
  * @brief Makes boost::json::value, boost::json::object, boost::json::array and boost::json::string field values.
  *
- * Include it to log a Boost.JSON value as it is, in a braced list, a fields object, a container or your own serializer.
- * The header walks the value and writes each part through json_writer, so strings are escaped as jspdlog escapes its
- * own, invalid UTF-8 is replaced by U+FFFD, and an object keeps its order. Integers stay integers, and NaN and infinity
- * are written as null.
- *
  * It needs only the headers of Boost.JSON 1.75 or newer. Your program links Boost.JSON as it does without jspdlog, or
- * uses it header-only.
+ * uses it header-only. Include this header in every source file that logs such values. Without it, the logging call
+ * does not compile.
  *
- * Include this header in every translation unit that logs such values. Without it, jspdlog has no JSON form for them,
- * and the logging call does not compile.
+ * The value is written part by part as jspdlog writes its own values. So strings are escaped, invalid UTF-8 is replaced
+ * by U+FFFD, and NaN and infinity are null. An object keeps its order.
  *
  * @code
  * #include <jspdlog/boost_json.h>
@@ -40,7 +36,6 @@
 template <>
 struct jspdlog::serializer<boost::json::string>
 {
-    /** @brief Writes the string as a JSON string. */
     static void write(json_writer &w, const boost::json::string &s) { w.value(std::string_view{s.data(), s.size()}); }
 };
 
@@ -48,7 +43,6 @@ struct jspdlog::serializer<boost::json::string>
 template <>
 struct jspdlog::serializer<boost::json::array>
 {
-    /** @brief Writes the elements in order. */
     // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::array &a)
     {
@@ -65,7 +59,6 @@ struct jspdlog::serializer<boost::json::array>
 template <>
 struct jspdlog::serializer<boost::json::object>
 {
-    /** @brief Writes the members in order. */
     // NOLINTNEXTLINE(misc-no-recursion): nested values recurse to their depth, as nested containers do in jspdlog.h
     static void write(json_writer &w, const boost::json::object &o)
     {
