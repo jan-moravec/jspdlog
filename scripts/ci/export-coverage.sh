@@ -16,6 +16,7 @@ CANDIDATES=(
     "$BUILD_DIR/test/jspdlog_assert_tests"
     "$BUILD_DIR/test/jspdlog_nortti_tests"
     "$BUILD_DIR/test/jspdlog_error_handler_tests"
+    "$BUILD_DIR/test/jspdlog_terminate_test"
     "$BUILD_DIR/test/jspdlog_nlohmann_interop_test"
     "$BUILD_DIR/test/jspdlog_rapidjson_interop_test"
     "$BUILD_DIR/test/jspdlog_boost_json_interop_test"

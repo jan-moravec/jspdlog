@@ -657,7 +657,7 @@ TEST_CASE("exceptions: nested fields and serializers write the fixed keys", "[ex
     CHECK(f.last() == R"({"logger":"t","level":"info","outer":)" + nested + "}");
     // So do merged and bound fields.
     fields merged{"a", 1};
-    merged.merge(inner);
+    merged.update(inner);
     f.logger.with(merged).info("x");
     CHECK(f.last() == R"({"logger":"t","level":"info","a":1,"e":)" + object + R"(,"message":"x"})");
 

@@ -42,7 +42,7 @@ TEST_CASE("fields: string-like user types are strings", "[fields]")
     };
     CHECK(fields{"v", view_like{}}.to_json() == R"({"v":"like"})");
     fields f;
-    f.insert("k", view_like{});
+    f.set("k", view_like{});
     CHECK(f.to_json() == R"({"k":"like"})");
 }
 
@@ -99,9 +99,9 @@ TEST_CASE("fields: a key that would not be written as it is given is rejected at
     for (const std::string &key : keys)
     {
         INFO(key);
-        // insert leaves the fields as they were.
+        // set leaves the fields as they were.
         fields f{"a", 1};
-        CHECK_THROWS_AS(f.insert(key, 2), std::invalid_argument);
+        CHECK_THROWS_AS(f.set(key, 2), std::invalid_argument);
         CHECK(f.to_json() == R"({"a":1})");
         CHECK_FALSE(f.contains(key));
         CHECK_THROWS_AS((fields{"a", 1, key, 2}), std::invalid_argument);
@@ -161,12 +161,12 @@ TEST_CASE("fields: a char array key ends at its first null character or at its e
         CHECK(two.contains("abcd"));
         CHECK(two.to_json() == R"({"k":0,"abcd":1})");
     }
-    SECTION("in insert and contains")
+    SECTION("in set and contains")
     {
         fields f;
-        f.insert(unterminated, 1);
-        f.insert(early, 2);
-        f.insert(padded, 3);
+        f.set(unterminated, 1);
+        f.set(early, 2);
+        f.set(padded, 3);
         CHECK(f.contains(unterminated));
         CHECK(f.contains(early));
         CHECK(f.to_json() == R"({"abcd":1,"ab":3})");
@@ -199,7 +199,7 @@ TEST_CASE("fields: text beyond the 4 GiB of the payload protocol is rejected", "
 #endif
 }
 
-TEST_CASE("fields: ordering, replacement and merge", "[fields]")
+TEST_CASE("fields: ordering, replacement and update", "[fields]")
 {
     SECTION("keys keep insertion order and later inserts replace earlier ones in place")
     {
@@ -209,7 +209,7 @@ TEST_CASE("fields: ordering, replacement and merge", "[fields]")
         CHECK(p.contains("a"));
         CHECK_FALSE(p.contains("c"));
     }
-    SECTION("merge and operator+ let the right-hand side win")
+    SECTION("update and operator+ let the right-hand side win")
     {
         const fields lhs{"a", 1, "b", 1};
         const fields rhs{"b", 2, "c", 2};
@@ -217,13 +217,13 @@ TEST_CASE("fields: ordering, replacement and merge", "[fields]")
         CHECK((rhs + lhs).to_json() == R"({"b":1,"c":2,"a":1})");
 
         fields merged = lhs;
-        merged.merge(rhs);
+        merged.update(rhs);
         CHECK(merged.to_json() == R"({"a":1,"b":2,"c":2})");
     }
-    SECTION("self-merge is harmless")
+    SECTION("updating a set with itself is harmless")
     {
         fields p{"a", 1};
-        p.merge(p);
+        p.update(p);
         CHECK(p.to_json() == R"({"a":1})");
     }
     SECTION("empty / clear")
@@ -231,7 +231,7 @@ TEST_CASE("fields: ordering, replacement and merge", "[fields]")
         fields p;
         CHECK(p.empty());
         CHECK(p.to_json() == "{}");
-        p.insert("a", 1);
+        p.set("a", 1);
         CHECK_FALSE(p.empty());
         p.clear();
         CHECK(p.empty());
@@ -243,35 +243,35 @@ TEST_CASE("fields: replacing a value splices the text", "[fields]")
     SECTION("first, middle and last, with a longer and a shorter value")
     {
         fields p{"a", 1, "b", 22, "c", 333};
-        p.insert("a", "much longer");
+        p.set("a", "much longer");
         CHECK(p.to_json() == R"({"a":"much longer","b":22,"c":333})");
-        p.insert("b", 7);
+        p.set("b", 7);
         CHECK(p.to_json() == R"({"a":"much longer","b":7,"c":333})");
-        p.insert("c", fields{"x", 1, "y", 2});
+        p.set("c", fields{"x", 1, "y", 2});
         CHECK(p.to_json() == R"({"a":"much longer","b":7,"c":{"x":1,"y":2}})");
-        p.insert("a", 0);
+        p.set("a", 0);
         CHECK(p.to_json() == R"({"a":0,"b":7,"c":{"x":1,"y":2}})");
         CHECK(p.size() == 3);
     }
     SECTION("lookups still find every key after the text moved")
     {
         fields p{"a", 1, "b", 2, "c", 3};
-        p.insert("a", std::string(100, 'x'));
+        p.set("a", std::string(100, 'x'));
         CHECK(p.contains("a"));
         CHECK(p.contains("b"));
         CHECK(p.contains("c"));
-        p.insert("c", 4);
-        p.insert("b", std::string(50, 'y'));
+        p.set("c", 4);
+        p.set("b", std::string(50, 'y'));
         CHECK(p.size() == 3);
         CHECK(p.to_json() == R"({"a":")" + std::string(100, 'x') + R"(","b":")" + std::string(50, 'y') + R"(","c":4})");
     }
 }
 
-TEST_CASE("fields: merge with overlaps", "[fields]")
+TEST_CASE("fields: update with overlaps", "[fields]")
 {
     fields lhs{"a", 1, "k1", "left", "b", 2};
     const fields rhs{"k1", "right-and-longer", "c", 3, "a", 10, "k2", 4};
-    lhs.merge(rhs);
+    lhs.update(rhs);
     const std::string expected = R"({"a":10,"k1":"right-and-longer","b":2,"c":3,"k2":4})";
     CHECK(lhs.to_json() == expected);
     CHECK(lhs.size() == 5);
@@ -280,17 +280,17 @@ TEST_CASE("fields: merge with overlaps", "[fields]")
     SECTION("the right-hand side is unchanged and a copy is independent")
     {
         const fields copy = lhs;
-        lhs.insert("a", "changed");
+        lhs.set("a", "changed");
         CHECK(copy.to_json() == expected);
         CHECK(rhs.size() == 4);
     }
     SECTION("an empty side")
     {
         fields empty;
-        empty.merge(rhs);
+        empty.update(rhs);
         CHECK(empty.to_json() == rhs.to_json());
         fields again = rhs;
-        again.merge(fields{});
+        again.update(fields{});
         CHECK(again.to_json() == rhs.to_json());
     }
 }
@@ -315,13 +315,13 @@ TEST_CASE("fields: non-ASCII keys", "[fields]")
     // Keys that differ only in a byte of 0x80 or more stay apart.
     CHECK_FALSE(p.contains("\xE5\x90\x8D\xE5\x89\x8E"));
 
-    p.insert("\xE5\x90\x8D\xE5\x89\x8D", 20);
-    p.insert(
+    p.set("\xE5\x90\x8D\xE5\x89\x8D", 20);
+    p.set(
         "gr\xC3\xB6\xC3\x9F"
         "e",
         "twice as long as before"
     );
-    p.insert("plain", 30);
+    p.set("plain", 30);
     const std::string expected = "{\"gr\xC3\xB6\xC3\x9F"
                                  "e\":\"twice as long as before\","
                                  "\"\xE5\x90\x8D\xE5\x89\x8D\":20,\"plain\":30}";
@@ -333,8 +333,8 @@ TEST_CASE("fields: non-ASCII keys", "[fields]")
     {
         longer += "\xC3\xA9";
     }
-    p.insert(longer, 5);
-    p.insert(longer, 6);
+    p.set(longer, 5);
+    p.set(longer, 6);
     CHECK(p.size() == 4);
     CHECK(p.contains(longer));
 }
@@ -368,12 +368,12 @@ void jspdlog_serialize(jspdlog::json_writer &w, const throws_halfway & /*unused*
 TEST_CASE("fields: a serializer that throws leaves the set unchanged", "[fields]")
 {
     fields p{"a", 1, "b", 2};
-    CHECK_THROWS_AS(p.insert("c", throws_halfway{}), std::runtime_error);
+    CHECK_THROWS_AS(p.set("c", throws_halfway{}), std::runtime_error);
     CHECK(p.to_json() == R"({"a":1,"b":2})");
     CHECK_FALSE(p.contains("c"));
-    CHECK_THROWS_AS(p.insert("a", throws_halfway{}), std::runtime_error);
+    CHECK_THROWS_AS(p.set("a", throws_halfway{}), std::runtime_error);
     CHECK(p.to_json() == R"({"a":1,"b":2})");
-    p.insert("c", 3);
+    p.set("c", 3);
     CHECK(p.to_json() == R"({"a":1,"b":2,"c":3})");
 }
 

@@ -19,10 +19,10 @@ std::string number_text(const std::string &json)
 }
 
 template <typename T>
-std::string insert_one(T value)
+std::string set_one(T value)
 {
     jspdlog::fields f;
-    f.insert("v", value);
+    f.set("v", value);
     return f.to_json();
 }
 
@@ -30,7 +30,7 @@ template <typename T>
 void check_integer(fuzz::reader &r)
 {
     const T value = r.value<T>();
-    const std::string json = insert_one(value);
+    const std::string json = set_one(value);
     const std::string text = number_text(json);
     FUZZ_CHECK(fuzz::is_json_number_grammar(text));
     FUZZ_CHECK(text.find_first_of(".eE") == std::string::npos); // an integer stays an integer
@@ -71,7 +71,7 @@ double parse_text<double>(const std::string &text)
 template <typename T>
 void check_binary_float(T value)
 {
-    const std::string json = insert_one(value);
+    const std::string json = set_one(value);
     const std::string text = number_text(json);
     const auto parsed = nlohmann::json::parse(json);
     if (!std::isfinite(value))
@@ -88,7 +88,7 @@ void check_binary_float(T value)
 // long double: grammar always, value to the precision of the widest conversion fmt may use.
 void check_long_double(long double value)
 {
-    const std::string json = insert_one(value);
+    const std::string json = set_one(value);
     const std::string text = number_text(json);
     if (!std::isfinite(value))
     {

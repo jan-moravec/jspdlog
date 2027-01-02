@@ -537,8 +537,7 @@ TEST_CASE("error handler: an async logger reports from its worker", "[error_hand
         const auto async = std::make_shared<spdlog::async_logger>(
             "app", std::make_shared<failing_sink>(), pool, spdlog::async_overflow_policy::block
         );
-        jspdlog::install_json_formatter(*async, deterministic_options());
-        const auto logger = jspdlog::json_logger::wrap(async);
+        const auto logger = jspdlog::json_logger::wrap(async, deterministic_options());
         async->set_error_handler(jspdlog::error_handler("app", report_to(report)));
         logger.info("x");
         pool.reset(); // The pool drains its queue before its worker stops.

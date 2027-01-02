@@ -315,6 +315,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::uint8_t flags = r.byte();
     const std::uint8_t preset = r.byte();
     jspdlog::json_options options = base_options(preset);
+    options.on_duplicate_key = fuzz::fail_on_duplicate_key;
     const auto eol_choice = static_cast<std::uint8_t>(r.byte() % 3U);
     const std::string name = r.string(16);
 
@@ -364,11 +365,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
             field.exception = (r.byte() & 1U) != 0;
             if (field.exception)
             {
-                options.static_fields.insert(field.key, std::runtime_error(field.value));
+                options.static_fields.set(field.key, std::runtime_error(field.value));
             }
             else
             {
-                options.static_fields.insert(field.key, field.value);
+                options.static_fields.set(field.key, field.value);
             }
             sink_fields.push_back(std::move(field));
         }

@@ -55,6 +55,12 @@ inline void check(bool condition, const char *expression, const char *file, int 
 namespace fuzz
 {
 
+/** A json_options::on_duplicate_key for a target that keeps the keys of a line distinct, so a repeated one is a bug. */
+[[noreturn]] inline void fail_on_duplicate_key(const jspdlog::duplicate_key & /*found*/)
+{
+    fail("no duplicate key", __FILE__, __LINE__);
+}
+
 /** Views the fuzzer's input bytes as text. */
 inline std::string_view as_text(const std::uint8_t *data, std::size_t size)
 {

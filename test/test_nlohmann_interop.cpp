@@ -116,7 +116,7 @@ TEST_CASE("serializer: nlohmann values work in fields, bound context and contain
     const std::map<std::string, nlohmann::json> map = {{"first", one}};
 
     jspdlog::fields stored{"stored", one};
-    stored.insert("list", list);
+    stored.set("list", list);
     const auto child = f.logger.with(stored);
     child.info({"map", map, "lazy", [] { return nlohmann::json{{"id", 1}}; }});
     CHECK(
@@ -199,5 +199,5 @@ TEST_CASE("serializer: a deeply nested nlohmann value fails instead of overflowi
         deep = std::move(outer);
     }
     jspdlog::fields f;
-    CHECK_THROWS_AS(f.insert("v", deep), std::length_error);
+    CHECK_THROWS_AS(f.set("v", deep), std::length_error);
 }

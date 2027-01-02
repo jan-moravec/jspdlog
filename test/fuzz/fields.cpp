@@ -1,10 +1,10 @@
 // Target 2: fields. A byte-coded sequence of operations runs on jspdlog::fields and on a reference model, then the
 // result is compared as a set, as bound context and as a log line. The model is the specification of the semantics: a
 // key that is not plain is rejected and leaves the set as it was, keys keep the position of their first insertion, a
-// repeated key replaces the value, and a merge lets the right-hand side win. A line is the bound fields followed by the
-// fields of the call, which the target keeps free of bound and repeated keys. Some values are exceptions, which have
-// fixed member names. A braced list escapes a key that a fields object rejects. A last line is logged with an exception
-// first, whose member names the options of the sink rename.
+// repeated key replaces the value, and an update lets the right-hand side win. A line is the bound fields followed by
+// the fields of the call, which the target keeps free of bound and repeated keys. Some values are exceptions, which
+// have fixed member names. A braced list escapes a key that a fields object rejects. A last line is logged with an
+// exception first, whose member names the options of the sink rename.
 #include "fuzz_support.h"
 
 #include <cmath>
@@ -129,7 +129,7 @@ private:
             bool rejected = false;
             try
             {
-                f.insert(k, 0);
+                f.set(k, 0);
             }
             catch (const std::invalid_argument &)
             {
@@ -160,7 +160,7 @@ private:
             const std::string k = key_(out.f, depth == 0);
             const std::string v = r_.string(16);
             static_cast<void>(r_.byte()); // unused, and read so that an input keeps its meaning
-            out.f.insert(k, std::string_view{v});
+            out.f.set(k, std::string_view{v});
             out.m.put(k, ojson(fuzz::written_text(v)));
             break;
         }
@@ -172,35 +172,35 @@ private:
             switch (width)
             {
             case 0:
-                out.f.insert(k, static_cast<std::int8_t>(bits));
+                out.f.set(k, static_cast<std::int8_t>(bits));
                 out.m.put(k, ojson(static_cast<std::int64_t>(static_cast<std::int8_t>(bits))));
                 break;
             case 1:
-                out.f.insert(k, static_cast<std::int16_t>(bits));
+                out.f.set(k, static_cast<std::int16_t>(bits));
                 out.m.put(k, ojson(static_cast<std::int64_t>(static_cast<std::int16_t>(bits))));
                 break;
             case 2:
-                out.f.insert(k, static_cast<std::int32_t>(bits));
+                out.f.set(k, static_cast<std::int32_t>(bits));
                 out.m.put(k, ojson(static_cast<std::int64_t>(static_cast<std::int32_t>(bits))));
                 break;
             case 3:
-                out.f.insert(k, static_cast<std::int64_t>(bits));
+                out.f.set(k, static_cast<std::int64_t>(bits));
                 out.m.put(k, ojson(static_cast<std::int64_t>(bits)));
                 break;
             case 4:
-                out.f.insert(k, static_cast<std::uint8_t>(bits));
+                out.f.set(k, static_cast<std::uint8_t>(bits));
                 out.m.put(k, ojson(static_cast<std::uint64_t>(static_cast<std::uint8_t>(bits))));
                 break;
             case 5:
-                out.f.insert(k, static_cast<std::uint16_t>(bits));
+                out.f.set(k, static_cast<std::uint16_t>(bits));
                 out.m.put(k, ojson(static_cast<std::uint64_t>(static_cast<std::uint16_t>(bits))));
                 break;
             case 6:
-                out.f.insert(k, static_cast<std::uint32_t>(bits));
+                out.f.set(k, static_cast<std::uint32_t>(bits));
                 out.m.put(k, ojson(static_cast<std::uint64_t>(static_cast<std::uint32_t>(bits))));
                 break;
             default:
-                out.f.insert(k, bits);
+                out.f.set(k, bits);
                 out.m.put(k, ojson(bits));
                 break;
             }
@@ -210,7 +210,7 @@ private:
         {
             const std::string k = key_(out.f, depth == 0);
             const auto d = r_.value<double>();
-            out.f.insert(k, d);
+            out.f.set(k, d);
             out.m.put(k, std::isfinite(d) ? ojson(d) : ojson(nullptr));
             break;
         }
@@ -220,21 +220,21 @@ private:
             switch (r_.byte() % 4U)
             {
             case 0:
-                out.f.insert(k, true);
+                out.f.set(k, true);
                 out.m.put(k, ojson(true));
                 break;
             case 1:
-                out.f.insert(k, false);
+                out.f.set(k, false);
                 out.m.put(k, ojson(false));
                 break;
             case 2:
-                out.f.insert(k, nullptr);
+                out.f.set(k, nullptr);
                 out.m.put(k, ojson(nullptr));
                 break;
             default:
             {
                 const char *none = nullptr;
-                out.f.insert(k, none);
+                out.f.set(k, none);
                 out.m.put(k, ojson(nullptr));
                 break;
             }
@@ -245,7 +245,7 @@ private:
         {
             const std::string k = key_(out.f, depth == 0);
             const built nested = depth < MAX_DEPTH ? build(depth + 1, 4) : built{};
-            out.f.insert(k, nested.f);
+            out.f.set(k, nested.f);
             out.m.put(k, nested.m.to_json());
             break;
         }
@@ -268,7 +268,7 @@ private:
             }
             catch (const std::runtime_error &ex)
             {
-                out.f.insert(k, ex);
+                out.f.set(k, ex);
             }
             ojson object = exception_model(outer);
             object["cause"] = exception_model(inner);
@@ -278,7 +278,7 @@ private:
         default:
         {
             const built other = build(depth, 3);
-            out.f.merge(other.f);
+            out.f.update(other.f);
             out.m.merge(other.m);
             break;
         }
@@ -400,9 +400,9 @@ void check_throwing_values(
     const throws_halfway halfway{&what};
 
     jspdlog::fields object;
-    object.insert(k0, placeholder(what));
-    object.insert(k1, 1);
-    object.insert(k2, placeholder(what));
+    object.set(k0, placeholder(what));
+    object.set(k1, 1);
+    object.set(k2, placeholder(what));
 
     lines.clear();
     logger.info({k0, lazy, k1, 1, k2, halfway}, "m");
@@ -475,11 +475,11 @@ void check_braced_list(
     const std::runtime_error failure(text);
 
     jspdlog::fields object;
-    object.insert(k0, number);
-    object.insert(k1, text);
-    object.insert(k2, real);
-    object.insert(k3, maybe);
-    object.insert(k4, failure);
+    object.set(k0, number);
+    object.set(k1, text);
+    object.set(k2, real);
+    object.set(k3, maybe);
+    object.set(k4, failure);
 
     lines.clear();
     if (with_message)
@@ -569,6 +569,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     options.exception.type = TYPE_KEY;
     options.exception.message = MESSAGE_KEY;
     options.exception.cause = CAUSE_KEY;
+    options.on_duplicate_key = fuzz::fail_on_duplicate_key;
     const fuzz::harness h("t", options);
     const jspdlog::json_logger child = h.logger.with(a.f);
     const jspdlog::json_logger grandchild = child.with(c.f);

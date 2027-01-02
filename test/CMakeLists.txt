@@ -40,6 +40,7 @@ add_executable(
     test_formatter.cpp
     test_json_logger.cpp
     test_fields.cpp
+    test_duplicate_keys.cpp
     test_exceptions.cpp
     test_presets.cpp
     presets.cpp
@@ -79,6 +80,18 @@ add_executable(jspdlog_assert_tests test_assert.cpp)
 target_link_libraries(jspdlog_assert_tests PRIVATE jspdlog::jspdlog Catch2::Catch2WithMain)
 jspdlog_set_warnings(jspdlog_assert_tests)
 catch_discover_tests(jspdlog_assert_tests)
+
+# Ends the program, so it is its own executable.
+add_executable(jspdlog_terminate_test terminate_on_duplicate_key.cpp)
+target_link_libraries(jspdlog_terminate_test PRIVATE jspdlog::jspdlog)
+jspdlog_set_warnings(jspdlog_terminate_test)
+add_test(NAME terminate_on_duplicate_key COMMAND jspdlog_terminate_test)
+set_tests_properties(
+    terminate_on_duplicate_key
+    PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "the key \"id\" appears twice in a line of logger \"orders\", logged at shop.cpp:7 \\(pay\\)"
+)
 
 # The error handler tests run under a short timeout: a handler that deadlocks must show up as a failure, not a hang.
 add_executable(jspdlog_error_handler_tests test_error_handler.cpp error_handler.cpp)
@@ -161,6 +174,10 @@ set(JSPDLOG_COMPILE_FAIL_EXTRA)
 if(JSPDLOG_TEST_HAS_CONSTEVAL)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA runtime_string_with_args unused_argument unused_second_argument)
 endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # Only Clang has the attribute that finds it.
+    list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA call_fields_variable)
+endif()
 if(JSPDLOG_TEST_WITH_NLOHMANN)
     list(APPEND JSPDLOG_COMPILE_FAIL_EXTRA nlohmann_without_header)
 endif()
@@ -182,6 +199,11 @@ set(JSPDLOG_COMPILE_FAIL_EXPECT_lazy_returns_callable "jspdlog: a lazy value mus
 set(JSPDLOG_COMPILE_FAIL_EXPECT_nlohmann_without_header "jspdlog: include <jspdlog/nlohmann\\.h>")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_argument "format_string_has_fewer_fields_than_arguments")
 set(JSPDLOG_COMPILE_FAIL_EXPECT_unused_second_argument "format_string_has_fewer_fields_than_arguments")
+# The word that GCC, Clang and MSVC all use for a call of a deleted function. An ambiguous call must not pass.
+set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_single_string_with_message "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_exception_single_string "deleted")
+set(JSPDLOG_COMPILE_FAIL_EXPECT_call_fields_variable "will be destroyed at the end of the full-expression")
 # Built without exceptions, the failure must be the #error at the top of the header, not one from inside spdlog.
 set(JSPDLOG_COMPILE_FAIL_EXPECT_no_exceptions "jspdlog needs C\\+\\+ exceptions")
 
@@ -192,6 +214,10 @@ foreach(
     message_from_int_pair
     info_vector
     odd_fields
+    single_string
+    single_string_with_message
+    exception_single_string
+    wrap_one_argument
     fields_int
     value_pointer
     value_wchar
@@ -241,6 +267,9 @@ if(MSVC)
     target_compile_options(compile_fail_no_exceptions PRIVATE /EHs-c-)
 else()
     target_compile_options(compile_fail_no_exceptions PRIVATE -fno-exceptions)
+endif()
+if(TARGET compile_fail_call_fields_variable)
+    target_compile_options(compile_fail_call_fields_variable PRIVATE -Werror=dangling)
 endif()
 
 if(JSPDLOG_TEST_WITH_NLOHMANN)

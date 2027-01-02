@@ -8,7 +8,7 @@
  * \\u00XX, so the value looks as glaze writes it, and inserts the text into the line. Invalid UTF-8 in that text is
  * replaced by U+FFFD, as in every string jspdlog writes.
  * If glaze reports an error, the serializer throws std::runtime_error with glaze's error message. In a braced list the
- * value then becomes the placeholder of a serializer that threw, while fields::insert, json_logger::with and
+ * value then becomes the placeholder of a serializer that threw, while fields::set, json_logger::with and
  * json_options::static_fields pass the exception on to the caller.
  *
  * The nesting limit of json_writer does not apply, because glaze writes the whole value. Check the depth of a
