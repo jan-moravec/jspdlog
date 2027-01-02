@@ -10,8 +10,6 @@ jspdlog adds structured JSON logging to [spdlog](https://github.com/gabime/spdlo
 line, with typed fields you can filter in Elasticsearch, Datadog or `jq` without parsing the message. It uses spdlog
 for sinks, levels and async logging.
 
-[Guide](docs/guide.md) | [Examples](example) | [Documentation](#documentation)
-
 ```cpp
 logger.info({"user_id", 42}, "hello {}", "world");
 ```
@@ -23,6 +21,20 @@ logger.info({"user_id", 42}, "hello {}", "world");
 > [!NOTE]
 > jspdlog is written with AI coding agents under the maintainer's direction, and every change is reviewed and tested
 > before it is merged.
+
+<!-- mdformat-toc start --slug=github --no-anchors --maxlevel=2 --minlevel=2 -->
+
+- [Why jspdlog](#why-jspdlog)
+- [Quick start](#quick-start)
+- [Install](#install)
+- [A short tour](#a-short-tour)
+- [Good to know](#good-to-know)
+- [How it works](#how-it-works)
+- [Performance](#performance)
+- [Reading the logs](#reading-the-logs)
+- [Documentation](#documentation)
+
+<!-- mdformat-toc end -->
 
 ## Why jspdlog
 
